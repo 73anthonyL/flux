@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import textwrap
 import zipfile
 from pathlib import Path
 
@@ -140,18 +141,13 @@ def main() -> None:
             **extra,
         }
 
-    code = [
-        SETUP,
-        MODEL,
-        TESTS,
-        CALIBRATE,
-        FLUX,
-        ABLATION,
-        HUGGING_FACE,
-        VLLM,
-        PATCH,
-        COLLECT,
-    ]
+    def survives(source: str) -> str:
+        """The cell, but an error in it is printed and the notebook goes on to the next one."""
+        body = textwrap.indent(source, "    ")
+        return f"import traceback\ntry:\n{body}\nexcept Exception:\n    traceback.print_exc()"
+
+    measurements = [CALIBRATE, FLUX, ABLATION, HUGGING_FACE, VLLM, PATCH]
+    code = [SETUP, MODEL, TESTS, *map(survives, measurements), COLLECT]
     notebook = {
         "nbformat": 4,
         "nbformat_minor": 5,
