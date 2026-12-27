@@ -1,8 +1,10 @@
 """Offline throughput against Hugging Face's continuous batching, on the same weights.
 
-Every request is there from the start and generates the same number of tokens. Runs alternate
-between the engines, so background load falls on both. Hugging Face's engine also pages its KV
-cache and mixes prompts with decodes, but attends through a dense mask over the whole cache.
+Every request is there from the start and generates the same number of tokens. Prompts are random
+tokens, not text. Runs alternate between the engines, so background load falls on both. Hugging
+Face's engine also pages its KV cache and mixes prompts with decodes, but attends through a dense
+mask over the whole cache. Where two outputs split, that position is evaluated again in float32
+to see how close the choice was.
 
     python bench/compare_hf.py --device mps --out results/m1_vs_hf.json
 """
@@ -53,6 +55,42 @@ def hugging_face_twin(model: Qwen2):
     with torch.device(model.device):  # its frequencies are computed, not loaded
         twin.model.rotary_emb = type(twin.model.rotary_emb)(config)
     return twin.eval()
+
+
+@torch.no_grad()
+def explain_splits(
+    model: Qwen2, prompts: list[list[int]], flux: list[list[int]], other: list[list[int]]
+) -> list[dict]:
+    """For each pair of outputs that differ: how far apart were the two choices, really?
+
+    The judge is Hugging Face's own forward pass over the shared prefix, once in the precision
+    that was measured and once in float32 with the same weights. A gap in float32 far below the
+    typical gap between the two likeliest tokens is a near tie, which rounding can turn around.
+    A large one means that an engine has a bug.
+    """
+    pairs = [(i, a, b) for i, (a, b) in enumerate(zip(flux, other, strict=True)) if a != b]
+    if not pairs:
+        return []
+    exact = Qwen2(model.config, {name: w.float() for name, w in model.w.items()})
+    measured, judge = hugging_face_twin(model), hugging_face_twin(exact)
+    splits = []
+    for i, a, b in pairs:
+        at = next(j for j, (x, y) in enumerate(zip(a, b, strict=True)) if x != y)
+        tokens = torch.tensor([prompts[i] + a[:at]], device=model.device)
+        low, full = (m(tokens, logits_to_keep=at + 1).logits[0].float() for m in (measured, judge))
+        best = full.topk(2)
+        gaps = best.values[:, 0] - best.values[:, 1]
+        splits.append(
+            {
+                "request": i,
+                "token": at,
+                "flux_minus_other_float32": (full[-1, a[at]] - full[-1, b[at]]).item(),
+                "flux_minus_other_measured": (low[-1, a[at]] - low[-1, b[at]]).item(),
+                "typical_gap_float32": gaps.median().item(),
+                "both_in_top_two": {a[at], b[at]} == set(best.indices[-1].tolist()),
+            }
+        )
+    return splits
 
 
 def main() -> None:
@@ -117,6 +155,13 @@ def main() -> None:
     for name, times in seconds.items():
         print(f"{name:14}{made / np.median(times):8.0f} tok/s   runs: {np.round(times, 2)}")
     print(f"identical outputs: {same} of {args.requests}")
+    splits = explain_splits(model, prompts, outputs["flux"], outputs["hugging face"])
+    for s in splits:
+        print(
+            f"  request {s['request']} splits at token {s['token']}: the choices are "
+            f"{abs(s['flux_minus_other_float32']):.4f} apart in float32, typically "
+            f"{s['typical_gap_float32']:.4f}; the two likeliest: {s['both_in_top_two']}"
+        )
     args.out.write_text(
         json.dumps(
             {
@@ -125,6 +170,7 @@ def main() -> None:
                 "seconds": seconds,
                 "output_tokens": made,
                 "identical_outputs": same,
+                "splits": splits,
             },
             indent=1,
         )

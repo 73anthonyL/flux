@@ -23,7 +23,8 @@ same engine with one thing changed:
 | Static batching | 37 ms | 48 ms | 10.7 s |
 
 - **Offline, against Hugging Face's continuous batching:** 1096 against 357 tokens/s for 64
-  prompts, with 61 of 64 outputs identical. The other 3 have not been investigated.
+  prompts of random tokens, with 61 of 64 outputs identical. The other 3 are not explained yet;
+  the next run checks how close each choice was.
 - **Against vLLM:** no fair result yet. Released vLLM 0.36.0 falls back to a slow attention path
   on this GPU ([issue #60821](https://github.com/vllm-project/vllm/issues/60821)), so beating it
   would prove nothing. A run with the unmerged fix is in progress.
