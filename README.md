@@ -154,7 +154,7 @@ python -m flux.demo --model /path/to/Qwen2.5-0.5B-Instruct --kv-gb 0.2   # http:
 ```
 
 This starts two servers behind the router, and a page on which you can kill either of them in the
-middle of an answer. The picture above is from an M1 with 13 other answers in the same batch.
+middle of an answer. The picture above is from an M1 with 12 other answers in the same batch.
 
 ## Serve a model
 
