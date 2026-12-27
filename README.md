@@ -34,7 +34,10 @@ same engine with one thing changed:
 The table above was measured with a kernel that gave each request one thread block per KV head.
 A single request then used 2 of the GPU's 40 processors, and every step waited for the longest
 history in the batch. Long histories are now split between thread blocks, whose partial softmax
-results are merged by the same online rule. One layer of attention on the T4:
+results are merged by the same online rule. Each warp also starts several memory loads before it
+waits for the first. Within one sweep, splitting took 1 x 2048 from 203 to 39 us, and the extra
+loads added nothing there. They help where there is little to split: 1 x 256 went from 45 to
+38 us and 64 x 1024 from 249 to 230 us. One layer of attention on the T4:
 
 | Requests x longest history | Copying | Before the fix | After |
 |---|---|---|---|
