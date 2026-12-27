@@ -186,12 +186,12 @@ curl http://127.0.0.1:8000/v1/chat/completions -d '{"stream": true,
   "messages": [{"role": "user", "content": "Why is the sky blue?"}]}'
 ```
 
-The API follows OpenAI's chat and text completions, with streaming, `temperature`, `top_p` and
-`seed`. Clients that arrive while others are running join the next step, and a client that
-disconnects gives its memory back. A seeded output does not depend on who else is being served.
-It listens on this machine only by default and has no authentication. Tested with a tiny
-model, and by hand with the full 1.5B weights on a T4
-([its answers](results/t4_run2/server_answers.json)).
+The API follows OpenAI's chat and text completions, with streaming, `temperature`, `top_p`, `seed`,
+`response_format`, `tools` and `tool_choice`. Clients that arrive while others are running join the
+next step, and a client that disconnects gives its memory back. A seeded output does not depend on
+who else is being served. It listens on this machine only by default and has no authentication.
+Tested with a tiny model, and by hand with the full 1.5B weights on a T4 ([its
+answers](results/t4_run2/server_answers.json)).
 
 ## Guessing ahead
 
@@ -249,6 +249,15 @@ five refusals are schemas that would need more than 32,000 states.
   property, the text is offered as a guess, and one step checks all of it.
 - **What it does not do.** The answer has the right form, but its content is up to the model.
   Properties come in the order of the schema, and ones the schema does not name are never written.
+
+**Tool calls** use the same rules ([`tools.py`](src/flux/tools.py)). The model decides freely
+whether to call a function. Once it writes the token that announces a call, the name must be one of
+the offered functions and the arguments must match its schema. `tool_choice` can demand a call or a
+certain function. If a schema is not supported, the arguments are still a JSON object, and a
+function marked `strict` is refused instead. OpenAI's Python client was tried by hand with a 0.5B
+model: calls to two functions in one reply, streamed or not, their results sent back, and the
+answer. [`calls.py`](bench/calls.py) will show on the Berkeley Function Calling Leaderboard's tasks
+whether the rules also make more calls right. That has not run on the T4 yet.
 
 The tests do the same with random schemas made of parts that are easy to combine wrongly. They also
 let an untrained model write at a high temperature, where every answer has to be valid. The idea is
@@ -374,6 +383,7 @@ the limit itself, so small errors decide everything.
 | `src/flux/graphs.py` | Records decode steps, so that one call launches all of their GPU work |
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |
 | `src/flux/engine.py` | The serving loop |
+| `src/flux/tools.py` | Tool calls, in OpenAI's API and in Qwen2.5's own format |
 | `src/flux/server.py` | OpenAI-compatible HTTP server with streaming |
 | `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |
 | `bench/` | Every number above, plus serving runs and a simulated ablation |

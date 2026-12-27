@@ -28,7 +28,8 @@ Schema output uses known ideas too: [Outlines](https://arxiv.org/abs/2307.09702)
 into token masks through an automaton, SGLang jumps ahead where only one text is possible, and
 [XGrammar](https://arxiv.org/abs/2411.15100) and
 [llguidance](https://github.com/guidance-ai/llguidance) are the engines in common use.
-[JSONSchemaBench](https://arxiv.org/abs/2501.10868) compares them.
+[JSONSchemaBench](https://arxiv.org/abs/2501.10868) compares them. XGrammar's
+structural tags also let the output be free until a trigger, as flux does for tool calls.
 
 ## 2. Simulators and performance models
 

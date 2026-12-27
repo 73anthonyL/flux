@@ -19,10 +19,29 @@ from flux.model import Qwen2
 from flux.scheduler import Request, SchedulerConfig
 
 tokenizers = pytest.importorskip("tokenizers")
-from flux.constrain import token_bytes  # noqa: E402
+from flux import tools  # noqa: E402
+from flux.constrain import MARKS, token_bytes  # noqa: E402
+from flux.patterns import Unsupported  # noqa: E402
 from flux.server import Formats, HttpServer, Serving, Text, make_handler  # noqa: E402
 
-BLOCKS = 200
+BLOCKS = 400
+
+
+WEATHER = {
+    "type": "function",
+    "function": {
+        "name": "get_weather",
+        "description": "The weather in a city <now>",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"$ref": "#/$defs/city"}, "days": {"enum": [1, 2, 3]}},
+            "required": ["city", "days"],
+            "$defs": {"city": {"type": "string", "maxLength": 6}},
+        },
+    },
+}
+VOCAB = 261  # bytes, three special tokens and two for tool calls
+TIME = {"type": "function", "function": {"name": "time.now"}}
 
 
 def byte_tokenizer():
@@ -32,11 +51,12 @@ def byte_tokenizer():
     tokenizer.pre_tokenizer = tokenizers.pre_tokenizers.ByteLevel(add_prefix_space=False)
     tokenizer.decoder = tokenizers.decoders.ByteLevel()
     tokenizer.add_special_tokens(["<|im_start|>", "<|im_end|>", "<|endoftext|>"])
+    tokenizer.add_tokens(["<tool_call>", "</tool_call>"])
     return tokenizer
 
 
 def make_engine(overlap: bool = False) -> Engine:
-    config = replace(TINY, vocab_size=259)
+    config = replace(TINY, vocab_size=VOCAB)
     model = Qwen2(config, dict(hf_model(config).state_dict()))
     settings = SchedulerConfig(max_running=16, max_step_tokens=64, overlap=overlap)
     return Engine(TorchExecutor(model, BLOCKS, 4), KVCache(BLOCKS, 4), settings)
@@ -46,7 +66,7 @@ def make_engine(overlap: bool = False) -> Engine:
 def server(request):
     text = Text(byte_tokenizer())
     serving = Serving(make_engine(request.param))
-    formats = Formats(text, 259, torch.device("cpu"))
+    formats = Formats(text, VOCAB, torch.device("cpu"))
     handler = make_handler(serving, text, formats, "tiny")
     http_server = HttpServer(("127.0.0.1", 0), handler)
     threading.Thread(target=http_server.serve_forever, daemon=True).start()
@@ -198,6 +218,27 @@ def test_chat_format_matches_the_official_template():
         assert text.chat_prompt(messages) == ids
     assert len(text.stop_tokens) == 2
 
+    called = {"name": "get_weather", "arguments": {"city": "Zürich", "days": 2}}
+    call = {"id": "x", "type": "function", "function": called}
+    result = {"role": "tool", "tool_call_id": "x", "content": '{"sky": "clear"}'}
+    for before in ("", "Let me look."):
+        asked = {"role": "assistant", "content": before, "tool_calls": [call, call]}
+        for messages in (
+            [user],
+            [{"role": "system", "content": "Be brief."}, user, asked, result, result, user],
+            [user, asked, result],
+        ):
+            expected = official.apply_chat_template(
+                messages, tools=[WEATHER, TIME], add_generation_prompt=True, tokenize=False
+            )
+            ids = official(expected, add_special_tokens=False)["input_ids"]
+            assert text.chat_prompt(messages, [WEATHER, TIME]) == ids
+    # OpenAI's clients send the arguments back as text.
+    as_text = called | {"arguments": json.dumps(called["arguments"])}
+    asked = {"role": "assistant", "content": None, "tool_calls": [call | {"function": as_text}]}
+    same = {"role": "assistant", "content": "", "tool_calls": [call]}
+    assert text.chat_prompt([user, asked]) == text.chat_prompt([user, same])
+
 
 def test_a_schema_is_kept_over_http(server):
     schema = {
@@ -234,7 +275,7 @@ def test_bad_schemas_are_refused_with_a_reason(server, wanted, reason):
 
 def test_only_the_latest_schemas_are_kept():
     text = Text(byte_tokenizer())
-    formats = Formats(text, 259, torch.device("cpu"))
+    formats = Formats(text, VOCAB, torch.device("cpu"))
     schemas = [{"const": i} for i in range(Formats.KEEP + 1)]
 
     def rules(schema: object) -> object:
@@ -254,8 +295,162 @@ def test_the_bytes_of_every_token_of_a_real_tokenizer():
     tokenizer = tokenizers.Tokenizer.from_file(f"{MODEL_DIR}/tokenizer.json")
     found = token_bytes(tokenizer, tokenizer.get_vocab_size() + 5)
     assert found[-5:] == [None] * 5
-    special = [i for i, data in enumerate(found[:-5]) if data is None]
-    assert special == sorted(i for i, t in tokenizer.get_added_tokens_decoder().items())
+    added = tokenizer.get_added_tokens_decoder()
+    marks = {tokenizer.token_to_id(token): mark for token, mark in MARKS.items()}
+    # Bytes that never occur in UTF-8 stand for the marks, and for no other token.
+    assert {i: data for i, data in enumerate(found) if data and max(data) >= 0xFE} == marks
     for i, data in enumerate(found[:-5]):
-        if data is not None:
+        if i in added:
+            assert i in marks or data is None
+        elif data is None:
+            assert "\ufffd" in tokenizer.decode([i])
+        else:
             assert tokenizer.decode([i]) == data.decode(errors="replace")
+
+
+def ask_for_tools(server, **body) -> tuple[int, str]:
+    messages = [{"role": "user", "content": "Weather?"}]
+    body = {"messages": messages, "tools": [WEATHER, TIME], "max_tokens": 160, **body}
+    return post(server, body, path="/v1/chat/completions")
+
+
+@pytest.fixture
+def plain_server(server):
+    if server.serving.engine.scheduler.config.overlap:
+        pytest.skip("overlapping steps cannot follow a schema")
+    return server
+
+
+@pytest.mark.parametrize(
+    "choice", ["required", {"type": "function", "function": {"name": "time.now"}}]
+)
+def test_required_calls_match_the_schema_of_their_function(plain_server, choice):
+    """The model is untrained, so nothing but the grammar can bring these about."""
+    seen = set()
+    for seed in range(6):
+        status, reply = ask_for_tools(plain_server, tool_choice=choice, seed=seed, temperature=1.5)
+        (choice_,) = json.loads(reply)["choices"]
+        message = choice_["message"]
+        assert status == 200 and message["content"] is None
+        for call in message["tool_calls"]:
+            name, arguments = call["function"]["name"], json.loads(call["function"]["arguments"])
+            seen.add(name)
+            if name == "get_weather":
+                assert list(arguments) == ["city", "days"]
+                assert len(arguments["city"]) <= 6 and arguments["days"] in (1, 2, 3)
+            else:
+                assert name == "time.now" and arguments == {}
+        assert choice_["finish_reason"] in ("tool_calls", "length")
+    assert seen == ({"get_weather", "time.now"} if choice == "required" else {"time.now"})
+
+
+def test_streamed_calls_are_the_same_as_whole_ones(plain_server):
+    most = 0
+    for seed in range(8):
+        body = {"tool_choice": "required", "seed": seed, "temperature": 1.0}
+        expected = json.loads(ask_for_tools(plain_server, **body)[1])["choices"][0]
+        chunks = streamed(ask_for_tools(plain_server, **body, stream=True)[1])
+        calls = [c["delta"]["tool_calls"][0] for c in chunks if "tool_calls" in c["delta"]]
+        assert [c["function"] for c in calls] == [
+            c["function"] for c in expected["message"]["tool_calls"]
+        ]
+        assert [c["index"] for c in calls] == list(range(len(calls)))
+        assert chunks[-1]["finish_reason"] == expected["finish_reason"]
+        assert not any(c["delta"].get("content") for c in chunks)
+        most = max(most, len(calls))
+    assert most > 1  # else the indexes prove nothing
+
+
+def test_each_list_of_tools_has_its_own_rules(plain_server):
+    for tool in (WEATHER, TIME, WEATHER):
+        _, reply = ask_for_tools(plain_server, tools=[tool], tool_choice="required")
+        calls = json.loads(reply)["choices"][0]["message"]["tool_calls"]
+        assert {c["function"]["name"] for c in calls} == {tool["function"]["name"]}
+
+
+def test_without_a_call_the_output_stays_free(plain_server):
+    """An untrained model hardly ever writes the token that announces a call."""
+    status, reply = ask_for_tools(plain_server, max_tokens=30)
+    choice = json.loads(reply)["choices"][0]
+    assert status == 200 and choice["message"]["content"] and "tool_calls" not in choice["message"]
+    none = json.loads(ask_for_tools(plain_server, max_tokens=30, tool_choice="none")[1])
+    plain = json.loads(ask_for_tools(plain_server, max_tokens=30, tools=None)[1])
+    assert none["choices"] == plain["choices"]
+    assert none["usage"]["prompt_tokens"] == plain["usage"]["prompt_tokens"] < 200
+
+
+def test_rules_begin_with_the_token_that_announces_a_call():
+    text = Text(byte_tokenizer())
+    formats = Formats(text, VOCAB, torch.device("cpu"))
+    prompt, begin = [1, 2, 3], text.tokenizer.token_to_id("<tool_call>")
+    guide = formats.calls([TIME], required=False, prompt_tokens=3)
+    said = text.encode("Let me see {]")
+    assert guide.places([*prompt, *said], [], 99) == [None]
+    assert guide.propose([*prompt, *said]) == ()
+    # The guess that announces a call is still free. What comes after it is not.
+    free, bound = guide.places([*prompt, *said], [begin], 99)
+    assert free is None and bound[1] > 0 and bound[2] == 98
+    tokens = [*prompt, *said, begin]
+    forced = text.encode('\n{"name": "time.now", "arguments": {}}\n</tool_call>')
+    assert list(guide.propose(tokens)) == forced
+    assert guide.fitting(tokens, (forced[0], 5)) == (forced[0],)
+
+
+@pytest.mark.parametrize(
+    "body, reason",
+    [
+        ({"tools": {}}, None),  # empty, the same as none
+        ({"tools": "x"}, "must be a list"),
+        ({"tools": [{"type": "function"}]}, "and a function"),
+        ({"tools": [{"type": "function", "function": {"name": 'a"b'}}]}, "needs a name"),
+        ({"tools": [TIME, TIME]}, "two functions"),
+        ({"tool_choice": "maybe"}, "tool_choice must be"),
+        ({"tool_choice": {"type": "function", "function": {"name": "x"}}}, "not among"),
+        ({"response_format": {"type": "json_object"}}, "cannot be used together"),
+        ({"messages": [{"role": "assistant", "tool_calls": [{"function": {}}]}]}, "in JSON"),
+        ({"messages": [{"role": "user", "content": None}]}, "only text"),
+    ],
+)
+def test_bad_tools_are_refused_with_a_reason(plain_server, body, reason):
+    status, reply = ask_for_tools(plain_server, **{"max_tokens": 4, **body})
+    assert (status, True) == ((200, True) if reason is None else (400, reason in reply))
+
+
+def test_unsupported_schemas_are_only_refused_for_strict_functions():
+    def tool(**more) -> dict:
+        unsupported = {"type": "object", "properties": {"a": {"multipleOf": 3}}}
+        return {"type": "function", "function": {"name": "f", "parameters": unsupported, **more}}
+
+    grammar = tools.calls_grammar([tool(), TIME])
+    call = b'\xfe\n{"name": "f", "arguments": {"any": ["thing"]}}\n\xff'
+    assert grammar.accepting[grammar.walk(1, call + b"\n" + call)]
+    assert not grammar.walk(1, call.replace(b'{"any": ["thing"]}', b"[]"))
+    assert not grammar.walk(1, b"<tool_call>")  # only the token itself will do
+    with pytest.raises(Unsupported, match="multipleOf"):
+        tools.calls_grammar([tool(strict=True)])
+
+
+def test_only_complete_calls_are_read():
+    text = '{"x": "é</tool_call><tool_call>"}'
+    call = f'<tool_call>\n{{"name": "f", "arguments": {text}}}\n</tool_call>'
+    (found,) = tools.read_calls("Hm.\n" + call)
+    assert found["function"] == {"name": "f", "arguments": text}
+    assert len(tools.read_calls(f"{call}\n{call}")) == 2
+    assert tools.read_calls(call[:40]) == [] and len(tools.read_calls(call + call[:40])) == 1
+
+
+def test_overlapping_servers_refuse_tools(server):
+    status, reply = ask_for_tools(server, max_tokens=4)
+    if server.serving.engine.scheduler.config.overlap:
+        assert status == 400 and "overlapping" in reply
+    else:
+        assert status == 200
+
+
+def test_text_and_calls_are_separated():
+    call = ["<tool_call>", '\n{"name": "f", ', '"arguments": {}}', "\n", "</tool_call>"]
+    *text, calls = tools.separate(iter(["Let", " me", *call, "\n", *call]))
+    assert text == ["Let", " me"] and [c["function"]["name"] for c in calls] == ["f", "f"]
+    assert list(tools.separate(iter(["a", *call[:2]]))) == ["a", []]  # cut off
+    spelled = ["<", "tool_call", ">", "\n{}"]
+    assert list(tools.separate(iter(spelled))) == spelled

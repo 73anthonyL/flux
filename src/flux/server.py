@@ -17,7 +17,7 @@ import queue
 import secrets
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -25,6 +25,7 @@ import torch
 from tokenizers import Tokenizer
 from tokenizers.decoders import DecodeStream
 
+from . import tools
 from .constrain import Guide, Rules, Vocabulary, token_bytes
 from .engine import Engine
 from .executor import TorchExecutor
@@ -132,6 +133,9 @@ class BadRequest(ValueError):
     pass
 
 
+ROLES = ("system", "user", "assistant", "tool")
+
+
 class Text:
     """Turns chat messages into tokens and tokens back into text."""
 
@@ -140,19 +144,36 @@ class Text:
         ends = map(tokenizer.token_to_id, ("<|im_end|>", "<|endoftext|>"))
         self.stop_tokens = frozenset(t for t in ends if t is not None)
 
-    def chat_prompt(self, messages: object) -> list[int]:
+    def chat_prompt(self, messages: object, offered: Sequence[dict] = ()) -> list[int]:
         """The ChatML format Qwen2.5 was trained on."""
         if not isinstance(messages, list) or not messages:
             raise BadRequest("messages must be a non-empty list")
         for m in messages:
-            if not isinstance(m, dict) or m.get("role") not in ("system", "user", "assistant"):
-                raise BadRequest("each message needs a role: system, user or assistant")
-            if not isinstance(m.get("content"), str):
+            if not isinstance(m, dict) or m.get("role") not in ROLES:
+                raise BadRequest(f"each message needs a role: {', '.join(ROLES)}")
+            only_calls = (
+                m.get("content") is None and m["role"] == "assistant" and m.get("tool_calls")
+            )
+            if not only_calls and not isinstance(m.get("content"), str):
                 raise BadRequest("only text content is supported")
         if messages[0]["role"] != "system":
             messages = [{"role": "system", "content": DEFAULT_SYSTEM}, *messages]
-        turns = (f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in messages)
-        return self.encode("".join(turns) + "<|im_start|>assistant\n")
+        text = ""
+        for i, m in enumerate(messages):
+            role, content = m["role"], m.get("content") or ""
+            if i == 0 and offered:
+                content += tools.instructions(offered)
+            if role == "tool":  # results that follow each other share one turn
+                text += "" if messages[i - 1]["role"] == "tool" else "<|im_start|>user"
+                text += f"\n<tool_response>\n{content}\n</tool_response>"
+                last = i + 1 == len(messages) or messages[i + 1]["role"] != "tool"
+                text += "<|im_end|>\n" if last else ""
+            elif role == "assistant" and m.get("tool_calls"):
+                text += "<|im_start|>assistant" + (f"\n{content}" if content else "")
+                text += tools.earlier_calls(m["tool_calls"]) + "<|im_end|>\n"
+            else:
+                text += f"<|im_start|>{role}\n{content}<|im_end|>\n"
+        return self.encode(text + "<|im_start|>assistant\n")
 
     def encode(self, text: object) -> list[int]:
         if not isinstance(text, str) or not text:
@@ -175,8 +196,24 @@ class Formats:
     def __init__(self, text: Text, vocab_size: int, device: torch.device) -> None:
         tokens = token_bytes(text.tokenizer, vocab_size)
         self.vocabulary = Vocabulary(tokens, text.stop_tokens, text.encode, device)
+        self.tokenizer = text.tokenizer
         self.rules: dict[str, Rules] = {}
         self.lock = threading.Lock()
+
+    def compile(self, key: str, make: Callable[[], Grammar]) -> Rules:
+        with self.lock:
+            rules = self.rules.pop(key, None)
+            if rules is None:
+                try:
+                    rules = Rules(make(), self.vocabulary)
+                except Unsupported as error:
+                    raise BadRequest(f"this schema is not supported: {error}") from error
+                except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
+                    raise BadRequest("the schema is not valid") from error
+                if len(self.rules) >= self.KEEP:
+                    del self.rules[next(iter(self.rules))]
+            self.rules[key] = rules  # the latest one is last
+        return rules
 
     def guide(self, wanted: object, prompt_tokens: int) -> Guide | None:
         """`response_format` of OpenAI's API."""
@@ -189,23 +226,16 @@ class Formats:
             schema = wanted["json_schema"].get("schema", {})
         else:
             raise BadRequest("response_format must be text, json_object or json_schema")
-        key = json.dumps(schema)
-        with self.lock:
-            rules = self.rules.pop(key, None)
-            if rules is None:
-                try:
-                    rules = Rules(Grammar(schema), self.vocabulary)
-                except Unsupported as error:
-                    raise BadRequest(f"this schema is not supported: {error}") from error
-                except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
-                    raise BadRequest("the schema is not valid") from error
-                if len(self.rules) >= self.KEEP:
-                    del self.rules[next(iter(self.rules))]
-            self.rules[key] = rules  # the latest one is last
-        return Guide(rules, prompt_tokens)
+        return Guide(self.compile(json.dumps(schema), lambda: Grammar(schema)), prompt_tokens)
+
+    def calls(self, offered: list[dict], required: bool, prompt_tokens: int) -> Guide:
+        """Holds calls to the schemas of the tools, from the token that announces one."""
+        rules = self.compile("tools" + json.dumps(offered), lambda: tools.calls_grammar(offered))
+        trigger = None if required else self.tokenizer.token_to_id(tools.BEGIN)
+        return Guide(rules, prompt_tokens, trigger)
 
 
-UNSUPPORTED = {"n": 1, "tools": None, "stop": None, "logprobs": None}
+UNSUPPORTED = {"n": 1, "stop": None, "logprobs": None}
 
 
 def make_handler(
@@ -229,8 +259,9 @@ def make_handler(
                 return self.fail(404, "not found")
             try:
                 body = self.read_body()
+                usable, required = self.wanted_tools(body) if chat else ([], False)
                 prompt = (
-                    text.chat_prompt(body.get("messages"))
+                    text.chat_prompt(body.get("messages"), usable)
                     if chat
                     else text.encode(body.get("prompt"))
                 )
@@ -239,7 +270,11 @@ def make_handler(
                     raise BadRequest("max_tokens must be a positive integer")
                 options = self.sampling(body)
                 options["guide"] = formats.guide(body.get("response_format"), len(prompt))
-            except BadRequest as error:
+                if usable and options["guide"]:
+                    raise BadRequest("tools and response_format cannot be used together")
+                if usable:
+                    options["guide"] = formats.calls(usable, required, len(prompt))
+            except (BadRequest, tools.BadTools) as error:
                 return self.fail(400, str(error))
 
             stream = serving.submit(prompt, limit, stop_tokens=text.stop_tokens, **options)
@@ -248,10 +283,11 @@ def make_handler(
                 # Wait for the first piece before answering, so that errors get a proper status.
                 first = next(pieces, "")
                 pieces = itertools.chain([first], pieces)
+                pieces = tools.separate(pieces) if usable else pieces
                 if body.get("stream"):
                     self.send_events(chat, stream, pieces)
                 else:
-                    self.send_whole(chat, stream, "".join(pieces))
+                    self.send_whole(chat, stream, pieces)
             except ConnectionError:
                 serving.cancel(stream)
             except ValueError as error:
@@ -259,6 +295,12 @@ def make_handler(
             except RuntimeError as error:
                 if not self.streaming:  # otherwise the missing [DONE] tells the client
                     self.fail(500, str(error))
+
+        def wanted_tools(self, body: dict) -> tuple[list[dict], bool]:
+            """The tools that may be called, and whether one has to be."""
+            if not body.get("tools"):
+                return [], False
+            return tools.choose(tools.check(body["tools"]), body.get("tool_choice"))
 
         def read_body(self) -> dict:
             length = int(self.headers.get("Content-Length") or 0)
@@ -301,14 +343,21 @@ def make_handler(
                 "choices": [{"index": 0, "finish_reason": None} | choice],
             }
 
-        def why_finished(self, stream: Stream) -> dict:
+        def why_finished(self, stream: Stream, called: bool) -> dict:
             request = stream.request
             stopped = request.tokens[-1] in request.stop_tokens
-            return {"finish_reason": "stop" if stopped else "length"}
+            reason = "tool_calls" if called else "stop"
+            return {"finish_reason": reason if stopped else "length"}
 
-        def send_whole(self, chat: bool, stream: Stream, content: str) -> None:
-            message = {"message": {"role": "assistant", "content": content}}
-            choice = (message if chat else {"text": content}) | self.why_finished(stream)
+        def send_whole(self, chat: bool, stream: Stream, pieces: Iterator[str | list]) -> None:
+            parts = list(pieces)
+            calls = parts.pop() if parts and isinstance(parts[-1], list) else []
+            text = "".join(parts)
+            message: dict = {"role": "assistant", "content": text}
+            if calls:
+                message |= {"content": text.rstrip() or None, "tool_calls": calls}
+            choice = {"message": message} if chat else {"text": text}
+            choice |= self.why_finished(stream, bool(calls))
             request = stream.request
             made = len(request.output)
             usage = {
@@ -319,7 +368,7 @@ def make_handler(
             }
             self.reply(200, self.envelope(chat, stream, choice, chunk=False) | {"usage": usage})
 
-        def send_events(self, chat: bool, stream: Stream, pieces: Iterator[str]) -> None:
+        def send_events(self, chat: bool, stream: Stream, pieces: Iterator[str | list]) -> None:
             self.streaming = True
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -332,9 +381,16 @@ def make_handler(
 
             if chat:
                 send({"delta": {"role": "assistant", "content": ""}})
+            called = False
             for piece in pieces:
-                send({"delta": {"content": piece}} if chat else {"text": piece})
-            send(({"delta": {}} if chat else {"text": ""}) | self.why_finished(stream))
+                if isinstance(piece, str):
+                    send({"delta": {"content": piece}} if chat else {"text": piece})
+                    continue
+                for i, call in enumerate(piece):
+                    send({"delta": {"tool_calls": [{"index": i} | call]}})
+                    called = True
+            finish = self.why_finished(stream, called)
+            send(({"delta": {}} if chat else {"text": ""}) | finish)
             self.wfile.write(b"data: [DONE]\n\n")
 
         def reply(self, status: int, body: dict) -> None:

@@ -120,6 +120,9 @@ STRUCTURED = """sh("pip install -q 'jsonschema[format]'")
 sh("python bench/structured.py coverage --out results/structured_coverage.json")
 sh(f"python bench/structured.py generate --model {MODEL} --out results/t4_structured.json")"""
 
+CALLS = """sh("pip install -q jsonschema")
+sh(f"python bench/calls.py --model {MODEL} --out results/t4_calls.json")"""
+
 LAUNCHING = """sh("python -m pytest -q tests/test_graphs.py", check=False)
 sh(f"python bench/launching.py --model {MODEL} --out results/t4_launching.json")
 for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
@@ -221,7 +224,7 @@ def main() -> None:
         "--only",
         nargs="+",
         default=[],
-        choices=["tune", "flux", "vllm", "capacity", "structured", "order", "launching"],
+        choices=["tune", "flux", "vllm", "capacity", "structured", "calls", "order", "launching"],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
     args = parser.parse_args()
@@ -268,6 +271,7 @@ def main() -> None:
         "order": [CALIBRATE, CAPACITY, IN_TIME],
         "launching": [LAUNCHING],
         "structured": [STRUCTURED],
+        "calls": [CALLS],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]

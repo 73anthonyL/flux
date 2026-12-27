@@ -111,8 +111,11 @@ class Builder:
             at = after
         return at
 
+    def data(self, at: int, data: bytes) -> int:
+        return self.read(at, *(1 << b for b in data))
+
     def text(self, at: int, text: str) -> int:
-        return self.read(at, *(1 << b for b in text.encode()))
+        return self.data(at, text.encode())
 
     def either(self, at: int, ways: Iterable[Callable[[int], int]]) -> int:
         after = self.state()
@@ -473,12 +476,17 @@ def json_text(value: object) -> str:
 class Grammar:
     """An automaton that is in exactly one state. State 0 is the dead end, and 1 is the start."""
 
-    def __init__(self, schema: object) -> None:
+    def __init__(self, schema: object, around: tuple[bytes, bytes] | None = None) -> None:
+        """`around` comes before and after the value. Then there may be several, one per line."""
         for longest in LENGTHS:
             try:
                 builder = Builder(schema, longest)
                 start = builder.state()
-                final = builder.value(start, schema)
+                begin = builder.data(start, around[0]) if around else start
+                final = builder.value(begin, schema)
+                if around:
+                    final = builder.data(final, around[1])
+                    builder.jumps[builder.data(final, b"\n")].append(start)
                 self.table, self.distance = determinize(builder, start, final)
                 break
             except RecursionError as error:

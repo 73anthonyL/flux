@@ -109,13 +109,13 @@ def upload(values: list, dtype: torch.dtype, device: torch.device) -> torch.Tens
 
 def constrain(logits: torch.Tensor, sampling: list[Chunk]) -> torch.Tensor:
     """Rule out the tokens that would break the schema of a request, given the text before them."""
-    if not any(c.request.guide for c in sampling):
-        return logits
     places = []
     for c in sampling:
         r = c.request
         room = len(r.prompt) + r.max_new_tokens - len(r.tokens)
         places += r.guide.places(r.tokens, c.draft, room) if r.guide else [None] * len(rows(c))
+    if not any(places):
+        return logits
     return logits.masked_fill(~allowed(places), float("-inf"))
 
 

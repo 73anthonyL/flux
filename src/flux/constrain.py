@@ -15,6 +15,10 @@ from .grammar import DEAD, Grammar
 if TYPE_CHECKING:
     from tokenizers import Tokenizer
 
+MARKS = {"<tool_call>": b"\xfe", "</tool_call>": b"\xff"}
+"""Tokens with a meaning of their own, and how a grammar writes them. UTF-8 never uses these bytes,
+so the model cannot spell such a token with others, and it cannot appear inside a string."""
+
 AT_ONCE = 32
 """States worked out together. Each takes a few MB on the way for Qwen2.5."""
 
@@ -68,7 +72,7 @@ class Vocabulary:
 
 
 def token_bytes(tokenizer: Tokenizer, size: int) -> list[bytes | None]:
-    """The bytes of each token of a GPT-2 style tokenizer, and None for special ones.
+    """The bytes of each token of a GPT-2 style tokenizer, and None for those not to be used.
 
     Such a tokenizer writes every byte as one printable character: itself if it is one, or else
     the next unused character from 256 on.
@@ -77,10 +81,13 @@ def token_bytes(tokenizer: Tokenizer, size: int) -> list[bytes | None]:
     others = [b for b in range(256) if b not in printable]
     byte = {chr(b): b for b in printable} | {chr(256 + i): b for i, b in enumerate(others)}
     result: list[bytes | None] = [None] * size
-    special = {i for i, token in tokenizer.get_added_tokens_decoder().items() if token.special}
+    added = tokenizer.get_added_tokens_decoder()
     for text, i in tokenizer.get_vocab(with_added_tokens=False).items():
-        if i not in special:
-            result[i] = bytes(byte[c] for c in text)
+        data = bytes(byte[c] for c in text) if i not in added else b""
+        if data and not any(mark in data for mark in MARKS.values()):
+            result[i] = data
+    for i, token in added.items():
+        result[i] = MARKS.get(token.content)
     return result
 
 
@@ -117,7 +124,10 @@ class Rules:
         """The tokens of the text that must come next, cut as the tokenizer would cut them. The
         model may prefer to cut it differently, which is why these are only guesses."""
         if state not in self.proposals:
-            forced = self.grammar.forced(state).decode(errors="ignore")
+            data = self.grammar.forced(state)
+            for token, mark in MARKS.items():
+                data = data.replace(mark, token.encode())
+            forced = data.decode(errors="ignore")
             self.proposals[state] = tuple(self.vocabulary.encode(forced)) if forced else ()
         return self.proposals[state]
 
@@ -155,34 +165,50 @@ def allowed(places: Sequence[Place | None]) -> Tensor:
     return torch.stack(rows) < limit[:, None]
 
 
-class Guide:
-    """Follows the output of one request through the rules, which other requests may share."""
+FREE = -1
+"""The state of an output that no rules apply to yet."""
 
-    def __init__(self, rules: Rules, prompt_tokens: int) -> None:
-        self.rules, self.prompt_tokens = rules, prompt_tokens
-        self.states = [1]  # after each token of the output so far
+
+class Guide:
+    """Follows the output of one request through the rules, which other requests may share.
+
+    With a `trigger`, the output is free until that token. The rules then begin with it.
+    """
+
+    def __init__(self, rules: Rules, prompt_tokens: int, trigger: int | None = None) -> None:
+        self.rules, self.prompt_tokens, self.trigger = rules, prompt_tokens, trigger
+        self.states = [1 if trigger is None else FREE]  # after each token of the output so far
+
+    def advance(self, state: int, token: int) -> int:
+        if state != FREE:
+            return self.rules.advance(state, token)
+        return self.rules.advance(1, token) if token == self.trigger else FREE
 
     def after(self, tokens: Sequence[int]) -> int:
         """The state after all tokens of the request."""
         for token in tokens[self.prompt_tokens + len(self.states) - 1 :]:
-            self.states.append(self.rules.advance(self.states[-1], token))
+            self.states.append(self.advance(self.states[-1], token))
         return self.states[-1]
 
-    def places(self, tokens: Sequence[int], draft: Sequence[int], room: int) -> list[Place]:
+    def places(self, tokens: Sequence[int], draft: Sequence[int], room: int) -> list[Place | None]:
         """Where the output is, and where it would be after each guess."""
         states = [self.after(tokens)]
         for token in draft:
-            states.append(self.rules.advance(states[-1], token))
-        return [(self.rules, state, room - i) for i, state in enumerate(states)]
+            states.append(self.advance(states[-1], token))
+        return [
+            None if state == FREE else (self.rules, state, room - i)
+            for i, state in enumerate(states)
+        ]
 
     def propose(self, tokens: Sequence[int]) -> tuple[int, ...]:
-        return self.rules.propose(self.after(tokens))
+        state = self.after(tokens)
+        return () if state == FREE else self.rules.propose(state)
 
     def fitting(self, tokens: Sequence[int], draft: tuple[int, ...]) -> tuple[int, ...]:
         """The guesses before the first one that breaks the rules."""
         state = self.after(tokens)
         for i, token in enumerate(draft):
-            state = self.rules.advance(state, token)
+            state = self.advance(state, token)
             if not state:
                 return draft[:i]
         return draft
