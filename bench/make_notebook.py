@@ -265,6 +265,24 @@ for name, summary in rows:
 shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
 
 
+PACKED = ("src/flux/*.*", "bench/*.py", "tests/**/*.*", "pyproject.toml")
+LEFT_OUT = {"tests/test_charts.py", "tests/test_notebook.py"}
+"""They check the pictures and the notebook, of which the GPU machine has none."""
+
+
+def pack() -> bytes:
+    """What the notebook carries of this repository, as a zip file. All of its tests have to pass
+    with nothing else, because the notebook ends if they do not."""
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+        for pattern in PACKED:
+            for file in sorted(ROOT.glob(pattern)):
+                name = file.relative_to(ROOT).as_posix()
+                if file.suffix != ".pyc" and name not in LEFT_OUT:
+                    archive.write(file, name)
+    return packed.getvalue()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -290,13 +308,7 @@ def main() -> None:
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
     args = parser.parse_args()
-    packed = io.BytesIO()
-    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
-        for pattern in ("src/flux/*.*", "bench/*.py", "tests/**/*.*", "pyproject.toml"):
-            for file in sorted(ROOT.glob(pattern)):
-                if file.suffix != ".pyc":
-                    archive.write(file, file.relative_to(ROOT))
-    project = base64.b64encode(packed.getvalue()).decode()
+    project = base64.b64encode(pack()).decode()
 
     def cell(kind: str, source: str) -> dict:
         extra = {"execution_count": None, "outputs": []} if kind == "code" else {}
