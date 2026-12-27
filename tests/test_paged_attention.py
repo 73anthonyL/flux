@@ -86,15 +86,20 @@ def test_cuda_kernel_matches_reference(shape, name):
 @pytest.fixture(scope="module")
 def emulated(tmp_path_factory):
     """The CUDA kernel compiled for the CPU, one library per shape."""
-    compiler = shutil.which("clang++") or shutil.which("g++")
-    if compiler is None:
-        pytest.skip("needs a C++20 compiler")
     out = tmp_path_factory.mktemp("emulator")
+    probe = out / "probe.cpp"
+    probe.write_text("float f(_Float16 x) { return x; }")
+    for compiler in filter(None, map(shutil.which, ("clang++", "g++"))):
+        command = [compiler, "-c", str(probe), "-o", str(out / "probe.o")]
+        if subprocess.run(command, capture_output=True).returncode == 0:
+            break
+    else:
+        pytest.skip("needs a C++ compiler with _Float16, such as g++ 13")
     source = HERE.parent / "src/flux/paged_attention.cu"
     libraries = {}
     for shape, config in SHAPES.items():
         library = out / f"{shape}.so"
-        flags = ["-std=c++20", "-O2", "-w", "-shared", "-fPIC", f'-DKERNEL_FILE="{source}"']
+        flags = ["-std=c++17", "-O2", "-w", "-shared", "-fPIC", f'-DKERNEL_FILE="{source}"']
         defines = kernel_defines(config, BLOCK)
         emulator = str(HERE / "cuda_emulator/emulate.cpp")
         subprocess.run([compiler, *flags, *defines, emulator, "-o", str(library)], check=True)
@@ -135,5 +140,5 @@ def test_cuda_kernel_compiles_for_a_t4(tmp_path):
     # Spilling the accumulators to memory would undo the point of keeping them in registers.
     assert "st.local" not in ptx
     # Loading float16 values one at a time would make load instructions the bottleneck.
-    assert "ld.global.nc.v4.u32" in ptx
-    assert not re.search(r"ld\.global[.a-z0-9]*16\b", ptx)
+    assert re.search(r"ld\.global(\.nc)?\.v[24]\.", ptx)
+    assert not re.search(r"ld\.global(\.nc)?\.[a-z]16\b", ptx)

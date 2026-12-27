@@ -37,6 +37,7 @@ def sh(command, check=True):
     code = subprocess.run(command, shell=True, executable="/bin/bash").returncode
     if check and code:
         raise RuntimeError(f"exit code {code}")
+    return code
 
 sh("nvidia-smi --query-gpu=name,driver_version,memory.total,ecc.mode.current --format=csv")
 sh("python -c 'import torch, sys; print(sys.version, torch.__version__, torch.version.cuda)'")
@@ -52,21 +53,31 @@ else:
 print(MODEL)"""
 
 TESTS = """sh("pip install -q pytest transformers==5.20.0")  # the version flux was tested against
-sh(f"FLUX_TEST_MODEL={MODEL} python -m pytest -q -rs")"""
+sh(f"FLUX_TEST_MODEL={MODEL} python -m pytest -q --ignore tests/test_paged_attention.py")
 
-CALIBRATE = """sh(f"python bench/attention.py --model {MODEL} --out results/t4_attention.json")
-sh(f"python bench/calibrate.py --model {MODEL} --out results/t4_hardware.json")"""
+# The CUDA kernel had never run on a GPU when this was written. If it fails here, the rest of
+# the notebook still measures flux with the portable version, which copies blocks first.
+sh("python -m pytest -q -rs tests/test_paged_attention.py -k 'emulated or t4'", check=False)
+on_gpu = sh("python -m pytest -q -rs tests/test_paged_attention.py -k test_cuda_kernel_matches",
+            check=False)
+ATTENTION = "auto" if on_gpu == 0 else "gather"
+print("DECODE ATTENTION:", ATTENTION)"""
+
+CALIBRATE = """if ATTENTION == "auto":
+    sh(f"python bench/attention.py --model {MODEL} --out results/t4_attention.json", check=False)
+sh(f"python bench/calibrate.py --model {MODEL} --attention {ATTENTION} "
+   f"--out results/t4_hardware.json")"""
 
 FLUX = """for workload in ["chat-light", "chat-heavy", "chat-shared-prompt", "agents"]:
     sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} "
-       f"--out results/t4_flux_{workload}.json")
+       f"--attention {ATTENTION} --out results/t4_flux_{workload}.json")
     sh(f"python bench/predict.py --run results/t4_flux_{workload}.json "
        f"--hardware results/t4_hardware.json")"""
 
 ABLATION = """for name, flags in {
-    "static": "--policy static",
-    "prefill_first": "--policy prefill_first --step-tokens 2048",
-    "no_prefix_cache": "--no-prefix-cache",
+    "static": f"--attention {ATTENTION} --policy static",
+    "prefill_first": f"--attention {ATTENTION} --policy prefill_first --step-tokens 2048",
+    "no_prefix_cache": f"--attention {ATTENTION} --no-prefix-cache",
     "copying_attention": "--attention gather",
 }.items():
     sh(f"python bench/serve.py flux --model {MODEL} --workload chat-shared-prompt {flags} "
