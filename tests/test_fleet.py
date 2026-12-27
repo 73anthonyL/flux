@@ -101,6 +101,26 @@ def test_no_answer_is_lost_when_a_busy_server_is_killed(tmp_path):
         processes[ports[1]].wait()
         processes[ports[1]] = start("flux.server", ports[1], *options)
         wait_for(lambda: workers_of(router)[1]["up"])
+
+        # Asked to end instead, a server finishes what it has, and nothing has to be taken over.
+        with ThreadPoolExecutor(12) as pool:
+            jobs = [pool.submit(ask, router, "/v1/completions", body(i)) for i in range(90)]
+            wait_for(lambda: workers_of(router)[0]["unfinished"] >= 2)
+            processes[ports[0]].send_signal(signal.SIGTERM)
+            assert processes[ports[0]].wait(30) == 0
+            again = [job.result() for job in jobs]
+        assert [status for status, _ in again] == [200] * 90
+        assert [text_of(reply) for _, reply in again] == [text_of(replies[i][1]) for i in range(90)]
+        failures = f'flux_router_failures_total{{worker="{addresses[0]}"}} 0'
+        assert failures in ask(router, "/metrics")[1]
+        # The router itself does the same.
+        with ThreadPoolExecutor(8) as pool:
+            jobs = [pool.submit(ask, router, "/v1/completions", body(i)) for i in range(8)]
+            wait_for(lambda: sum(w["unfinished"] for w in workers_of(router)) == 8)
+            processes[router].send_signal(signal.SIGTERM)
+            last = [text_of(job.result()[1]) for job in jobs]
+        assert last == [text_of(reply) for _, reply in again[:8]]
+        assert processes[router].wait(30) == 0
     finally:
         for process in processes.values():
             process.kill()

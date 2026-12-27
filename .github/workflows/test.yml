@@ -17,3 +17,18 @@ jobs:
       - run: ruff check . && ruff format --check .
       # Runs the CUDA kernel's logic on the CPU, and compiles it for a T4 if clang can.
       - run: python -m pytest -q -rs
+
+  # Kills, freezes and restarts servers under load, and checks every answer.
+  chaos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e . pytest transformers==5.20.0
+      - run: python bench/soak.py --minutes 2 --clients 6 --out soak.json
+      - run: python bench/router_load.py --streams 100 400 --out load.json

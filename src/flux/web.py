@@ -3,14 +3,61 @@
 from __future__ import annotations
 
 import json
+import signal
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_BODY_BYTES = 8 * 2**20
 
 
+NOTICE = 3.0
+"""Seconds in which a router learns that a server is leaving. It asks every second."""
+
+
 class HttpServer(ThreadingHTTPServer):
     request_queue_size = 256  # the default of 5 refuses clients that arrive in a burst
     daemon_threads = True
+
+    def __init__(self, *args: object) -> None:
+        self.open, self.lock, self.leaving = 0, threading.Lock(), False
+        super().__init__(*args)
+
+    def process_request_thread(self, *args: object) -> None:
+        with self.lock:
+            self.open += 1
+        try:
+            super().process_request_thread(*args)
+        finally:
+            with self.lock:
+                self.open -= 1
+
+    def serve_until_told(self, grace: float = 60.0) -> None:
+        """Until SIGTERM, which is how a program is asked to end, for example to be replaced by a
+        newer one. Then /health says so for a moment, in which requests are still taken, and what
+        has begun may end."""
+
+        def finish() -> None:
+            time.sleep(NOTICE)
+            self.shutdown()
+            deadline = time.monotonic() + grace
+            while self.open and time.monotonic() < deadline:
+                time.sleep(0.02)
+
+        finishing = threading.Thread(target=finish, name="finish")
+
+        def leave(*_: object) -> None:
+            if not self.leaving:
+                self.leaving = True
+                finishing.start()
+
+        signal.signal(signal.SIGTERM, leave)
+        try:
+            self.serve_forever()
+            finishing.join()
+        except KeyboardInterrupt:
+            pass
+        self.server_close()
 
 
 class BadRequest(ValueError):

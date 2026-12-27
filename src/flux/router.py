@@ -14,17 +14,20 @@ most sampled answers soon come out differently.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import http.client
 import itertools
 import json
+import resource
+import signal
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from .kv_cache import Key
 from .monitor import write
 from .routing import Router, Routing, prefix_keys
-from .web import BadRequest, HttpServer, JsonHandler
+from .web import MAX_BODY_BYTES, BadRequest, JsonHandler
 
 TOKEN_BYTES = 4
 """A usual token of English text. The router has no tokenizer and measures prompts in bytes."""
@@ -32,6 +35,11 @@ TOKEN_BYTES = 4
 TRIES = 2
 """How many workers may fail while they have a request. It could be what makes them fail, and must
 not take down all of them."""
+
+
+SILENT = 3
+"""After so many checks without any answer, a worker counts as frozen, and others take over what it
+has not finished. One missed check only means that it gets nothing new. It may just be busy."""
 
 
 def prompt_keys(body: dict, key_tokens: int) -> tuple[list[Key], int]:
@@ -56,6 +64,8 @@ class Fleet:
         self.ids = itertools.count()
         self.lock = threading.Lock()
         self.sent, self.failed = [0] * len(addresses), [0] * len(addresses)
+        self.missed = [0] * len(addresses)
+        self.on_silence: Callable[[int], None] = lambda i: None
         self.check_every = check_every
         self.closing = threading.Event()
         self.check()
@@ -77,14 +87,18 @@ class Fleet:
                 connection.request("GET", "/health")
                 up = connection.getresponse().status == 200
             except (OSError, http.client.HTTPException):
-                up = False
+                up = None
             finally:
                 connection.close()
-            self.set_up(i, up)
+            self.heard(i, up)
 
-    def set_up(self, i: int, up: bool) -> None:
+    def heard(self, i: int, up: bool | None) -> None:
+        """Whether a worker wants requests, or None if it did not answer."""
         with self.lock:
-            self.router.set_up(i, up)
+            self.missed[i] = self.missed[i] + 1 if up is None else 0
+            self.router.set_up(i, bool(up))
+        if self.missed[i] == SILENT:
+            self.on_silence(i)
 
     def choose(self, request_id: int, keys: Sequence[Key], tokens: int) -> int | None:
         with self.lock:
@@ -146,6 +160,14 @@ class ClientGone(Exception):
     pass
 
 
+class WorkerFailed(Exception):
+    pass
+
+
+BROKEN = (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError)
+"""What reading from a connection raises if the other side stops halfway or sends nonsense."""
+
+
 @dataclass
 class Answer:
     """What a client has of a streamed answer."""
@@ -154,130 +176,245 @@ class Answer:
     tokens: list[int] | None = field(default_factory=list)
     """The tokens behind these events, or None if a worker did not report them."""
 
+    def learn(self, reports: list[bytes | None]) -> None:
+        """Remember what a worker said about its events before it failed."""
+        if None in reports:
+            self.tokens = None
+        elif self.tokens is not None:
+            tokens = [token for report in reports for token in json.loads(report)]
+            self.tokens = max(self.tokens, tokens, key=len)
 
-def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
-    """`patience` is how long a worker may stay silent before the router gives up on an answer."""
 
-    class Handler(JsonHandler):
-        def do_GET(self) -> None:
-            if self.path == "/health":
-                workers = fleet.state()
+async def read_head(reader: asyncio.StreamReader) -> tuple[list[str], dict[str, str]]:
+    """The first line of an HTTP message, in its three parts, and the headers in lower case."""
+    first, *lines = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1").split("\r\n")
+    parts = first.split(" ", 2)
+    if len(parts) < 2:
+        raise ValueError("this is not HTTP")
+    pairs = (line.partition(":") for line in lines if line)
+    return parts, {name.strip().lower(): value.strip() for name, _, value in pairs}
+
+
+class Gateway:
+    """The router over HTTP. One thread carries all connections, because most of them only wait."""
+
+    def __init__(self, fleet: Fleet, patience: float = 600.0) -> None:
+        """`patience` is how long a worker may stay silent before the router gives up on it."""
+        self.fleet, self.patience = fleet, patience
+        self.open: set[asyncio.Task] = set()
+        self.to_workers: list[set[asyncio.WriteTransport]] = [set() for _ in fleet.addresses]
+
+    async def listen(self, host: str, port: int) -> asyncio.Server:
+        loop = asyncio.get_running_loop()
+        self.fleet.on_silence = lambda i: loop.call_soon_threadsafe(self.hang_up, i)
+        return await asyncio.start_server(self.serve, host, port, backlog=4096)
+
+    def hang_up(self, worker: int) -> None:
+        """On a worker that is frozen. Whoever waits for it then goes to another one."""
+        for transport in self.to_workers[worker]:
+            transport.abort()
+
+    async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """One request. Every connection carries only one."""
+        task = asyncio.current_task()
+        self.open.add(task)
+        try:
+            async with asyncio.timeout(60):
+                (method, path, *_), headers = await read_head(reader)
+                raw = await self.read_body(reader, writer, headers) if method == "POST" else b""
+            if method == "POST":
+                await self.route(writer, method, path, raw)
+            elif method != "GET":
+                self.fail(writer, 405, "only GET and POST are supported")
+            elif path == "/health":
+                workers = self.fleet.state()
                 up = any(worker["up"] for worker in workers)
-                return self.reply(200 if up else 503, {"workers": workers})
-            if self.path == "/metrics":
-                return self.reply_text(200, fleet.metrics(), "text/plain; version=0.0.4")
-            self.route({})
+                self.reply(writer, 200 if up else 503, json.dumps({"workers": workers}).encode())
+            elif path == "/metrics":
+                text = self.fleet.metrics().encode()
+                self.reply(writer, 200, text, "text/plain; version=0.0.4")
+            else:
+                await self.route(writer, method, path, b"")
+            await writer.drain()
+        except BadRequest as error:
+            self.fail(writer, 400, str(error))
+        except (*BROKEN, ClientGone):
+            pass  # nobody is there to be told
+        finally:
+            writer.close()
+            self.open.discard(task)
 
-        def do_POST(self) -> None:
+    async def read_body(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, headers: dict[str, str]
+    ) -> bytes:
+        length = headers.get("content-length", "")
+        if not length.isdecimal() or not 0 < int(length) <= MAX_BODY_BYTES:
+            raise BadRequest("missing or oversized body")
+        if headers.get("expect", "").lower() == "100-continue":
+            writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+        return await reader.readexactly(int(length))
+
+    def reply(
+        self,
+        writer: asyncio.StreamWriter,
+        status: int,
+        data: bytes,
+        kind: str = "application/json",
+        worker: str = "",
+    ) -> None:
+        writer.write(self.head(status, kind, worker, len(data)) + data)
+
+    def fail(self, writer: asyncio.StreamWriter, status: int, message: str) -> None:
+        error = {"error": {"message": message, "type": "invalid_request_error"}}
+        self.reply(writer, status, json.dumps(error).encode())
+
+    @staticmethod
+    def head(status: int, kind: str, worker: str = "", length: int | None = None) -> bytes:
+        lines = [f"HTTP/1.1 {status} {http.client.responses.get(status, '')}"]
+        lines += [f"Content-Type: {kind}", "Connection: close"]
+        lines += [f"X-Flux-Worker: {worker}"] if worker else []
+        lines += ["Cache-Control: no-cache"] if length is None else [f"Content-Length: {length}"]
+        return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+
+    async def route(self, writer: asyncio.StreamWriter, method: str, path: str, raw: bytes) -> None:
+        def read() -> tuple[dict, list[Key], int]:
+            body = JsonHandler.parse(raw) if raw else {}
+            return body, *prompt_keys(body, self.fleet.router.key_tokens)
+
+        # A long prompt takes milliseconds, in which nobody else would get their tokens.
+        body, keys, tokens = await asyncio.to_thread(read) if len(raw) > 100_000 else read()
+        request_id, failures, answer = next(self.fleet.ids), 0, Answer()
+        while failures < TRIES and answer.tokens is not None:
+            if body.get("stream"):
+                body["answer_so_far"] = answer.tokens or body.get("answer_so_far", [])
+                raw = json.dumps(body).encode()
+            worker = self.fleet.choose(request_id, keys, tokens)
+            if worker is None:
+                break
+            connection = None
             try:
-                body = self.parse(self.read_raw())
-            except BadRequest as error:
-                return self.fail(400, str(error))
-            self.route(body)
-
-        def route(self, body: dict) -> None:
-            keys, tokens = prompt_keys(body, fleet.router.key_tokens)
-            request_id, failures = next(fleet.ids), 0
-            answer = Answer()
-            while failures < TRIES and answer.tokens is not None:
-                if body.get("stream"):
-                    body["answer_so_far"] = answer.tokens or body.get("answer_so_far", [])
-                worker = fleet.choose(request_id, keys, tokens)
-                if worker is None:
-                    break
-                connection = http.client.HTTPConnection(fleet.addresses[worker], timeout=5)
                 try:
-                    try:
-                        connection.connect()
-                    except OSError:  # it never saw the request, so this is not a failure of it
-                        fleet.failure(worker)
-                        continue
-                    connection.sock.settimeout(patience)
-                    if self.forward(connection, worker, request_id, body, answer):
-                        return
+                    host, port = self.fleet.addresses[worker].rsplit(":", 1)
+                    async with asyncio.timeout(5):
+                        connection = await asyncio.open_connection(host, int(port))
+                    self.to_workers[worker].add(connection[1].transport)
+                except OSError:  # it never saw the request, so this is not a failure of it
+                    self.fleet.failure(worker)
+                    continue
+                try:
+                    message = self.request(method, path, self.fleet.addresses[worker], raw)
+                    return await self.forward(
+                        connection, message, writer, worker, request_id, answer
+                    )
+                except WorkerFailed:
                     failures += 1
-                    fleet.failure(worker)
-                except ClientGone:
-                    return  # closing the connection tells the worker
-                finally:
-                    connection.close()
-                    fleet.finished(worker, request_id)
+                    self.fleet.failure(worker)
+            finally:
+                if connection:
+                    self.to_workers[worker].discard(connection[1].transport)
+                    connection[1].close()  # which also tells the worker if the client has left
+                self.fleet.finished(worker, request_id)
+        if not answer.events:
+            self.fail(writer, 503, "no worker could answer")
+
+    @staticmethod
+    def request(method: str, path: str, address: str, raw: bytes) -> bytes:
+        """In HTTP 1.0, so that the answer comes as it is and not in chunks."""
+        lines = [f"{method} {path} HTTP/1.0", f"Host: {address}"]
+        lines += ["Content-Type: application/json", f"Content-Length: {len(raw)}"] if raw else []
+        return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + raw
+
+    async def forward(
+        self,
+        connection: tuple[asyncio.StreamReader, asyncio.StreamWriter],
+        message: bytes,
+        writer: asyncio.StreamWriter,
+        worker: int,
+        request_id: int,
+        answer: Answer,
+    ) -> None:
+        """Pass an answer on. Raises WorkerFailed if there is no end of it."""
+        reader, to_worker = connection
+        address = self.fleet.addresses[worker]
+        try:
+            async with asyncio.timeout(self.patience) as limit:
+                to_worker.write(message)
+                (_, status, *_), headers = await read_head(reader)
+                if int(status) >= 500:
+                    raise WorkerFailed
+                self.fleet.answering(worker, request_id)
+                kind = headers.get("content-type", "")
+                if kind == "text/event-stream":
+                    return await self.pass_events_on(reader, writer, address, answer, limit)
+                length = headers.get("content-length")
+                data = await (reader.readexactly(int(length)) if length else reader.read())
+        except TimeoutError:
             if not answer.events:
-                self.fail(503, "no worker could answer")
+                self.fail(writer, 504, "the worker took too long")
+            return
+        except BROKEN as error:
+            raise WorkerFailed from error
+        if not answer.events:
+            self.reply(writer, int(status), data, kind, address)
 
-        def forward(
-            self,
-            connection: http.client.HTTPConnection,
-            worker: int,
-            request_id: int,
-            body: dict,
-            answer: Answer,
-        ) -> bool:
-            """Pass an answer on. False if the worker failed before the end of it."""
-            try:
-                posted = self.command == "POST"
-                headers = {"Content-Type": "application/json"} if posted else {}
-                raw = json.dumps(body).encode() if posted else None
-                connection.request(self.command, self.path, raw, headers)
-                with connection.getresponse() as response:
-                    if response.status >= 500:
-                        return False
-                    fleet.answering(worker, request_id)
-                    kind = response.headers.get("Content-Type", "")
-                    if kind == "text/event-stream":
-                        return self.pass_events_on(response, fleet.addresses[worker], answer)
-                    text = response.read().decode()
-            except TimeoutError:
-                if not answer.events:
-                    self.fail(504, "the worker took too long")
-                return True
-            except (OSError, http.client.HTTPException):
-                return False
-            if not answer.events:
-                self.reply_text(response.status, text, kind, fleet.addresses[worker])
-            return True
-
-        def start_events(self, address: str) -> None:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("X-Flux-Worker", address)
-            self.end_headers()
-
-        def pass_events_on(
-            self, response: http.client.HTTPResponse, address: str, answer: Answer
-        ) -> bool:
-            """A worker that takes over goes through the tokens so far again. That makes the same
-            events, which the client already has."""
-            position, tokens, reported = 0, [], None
-            for line in response:
-                if not line.endswith(b"\n"):
-                    return False
-                if line.startswith(b": ["):
-                    reported = json.loads(line[2:])
-                if not line.startswith(b"data: "):
-                    continue  # an empty line ends each event
-                end = line.strip() == b"data: [DONE]"
-                position += 1
-                if position > answer.events:
-                    try:
+    async def pass_events_on(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        address: str,
+        answer: Answer,
+        limit: asyncio.Timeout,
+    ) -> None:
+        """A worker that takes over goes through the tokens so far again. That makes the same
+        events, which the client already has."""
+        now = asyncio.get_running_loop().time
+        reports: list[bytes | None] = []  # of the tokens behind each event, not parsed yet
+        rest = b""
+        try:
+            while data := await reader.read(65_536):
+                limit.reschedule(now() + self.patience)
+                *events, rest = (rest + data).split(b"\n\n")
+                new = []
+                for event in events:
+                    report = None
+                    if event.startswith(b": ["):
+                        report, _, event = event.partition(b"\n")
+                    if not event.startswith(b"data: "):
+                        continue
+                    reports.append(report and report[2:])
+                    if len(reports) > answer.events:
                         if not answer.events:  # so another worker can still start from nothing
-                            self.start_events(address)
-                        self.wfile.write(line + b"\n")
-                    except OSError as error:
-                        raise ClientGone from error
-                    answer.events = position
-                if end:
-                    return True
-                if reported is None:
-                    answer.tokens = None
-                elif answer.tokens is not None:
-                    tokens += reported
-                    answer.tokens = max(answer.tokens, tokens, key=len)
-                reported = None
-            return False
+                            new.append(self.head(200, "text/event-stream", address))
+                        new += event, b"\n\n"
+                        answer.events += 1
+                    if event == b"data: [DONE]":
+                        writer.write(b"".join(new))
+                        return
+                writer.write(b"".join(new))
+                try:
+                    await writer.drain()  # which waits if the client does not keep up
+                except OSError as error:
+                    raise ClientGone from error
+        except BROKEN as error:
+            answer.learn(reports)
+            raise WorkerFailed from error
+        answer.learn(reports)
+        raise WorkerFailed
 
-    return Handler
+
+async def run(gateway: Gateway, host: str, port: int, grace: float = 30.0) -> None:
+    """Until SIGTERM or SIGINT. Then no new connections, but the open ones may end in peace."""
+    server = await gateway.listen(host, port)
+    workers = gateway.fleet.state()
+    up = sum(worker["up"] for worker in workers)
+    print(f"http://{host}:{port}/v1, {up} of {len(workers)} workers are up", flush=True)
+    stop = asyncio.Event()
+    for sign in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(sign, stop.set)
+    await stop.wait()
+    server.close()
+    if gateway.open:
+        await asyncio.wait(gateway.open, timeout=grace)
 
 
 def main() -> None:
@@ -290,14 +427,12 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
+    # Every stream takes two files, and the usual limit on Linux is 1,024.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = 65_536 if hard == resource.RLIM_INFINITY else min(hard, 65_536)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, wanted), hard))
     fleet = Fleet(args.workers, args.routing, cache_tokens=args.cache_tokens)
-    server = HttpServer((args.host, args.port), make_handler(fleet))
-    up = sum(worker["up"] for worker in fleet.state())
-    print(f"http://{args.host}:{args.port}/v1, {up} of {len(args.workers)} workers are up")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        server.server_close()
+    asyncio.run(run(Gateway(fleet), args.host, args.port))
 
 
 if __name__ == "__main__":

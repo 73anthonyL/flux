@@ -238,8 +238,12 @@ def make_handler(
 
         def do_GET(self) -> None:
             if self.path == "/health":
-                ok = serving.failure is None
-                self.reply(200 if ok else 500, {"status": "ok" if ok else str(serving.failure)})
+                if serving.failure is not None:
+                    self.reply(500, {"status": str(serving.failure)})
+                elif self.server.leaving:
+                    self.reply(503, {"status": "leaving"})
+                else:
+                    self.reply(200, {"status": "ok"})
             elif self.path == "/metrics":
                 self.reply_text(200, serving.monitor.text(), "text/plain; version=0.0.4")
             elif self.path == "/v1/models":
@@ -598,10 +602,7 @@ def main() -> None:
     server = HttpServer((args.host, args.port), handler)
     attention = type(engine.executor.decode_attention).__name__
     print(f"http://{args.host}:{args.port}/v1 on {device}, {attention}, {blocks * block} KV tokens")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        server.server_close()
+    server.serve_until_told()
 
 
 if __name__ == "__main__":

@@ -1,10 +1,12 @@
 """Routing between several workers: the choice itself, in simulation, and over HTTP."""
 
+import asyncio
 import http.client
 import json
 import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -15,7 +17,7 @@ from flux.cost_model import CostModel, Hardware
 from flux.engine import Engine
 from flux.executor import SimExecutor
 from flux.kv_cache import KVCache
-from flux.router import TRIES, Fleet, make_handler, prompt_keys
+from flux.router import SILENT, TRIES, Fleet, Gateway, prompt_keys
 from flux.routing import Router, Routing, prefix_keys
 from flux.scheduler import Request, SchedulerConfig
 from flux.web import HttpServer, JsonHandler
@@ -214,7 +216,7 @@ class FakeWorker:
                         self.send_header("Content-Length", "100")
                         self.end_headers()
                         self.wfile.write(b"beginning")
-                    case mood if mood == "writes" or mood.startswith("dies"):
+                    case mood if mood in ("writes", "freezes") or mood.startswith("dies"):
                         self.send_response(200)
                         self.send_header("Content-Type", "text/event-stream")
                         self.end_headers()
@@ -233,7 +235,9 @@ class FakeWorker:
                             "dies first": 0,
                         }
                         self.wfile.write("".join(lines[: count.get(worker.mood, 3)]).encode())
-                        if worker.mood != "writes":
+                        if worker.mood == "freezes":
+                            worker.proceed.wait(20)
+                        elif worker.mood != "writes":
                             self.wfile.write(b": [77]\ndata: 7")  # it dies here
                     case "streams":
                         self.send_response(200)
@@ -262,11 +266,16 @@ class Front:
 
     def __init__(self, addresses: list[str], **options) -> None:
         self.fleet = Fleet(addresses, **{"routing": Routing.LEAST_WORK, **options})
-        self.server = HttpServer(("127.0.0.1", 0), make_handler(self.fleet, patience=5))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.loop, self.gateway = asyncio.new_event_loop(), Gateway(self.fleet, patience=5)
+        threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        self.server = self.do(self.gateway.listen("127.0.0.1", 0))
+        self.address = self.server.sockets[0].getsockname()
+
+    def do(self, work):
+        return asyncio.run_coroutine_threadsafe(work, self.loop).result(20)
 
     def open(self, body: dict, path: str = "/v1/completions", method: str = "POST"):
-        connection = http.client.HTTPConnection(*self.server.server_address, timeout=20)
+        connection = http.client.HTTPConnection(*self.address, timeout=20)
         connection.request(method, path, json.dumps(body))
         return connection, connection.getresponse()
 
@@ -275,8 +284,8 @@ class Front:
         return response.status, response.read().decode(), response.headers["X-Flux-Worker"]
 
     def stop(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
+        self.loop.call_soon_threadsafe(self.server.close)
+        self.loop.call_soon_threadsafe(self.loop.stop)
         self.fleet.close()
 
 
@@ -465,15 +474,34 @@ def test_pieces_arrive_while_the_worker_still_writes(front, workers):
     wait_for(lambda: busy(front) == 0)
 
 
+def test_what_a_frozen_worker_has_goes_to_another(front, workers):
+    workers[0].mood, workers[0].name = "freezes", "a"
+    workers[1].mood = workers[2].mood = "writes"
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(front.ask, {"prompt": "x", "stream": True})
+        wait_for(lambda: workers[0].seen)
+        for _ in range(SILENT - 1):
+            front.fleet.heard(0, None)
+        assert [w["up"] for w in front.fleet.state()] == [False, True, True]
+        time.sleep(0.1)
+        assert not job.done()  # it may only be busy
+        front.fleet.heard(0, None)
+        assert words_of(job.result(10)[1]) == ["hello", "a1", "a2", "w3", "w4", "[DONE]"]
+    workers[0].proceed.set()
+    front.fleet.heard(0, True)
+    assert front.fleet.missed[0] == 0 and front.fleet.state()[0]["up"]
+    wait_for(lambda: busy(front) == 0)
+
+
 def test_bad_requests_never_reach_a_worker(front, workers):
-    connection = http.client.HTTPConnection(*front.server.server_address, timeout=20)
+    connection = http.client.HTTPConnection(*front.address, timeout=20)
     connection.request("POST", "/v1/completions", "{")
     assert connection.getresponse().status == 400
     assert not any(worker.seen for worker in workers)
 
 
 def test_health_and_models_through_the_router(front, workers):
-    connection = http.client.HTTPConnection(*front.server.server_address, timeout=20)
+    connection = http.client.HTTPConnection(*front.address, timeout=20)
     connection.request("GET", "/health")
     response = connection.getresponse()
     assert response.status == 200
