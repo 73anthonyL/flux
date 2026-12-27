@@ -1,0 +1,51 @@
+{
+ "model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+ "tokens": 160,
+ "accidents": [
+  {
+   "accident": "crash",
+   "server": "server-a",
+   "same_answer": true,
+   "events_before": 40,
+   "events": 162,
+   "longest_pause_s": 0.14939929899998106,
+   "usual_pause_s": 0.025432269000020824,
+   "back_after_s": 0.20206140900000946
+  },
+  {
+   "accident": "freeze",
+   "server": "server-a",
+   "same_answer": true,
+   "events_before": 40,
+   "events": 162,
+   "longest_pause_s": 8.858773513000017,
+   "usual_pause_s": 0.025530176999950527,
+   "back_after_s": 1.0077774220000038
+  },
+  {
+   "accident": "unplug",
+   "server": "server-a",
+   "same_answer": true,
+   "events_before": 40,
+   "events": 162,
+   "longest_pause_s": 3.0406695710000236,
+   "usual_pause_s": 0.025240580000001955,
+   "back_after_s": 0.8088966619999951
+  },
+  {
+   "accident": "restart",
+   "server": "server-a",
+   "same_answer": true,
+   "events_before": 40,
+   "events": 162,
+   "longest_pause_s": 0.032678246999978455,
+   "usual_pause_s": 0.025129402000004575,
+   "back_after_s": 2.0164784049999867
+  }
+ ],
+ "tokens_by_server": {
+  "server-a:8000": 0.0,
+  "server-b:8000": 521.0
+ },
+ "failures": 3.0
+}

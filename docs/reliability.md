@@ -58,6 +58,30 @@ but a judge must not tip like that, and the test now computes in float64.
 That the test can fail was checked too. With a planted bug, a router that gives up after the first
 failure, half a minute was enough for 25 wrong answers.
 
+## The same over a real network
+
+The tests above kill processes on one machine. There the operating system closes the connections of
+the dead, so the router hears about it at once. [`compose.yaml`](../compose.yaml) runs the router
+and two servers in containers, each with a network of its own, where a server can also just go
+silent. [`containers.py`](../bench/containers.py) breaks one of them after a quarter of an answer,
+on a machine of GitHub, with every push:
+
+| What happens to the server | Longest pause in the answer | Who writes the rest |
+|---|---|---|
+| It is killed | 0.15 s | The other one |
+| Its network is unplugged | 3.0 s | The other one |
+| It is frozen | 8.9 s | The other one |
+| It is asked to restart | 0.03 s | It does so itself, and restarts afterwards |
+
+Usually 0.025 s pass from one piece of text to the next. Each answer was the same as the undisturbed
+one, word for word. This is one run with SmolLM2-135M on the CPU and one client
+([numbers](../results/ci_containers.json)). A frozen server takes longest, because it still has an
+address and accepts connections, so only three missed health checks give it away.
+
+The first run found a bug before anything was broken on purpose: the server did not start. The image
+installs what a new user gets, and that was version 1.0 of `tokenizers`, which no longer has the
+functions that flux calls. The other tests install `transformers`, which keeps the older version.
+
 ## One router for many servers
 
 The first router had a thread for every connection. A load test showed where that ends

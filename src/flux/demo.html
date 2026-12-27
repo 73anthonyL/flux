@@ -51,6 +51,7 @@ button:disabled { opacity: .45; cursor: default; }
   color: var(--paper); background: var(--stop); border-radius: 4px; white-space: normal; vertical-align: 1px;
 }
 #answer .hint { color: var(--soft); }
+#resting { margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--soft); border-radius: 6px; font-size: 14px; }
 #facts { min-height: 24px; font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .server { border-top: 3px solid var(--who); padding: 12px 0 22px; }
 .server h2 { font-size: 17px; margin: 0; display: flex; justify-content: space-between; align-items: baseline; }
@@ -76,12 +77,13 @@ summary { cursor: pointer; font-weight: 600; }
     <section aria-label="Your question">
       <form id="ask">
         <input id="prompt" aria-label="Question" autocomplete="off" maxlength="400" value="Tell me the story of a lighthouse keeper who finds a letter.">
-        <button id="send">Ask</button>
+        <button id="send" disabled>Ask</button>
       </form>
       <div id="answer"><span class="hint">Ask something, then kill the server that is writing.</span></div>
       <div id="facts" role="status"></div>
     </section>
     <section aria-label="Servers">
+      <p id="resting" role="status"></p>
       <div id="servers"></div>
       <div class="more">
         <button class="plain" id="crowd">Add 16 more readers</button>
@@ -104,7 +106,7 @@ summary { cursor: pointer; font-weight: 600; }
 const $ = (id) => document.getElementById(id);
 const names = ["Server A", "Server B", "Server C", "Server D"];
 const colour = (i) => (i % 2 ? "var(--b)" : "var(--a)");
-let addresses = [], before = [], writing = null, busy = false;
+let addresses = [], before = [], writing = null, busy = false, ready = false;
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -169,7 +171,7 @@ $("ask").addEventListener("submit", async (event) => {
   } catch (error) {
     box.append(el("span", { className: "cut", textContent: error.message }));
   }
-  busy = false; writing = null; $("send").disabled = false; buttons();
+  busy = false; writing = null; used = performance.now(); $("send").disabled = !ready; buttons();
 });
 
 $("crowd").addEventListener("click", () => tell("/crowd"));
@@ -212,7 +214,7 @@ function draw(servers) {
     box.querySelector(".kept").style.width = 100 * memory.kept / memory.blocks + "%";
     box.querySelector(".small").textContent = state
       ? `Memory: ${(100 * memory.used / memory.blocks).toFixed(0)}% in use, ${(100 * memory.kept / memory.blocks).toFixed(0)}% kept for prompts that come again. ${state.requests.length} answers at once.`
-      : "Its memory is gone, with everything it was working on.";
+      : server.starts > 1 ? "Its memory is gone, with everything it was working on." : "Loading the model.";
     box.querySelector(".rows").replaceChildren(...(state ? state.requests.slice(0, 32) : []).map((r) => {
       const fill = el("i"); fill.style.width = 100 * r.written / r.limit + "%"; return el("b", {}, fill);
     }));
@@ -220,16 +222,49 @@ function draw(servers) {
   });
 }
 
-async function watch() {
-  try {
-    const { servers, crowd } = await (await fetch("/state")).json();
-    $("crowd").disabled = crowd > 0;
-    $("crowd").textContent = crowd ? `${crowd} other readers` : "Add 16 more readers";
-    addresses = servers.map((s) => s.address);
-    draw(servers);
-  } catch { /* the next look may work */ }
-  setTimeout(watch, document.hidden ? 2000 : 300);
+async function look() {
+  const { servers, crowd } = await (await fetch("/state")).json();
+  $("crowd").disabled = crowd > 0;
+  $("crowd").textContent = crowd ? `${crowd} other readers` : "Add 16 more readers";
+  addresses = servers.map((s) => s.address);
+  ready = servers.some((s) => s.up);
+  $("send").disabled = busy || !ready;
+  draw(servers);
+  if (!resting) $("resting").hidden = true;
 }
-watch();
+
+/* A server that is paid by the hour runs for as long as somebody asks it something. So this page
+   only asks while it can be seen and was used in the last minutes. */
+const REST = 3 * 60 * 1000;
+let resting = true, looking = false, used = 0;
+
+async function watch() {
+  if (looking) return;
+  looking = true;
+  while (!resting) {
+    await look().catch(() => {}); // the next look may work
+    await new Promise((done) => setTimeout(done, 300));
+  }
+  looking = false;
+}
+
+function wake() {
+  if (document.hidden) return;
+  used = performance.now();
+  if (!resting) return;
+  resting = false;
+  $("resting").textContent = "Asking the servers. If they were switched off, they need about a minute to start.";
+  watch();
+}
+
+setInterval(() => {
+  if (resting || busy || (!document.hidden && performance.now() - used < REST)) return;
+  resting = true;
+  $("resting").textContent = "Paused, because nobody seems to be here. Move the pointer or press a key to go on.";
+  $("resting").hidden = false;
+}, 1000);
+for (const event of ["pointermove", "pointerdown", "keydown", "scroll"]) addEventListener(event, wake, { passive: true });
+document.addEventListener("visibilitychange", wake);
+wake();
 </script>
 </html>

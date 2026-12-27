@@ -166,7 +166,8 @@ curl http://127.0.0.1:8000/v1/chat/completions -d '{"messages": [{"role": "user"
 ```
 
 This image computes on the CPU. [Every push](.github/workflows/containers.yml) builds it, starts it,
-and then crashes, freezes, unplugs and restarts its servers in the middle of an answer.
+and then [crashes, freezes, unplugs and restarts](docs/reliability.md#the-same-over-a-real-network)
+its servers in the middle of an answer.
 
 ## Serve a model
 
@@ -225,7 +226,8 @@ Qwen2.5 and Qwen3 do.
 | `src/flux/demo.py`, `demo.html` | The page on which visitors kill servers |
 | `src/flux/cluster.py` | Several simulated engines behind the router |
 | `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |
-| `Dockerfile`, `compose.yaml`, `deploy/` | Two servers, the router and Prometheus as containers |
+| `Dockerfile`, `compose.yaml` | Two servers, the router and Prometheus as containers |
+| `deploy/modal_app.py` | The demo page on a rented GPU, written but not tried yet |
 | `bench/` | Every number here and in `docs/`, plus serving runs and a simulated ablation |
 
 ## Run
