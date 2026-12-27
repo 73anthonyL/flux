@@ -135,6 +135,11 @@ for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
         sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} {flags} "
            f"--attention {ATTENTION} --out results/t4_flux_{name}_{workload}.json")"""
 
+MAIN_MEMORY = """sh("python -m pytest -q -rs tests/test_main_memory.py", check=False)
+for trace, rates in {"toolagent": "1 1.5", "conversation": "1"}.items():
+    sh(f"python bench/main_memory.py run --model {MODEL} --requests 1000 --traces {trace} "
+       f"--rates {rates} --out results/t4_main_memory_{trace}.json")"""
+
 FOURBIT = """sh("python -m pytest -q -rs tests/test_quantized.py", check=False)
 sh("python bench/calibration_text.py --out /kaggle/temp/c4.txt")
 def rounded(model, name):
@@ -262,6 +267,7 @@ def main() -> None:
             "launching",
             "routing",
             "fourbit",
+            "memory",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -312,6 +318,7 @@ def main() -> None:
         "calls": [CALLS],
         "routing": [ROUTING],
         "fourbit": [FOURBIT, FOURBIT_CALLS, SEVEN],
+        "memory": [MAIN_MEMORY],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]

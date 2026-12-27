@@ -36,7 +36,7 @@ def rows(chunk: Chunk) -> range:
     return range(chunk.end, chunk.end + len(chunk.draft) + 1)
 
 
-def step_shape(plan: list[Chunk], block_size: int) -> StepShape:
+def step_shape(plan: list[Chunk], block_size: int, copied: int = 0) -> StepShape:
     def padded(tokens: int) -> int:
         return -(-tokens // block_size) * block_size
 
@@ -48,6 +48,7 @@ def step_shape(plan: list[Chunk], block_size: int) -> StepShape:
         decode_entries=sum(histories),
         chunks=tuple((c.count, padded(c.end)) for c in chunks),
         samples=sum(1 + len(c.draft) for c in plan if c.samples),
+        copied=copied,
     )
 
 
@@ -76,7 +77,10 @@ class SimExecutor(Executor):
         self.busy_until = 0.0
 
     def launch(self, plan: list[Chunk], cache: KVCache) -> Wait:
-        duration = self.cost.step_time(step_shape(plan, cache.block_size))
+        shape = step_shape(plan, cache.block_size, cache.tokens_to_copy)
+        duration = self.cost.step_time(shape)
+        if cache.main_memory is not None:
+            cache.main_memory.take()
         ready = self.busy_until = max(self.busy_until, self.clock) + duration
         # A distinct token per position keeps outputs from matching each other in the cache. It
         # also means that nothing repeats, so there is never anything to guess.
@@ -153,6 +157,44 @@ def choose(
     return torch.where(temperature > 0, drawn, greedy[:, None])[:, 0]
 
 
+class Slots:
+    """KV entries in main memory, one row per slot. `MainMemory` knows what is in them.
+
+    On an NVIDIA GPU the copies run on its stream, after the last step and before the next one, so
+    nothing here waits for them.
+    """
+
+    def __init__(self, pool: KVPool, num_slots: int) -> None:
+        self.pool = pool
+        self.on_nvidia = pool.all.device.type == "cuda"
+        tensors, _, heads, width = pool.all.shape
+        self.data = torch.empty(
+            (num_slots, tensors, pool.block_size, heads, width),
+            dtype=pool.all.dtype,
+            pin_memory=self.on_nvidia,
+        )
+
+    def _rows(self, blocks: list[int]) -> torch.Tensor:
+        size, device = self.pool.block_size, self.pool.all.device
+        first = torch.tensor(blocks, device=device) * size
+        return (first[:, None] + torch.arange(size, device=device)).flatten()
+
+    def copy(self, saves: dict[int, int], loads: dict[int, int]) -> None:
+        whole = self.pool.all
+        tensors, _, heads, width = whole.shape
+        if saves:
+            rows = whole.index_select(1, self._rows(list(saves.values())))
+            rows = rows.view(tensors, len(saves), -1, heads, width).transpose(0, 1).contiguous()
+            for slot, row in zip(saves, rows, strict=True):
+                self.data[slot].copy_(row, non_blocking=self.on_nvidia)
+        if loads:
+            shape = (len(loads), *self.data.shape[1:])
+            rows = torch.empty(shape, dtype=whole.dtype, device=whole.device)
+            for slot, row in zip(loads.values(), rows, strict=True):
+                row.copy_(self.data[slot], non_blocking=self.on_nvidia)
+            whole.index_copy_(1, self._rows(list(loads)), rows.transpose(0, 1).flatten(1, 2))
+
+
 class TorchExecutor(Executor):
     def __init__(
         self,
@@ -161,14 +203,17 @@ class TorchExecutor(Executor):
         block_size: int,
         decode_attention: DecodeAttention | None = None,
         record: Callable[[Work], Work] | None = None,
+        num_slots: int = 0,
     ) -> None:
-        """`record` turns the work of a step into something that repeats it, see graphs.py."""
+        """`record` turns the work of a step into something that repeats it, see graphs.py.
+        `num_slots` blocks fit into main memory, as many as `cache.main_memory` has."""
         self.model = model
         self.decode_attention = decode_attention or best_attention(
             model.config, block_size, model.device, model.dtype
         )
         blocks = num_blocks + bool(record)
         self.pool = KVPool(model.config, blocks, block_size, model.dtype, model.device)
+        self.slots = Slots(self.pool, num_slots) if num_slots else None
         self.graphs = (
             DecodeGraphs(model, self.pool, num_blocks, self.decode_attention, record)
             if record
@@ -273,6 +318,8 @@ class TorchExecutor(Executor):
         return self.graphs.run(tokens, positions, slots, tables, self._upload, fill_in)
 
     def launch(self, plan: list[Chunk], cache: KVCache) -> Wait:
+        if cache.main_memory is not None:
+            self.slots.copy(*cache.main_memory.take())
         logits = self._replay(plan, cache)
         if logits is None:
             logits = self.model.forward(self.build(plan, cache), self.pool, self.decode_attention)

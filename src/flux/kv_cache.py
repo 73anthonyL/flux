@@ -12,6 +12,10 @@ A block is in exactly one of three states:
 
 Cached and blank blocks are both "free": either can be handed out. Blank ones go
 first, then cached ones in least-recently-released order.
+
+There can be a second, larger store in main memory. A cached block that is handed out is
+copied there first, and a prompt that needs it later gets a copy back, which is much faster
+than computing it again.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ from __future__ import annotations
 import hashlib
 from array import array
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 Key = bytes
 
@@ -47,6 +51,7 @@ class BlockAllocator:
         # Front is handed out next.
         self._free: OrderedDict[int, None] = OrderedDict.fromkeys(range(num_blocks))
         self.evictions = 0
+        self.on_eviction: Callable[[Key, int], None] = lambda key, block: None
 
     @property
     def num_free(self) -> int:
@@ -62,6 +67,7 @@ class BlockAllocator:
             del self._by_key[key]
             self._key[block] = None
             self.evictions += 1
+            self.on_eviction(key, block)
         self._ref[block] = 1
         return block
 
@@ -106,13 +112,86 @@ class BlockAllocator:
             raise AssertionError("key index has stale entries")
 
 
+class MainMemory:
+    """Which slot of main memory holds which block, and what has to be copied.
+
+    The scheduler decides on copies while it plans a step. They happen when the step starts, all
+    saves before all loads, and before the model writes anything. So two things need care. A slot
+    that will be loaded from must not be given to another block by a save of the same step. And a
+    block that is handed out again must not still be filled by an earlier load.
+    """
+
+    def __init__(self, num_slots: int) -> None:
+        self.num_slots = num_slots
+        self._slot: OrderedDict[Key, int] = OrderedDict()  # least recently used first
+        self._blank = list(range(num_slots))
+        self._pinned: set[int] = set()  # will be loaded from when the step starts
+        self.saves: dict[int, int] = {}  # slot -> the block to copy into it
+        self.loads: dict[int, int] = {}  # block -> the slot to copy into it
+        self.saved = self.loaded = 0
+
+    def __contains__(self, key: Key) -> bool:
+        return key in self._slot
+
+    def save(self, key: Key, block: int) -> None:
+        """The block will be overwritten. Keep its contents, unless they are here already."""
+        self.loads.pop(block, None)
+        if key in self._slot:
+            self._slot.move_to_end(key)
+            return
+        if not self._blank:
+            oldest = next((k for k, slot in self._slot.items() if slot not in self._pinned), None)
+            if oldest is None:
+                return
+            self._blank.append(self._slot.pop(oldest))
+        slot = self._slot[key] = self._blank.pop()
+        self.saves[slot] = block
+
+    def pin(self, keys: Sequence[Key]) -> None:
+        """Keep these blocks until the step starts."""
+        for key in keys:
+            self._slot.move_to_end(key)
+            self._pinned.add(self._slot[key])
+
+    def load(self, key: Key, block: int) -> None:
+        self.loads[block] = self._slot[key]
+
+    def take(self) -> tuple[dict[int, int], dict[int, int]]:
+        """The copies for the step that starts now: slot -> block, and then block -> slot."""
+        saves, loads = self.saves, self.loads
+        self.saved += len(saves)
+        self.loaded += len(loads)
+        self.saves, self.loads = {}, {}
+        self._pinned.clear()
+        return saves, loads
+
+    def check(self) -> None:
+        """Raise if any invariant is broken. Used by the tests after every operation."""
+        used = list(self._slot.values())
+        if sorted(used + self._blank) != list(range(self.num_slots)):
+            raise AssertionError("every slot must be blank or hold one block")
+        if not set(self.loads.values()) <= self._pinned <= set(used):
+            raise AssertionError("a slot that will be loaded from could be given away")
+        if not self.saves.keys() <= set(used):
+            raise AssertionError("a block is saved into a slot that nobody could find")
+
+
 class KVCache:
     """Per-request block tables on top of the allocator."""
 
-    def __init__(self, num_blocks: int, block_size: int, prefix_caching: bool = True) -> None:
+    def __init__(
+        self,
+        num_blocks: int,
+        block_size: int,
+        prefix_caching: bool = True,
+        main_memory: MainMemory | None = None,
+    ) -> None:
         self.allocator = BlockAllocator(num_blocks)
         self.block_size = block_size
         self.prefix_caching = prefix_caching
+        self.main_memory = main_memory
+        if main_memory is not None:
+            self.allocator.on_eviction = main_memory.save
         self._tables: dict[int, list[int]] = {}
         self._keys: dict[int, list[Key]] = {}
         self._published: dict[int, int] = {}
@@ -131,8 +210,15 @@ class KVCache:
             keys.append(block_key(keys[-1] if keys else b"", tokens[i * size : (i + 1) * size]))
         return keys
 
-    def _match(self, request_id: int, tokens: Sequence[int]) -> list[int]:
-        """Longest run of cached blocks, always leaving one token to compute.
+    @property
+    def tokens_to_copy(self) -> int:
+        """Between the GPU and main memory, when the next step starts."""
+        memory = self.main_memory
+        return self.block_size * (len(memory.saves) + len(memory.loads)) if memory else 0
+
+    def _match(self, request_id: int, tokens: Sequence[int]) -> list[tuple[Key, int | None]]:
+        """Longest run of cached blocks, always leaving one token to compute. Blocks that are only
+        in main memory are None.
 
         The last token must go through the model even on a full hit, because its logits
         are what we sample from.
@@ -142,30 +228,43 @@ class KVCache:
         matched = []
         for key in self._extend_keys(request_id, tokens, (len(tokens) - 1) // self.block_size):
             block = self.allocator.lookup(key)
-            if block is None:
+            if block is None and (self.main_memory is None or key not in self.main_memory):
                 break
-            matched.append(block)
+            matched.append((key, block))
         return matched
 
     def admit(self, request_id: int, tokens: Sequence[int], reserve: int = 0) -> int | None:
         """Start a request if all of `tokens` fits with `reserve` blocks left over.
 
         Returns how many tokens were already cached, or None if it does not fit. Blocks for
-        the uncached part are not taken yet; `grow` does that chunk by chunk.
+        the uncached part are not taken yet; `grow` does that chunk by chunk. Blocks for what
+        comes from main memory are taken, and their contents will be there when the step runs.
         """
         if request_id in self._tables:
             raise ValueError(f"request {request_id} already admitted")
         matched = self._match(request_id, tokens)
+        here = [block for _, block in matched if block is not None]
         # Matched blocks nobody is using sit in the free pool, so taking them uses it up too.
-        revived = sum(self.allocator._ref[b] == 0 for b in matched)
-        needed = self.blocks_for(len(tokens)) - len(matched)
+        revived = sum(self.allocator._ref[b] == 0 for b in here)
+        needed = self.blocks_for(len(tokens)) - len(here)
         if needed + revived + reserve > self.allocator.num_free:
             return None
-        for block in matched:
+        # Making room for the others may evict blocks and overwrite slots, but none of these.
+        for block in here:
             self.allocator.retain(block)
-        self._tables[request_id] = matched
+        if len(here) < len(matched):
+            self.main_memory.pin([key for key, block in matched if block is None])
+        self._tables[request_id] = [
+            self._fetch(key) if block is None else block for key, block in matched
+        ]
         self._published[request_id] = len(matched)
         return len(matched) * self.block_size
+
+    def _fetch(self, key: Key) -> int:
+        block = self.allocator.allocate()
+        self.main_memory.load(key, block)
+        self.allocator.publish(block, key)
+        return block
 
     def grow(self, request_id: int, num_tokens: int, reserve: int = 0) -> bool:
         """Make room for `num_tokens` in total, leaving `reserve` blocks. All or nothing."""

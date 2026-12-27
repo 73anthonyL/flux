@@ -76,7 +76,8 @@ class Engine:
         plan = self.scheduler.schedule(self.executor.now(), self._prompt_token_time)
         planning = time.perf_counter() - clock
         if plan:
-            shape, start = step_shape(plan, self.cache.block_size), self.executor.now()
+            shape = step_shape(plan, self.cache.block_size, self.cache.tokens_to_copy)
+            start = self.executor.now()
             wait = self.executor.launch(plan, self.cache)
             self._launched.append(Launched(plan, shape, start, planning, wait))
         elif not self._launched:

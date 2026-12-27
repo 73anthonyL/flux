@@ -80,7 +80,9 @@ class Monitor:
             self.requests['reason="cancelled"'] += 1
 
     def text(self) -> str:
-        scheduler, blocks = self.engine.scheduler, self.engine.cache.allocator
+        scheduler, cache = self.engine.scheduler, self.engine.cache
+        blocks, memory = cache.allocator, cache.main_memory
+        loaded = memory.loaded * cache.block_size if memory else 0
         tokens = self.tokens
         with self.lock:
             metrics = [
@@ -90,6 +92,7 @@ class Monitor:
                 ("counter", "requests_total", "Requests that ended.", self.requests),
                 ("counter", "prompt_tokens_total", "Tokens in prompts.", tokens["prompt"]),
                 ("counter", "cached_prompt_tokens_total", "Not computed.", tokens["cached"]),
+                ("counter", "main_memory_tokens_total", "Copied back to the GPU.", loaded),
                 ("counter", "output_tokens_total", "Tokens generated.", tokens["output"]),
                 ("counter", "guessed_tokens_total", "Guesses checked.", tokens["guessed"]),
                 ("counter", "accepted_tokens_total", "Right guesses.", tokens["accepted"]),

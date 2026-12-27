@@ -61,8 +61,10 @@ class KVPool:
     ) -> None:
         shape = (num_blocks * block_size, config.num_kv_heads, config.head_dim)
         self.block_size = block_size
-        self.k = [torch.zeros(shape, dtype=dtype, device=device) for _ in range(config.num_layers)]
-        self.v = [torch.zeros(shape, dtype=dtype, device=device) for _ in range(config.num_layers)]
+        # One tensor, so that a block can be copied from or to all layers at once.
+        self.all = torch.zeros((2 * config.num_layers, *shape), dtype=dtype, device=device)
+        self.k = list(self.all[: config.num_layers])
+        self.v = list(self.all[config.num_layers :])
 
     def write(self, layer: int, slots: Tensor, k: Tensor, v: Tensor) -> None:
         self.k[layer].index_copy_(0, slots, k)

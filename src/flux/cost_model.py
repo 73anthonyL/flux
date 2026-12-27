@@ -32,6 +32,7 @@ class StepShape:
     decode_entries: int  # sum of their histories, in tokens
     chunks: tuple[tuple[int, int], ...]  # (tokens, context) of each prompt chunk
     samples: int
+    copied: int = 0  # tokens whose KV entries came from main memory or went there
 
     @property
     def tokens(self) -> int:
@@ -45,6 +46,7 @@ class Hardware:
     step_overhead: float  # seconds per step, whatever is in it
     chunk_overhead: float  # extra seconds per prompt chunk, which gets its own attention calls
     attention: float | None = None  # FLOP/s of prompt attention; the same as `compute` if None
+    link: float = 12e9  # bytes/s between the GPU and main memory, a guess for PCIe 3.0 x16
 
 
 T4_DATASHEET = Hardware(compute=65e12, memory=320e9, step_overhead=0.0, chunk_overhead=0.0)
@@ -103,6 +105,7 @@ class CostModel:
             )
             for name, work in self.work(step).items()
         }
+        parts["copies"] = step.copied * self.config.kv_bytes_per_token(self.dtype_bytes) / hw.link
         return parts | {"overhead": hw.step_overhead + hw.chunk_overhead * len(step.chunks)}
 
     def step_time(self, step: StepShape) -> float:

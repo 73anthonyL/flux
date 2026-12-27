@@ -58,7 +58,9 @@ def step_models(path: Path) -> dict[str, CostModel | LinearModel]:
     fields = StepShape.__dataclass_fields__
     fitted = [s for s in recorded["steps"] if not s["held_out"]]
     shapes = [
-        StepShape(**{k: s[k] for k in fields} | {"chunks": tuple(map(tuple, s["chunks"]))})
+        StepShape(
+            **{k: s[k] for k in fields if k in s} | {"chunks": tuple(map(tuple, s["chunks"]))}
+        )
         for s in fitted
     ]
     measured, in_place = [s["measured"] for s in fitted], recorded["in_place"]

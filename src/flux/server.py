@@ -32,7 +32,7 @@ from .engine import Engine
 from .executor import TorchExecutor
 from .grammar import Grammar
 from .graphs import CudaRecorder
-from .kv_cache import KVCache
+from .kv_cache import KVCache, MainMemory
 from .model import Qwen2
 from .monitor import Monitor
 from .patterns import Unsupported
@@ -423,6 +423,12 @@ def main() -> None:
     parser.add_argument("--model", type=Path, required=True, help="a Qwen2.5 snapshot directory")
     parser.add_argument("--device", default=None, help="cuda, mps or cpu; found if left out")
     parser.add_argument("--kv-gb", type=float, default=2.0)
+    parser.add_argument(
+        "--main-memory-gb",
+        type=float,
+        default=0.0,
+        help="keep cached prompts here once --kv-gb is full; for GPUs with memory of their own",
+    )
     parser.add_argument("--max-running", type=int, default=64)
     parser.add_argument(
         "--graphs", action="store_true", help="record decode steps as CUDA graphs when starting"
@@ -452,14 +458,16 @@ def main() -> None:
     dtype = torch.float32 if device == "cpu" else torch.float16
     model = Qwen2.load(args.model, device, dtype)
     block = 16
-    blocks = TorchExecutor.blocks_that_fit(
-        model.config, block, int(args.kv_gb * 1e9), dtype.itemsize
+    blocks, slots = (
+        TorchExecutor.blocks_that_fit(model.config, block, int(size * 1e9), dtype.itemsize)
+        for size in (args.kv_gb, args.main_memory_gb)
     )
-    executor = TorchExecutor(model, blocks, block, record=CudaRecorder() if args.graphs else None)
+    recorder = CudaRecorder() if args.graphs else None
+    executor = TorchExecutor(model, blocks, block, record=recorder, num_slots=slots)
     executor.record_all(args.max_running)
     engine = Engine(
         executor,
-        KVCache(blocks, block),
+        KVCache(blocks, block, main_memory=MainMemory(slots) if slots else None),
         SchedulerConfig(
             max_running=args.max_running,
             draft_tokens=args.draft_tokens,
