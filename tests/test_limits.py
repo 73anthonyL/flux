@@ -31,10 +31,22 @@ def test_a_burst_is_fine_and_then_the_rate_counts():
     with pytest.raises(Refused) as refused:
         limits.admit({}, "1.1.1.1")
     assert refused.value.wait == 2  # seconds for one request at 30 per minute
+    clock.now = 1.0
+    with pytest.raises(Refused) as refused:
+        limits.admit({}, "1.1.1.1")
+    assert refused.value.wait == 1  # half of it has passed
     clock.now = 2.0
     assert [ask(limits) for _ in range(2)] == [200, 429]
     clock.now = 1000.0  # a long rest gives no more than a full bucket
     assert [ask(limits) for _ in range(4)] == [200, 200, 200, 429]
+
+
+def test_nobody_is_told_to_come_back_too_early():
+    limits = Limits(per_minute=40, burst=1, clock=Clock())
+    assert ask(limits) == 200
+    with pytest.raises(Refused) as refused:
+        limits.admit({}, "1.1.1.1")
+    assert refused.value.wait == 2  # it takes 1.5 seconds, and the header only knows whole ones
 
 
 def test_a_flood_of_clients_does_not_fill_the_memory(monkeypatch):
@@ -50,6 +62,18 @@ def test_a_flood_of_clients_does_not_fill_the_memory(monkeypatch):
     for i in range(50):
         ask(limits, f"second {i}")
     assert len(limits.buckets) <= 10
+
+
+def test_who_was_away_for_longest_is_forgotten_first(monkeypatch):
+    monkeypatch.setattr(Limits, "MOST_CLIENTS", 3)
+    clock = Clock()
+    limits = Limits(per_minute=1, burst=2, clock=clock)
+    for clock.now, who in enumerate(["ann", "bob", "cid", "ann"]):  # noqa: B020
+        assert ask(limits, who) == 200
+    assert {*limits.buckets} == {"ann", "bob", "cid"}  # who is known needs no room
+    assert ask(limits, "ann") == 429  # and does not get a new bucket either
+    ask(limits, "new")
+    assert {*limits.buckets} == {"ann", "cid", "new"}
 
 
 def test_a_key_is_needed_if_there_are_any(tmp_path):
@@ -84,7 +108,10 @@ def test_answers_have_a_longest_length():
     assert shorten(prompt="x") == {"prompt": "x", "max_tokens": 100}
     assert shorten(prompt="x", max_tokens=None)["max_tokens"] == 100
     assert shorten(prompt="x", max_tokens=5) == {"prompt": "x", "max_tokens": 5}
+    assert shorten(prompt="x", max_tokens=100)["max_tokens"] == 100
     for name in ("max_tokens", "max_completion_tokens"):
         with pytest.raises(Refused, match="at most 100"):
             shorten(prompt="x", **{name: 101})
     assert Limits().shorten({}, b"as it is") == b"as it is"
+    limits = Limits(most_tokens=1000)
+    assert shorten(prompt="x")["max_tokens"] == 256  # what the server would have taken

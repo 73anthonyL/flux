@@ -35,9 +35,19 @@ jobs:
       # Runs the CUDA kernel's logic on the CPU, and compiles it for a T4 if clang can.
       - run: python -m pytest -q -rs ${{ matrix.files }}
 
-  # Kills, freezes and restarts servers under load, and checks every answer.
-  chaos:
+  # Kills, freezes and restarts servers under load and checks every answer, and on another machine
+  # sends the router more and more streams.
+  under-load:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: chaos
+            command: python bench/soak.py --minutes 2 --clients 6 --out soak.json
+          - part: load
+            command: python bench/router_load.py --streams 100 400 --out load.json
+    name: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -47,5 +57,4 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e . pytest transformers==5.20.0
-      - run: python bench/soak.py --minutes 2 --clients 6 --out soak.json
-      - run: python bench/router_load.py --streams 100 400 --out load.json
+      - run: ${{ matrix.command }}

@@ -1,8 +1,11 @@
 """The page on which visitors kill servers, with real processes."""
 
+import asyncio
 import http.client
 import json
 import signal
+import sys
+import time
 from dataclasses import replace
 
 import pytest
@@ -11,6 +14,109 @@ pytest.importorskip("tokenizers")
 from test_fleet import ask, free_port, start, wait_for  # noqa: E402
 from test_model import TINY, hf_model  # noqa: E402
 from test_server import VOCAB, write_snapshot  # noqa: E402
+
+from flux.demo import Demo, Team  # noqa: E402
+from flux.limits import Refused  # noqa: E402
+
+SLEEPER = """
+import signal, sys, time
+def leave(*_):
+    open(sys.argv[1], "a").write("left in peace ")
+    sys.exit()
+signal.signal(signal.SIGTERM, leave)
+open(sys.argv[1], "a").write("began ")
+time.sleep(60)
+"""
+
+
+def test_the_team_starts_the_dead_again_and_ends_everybody(tmp_path):
+    notes = [tmp_path / "0", tmp_path / "1"]
+
+    def read(i: int) -> str:
+        return notes[i].read_text() if notes[i].exists() else ""
+
+    team = Team([[sys.executable, "-c", SLEEPER, str(note)] for note in notes], pause=0.1)
+    try:
+        wait_for(lambda: read(0) and read(1))
+        others = team.processes[0]
+        team.kill(1)
+        wait_for(lambda: read(1) == "began began ")
+        assert team.processes[0] is others and others.poll() is None and team.starts == [1, 2]
+    finally:
+        began = time.monotonic()
+        team.close()
+    assert time.monotonic() - began < 5 and not team.thread.is_alive()
+    assert read(0) == "began left in peace " and read(1) == "began began left in peace "
+
+
+class Fakes:
+    """A fleet and a team without any servers."""
+
+    def __init__(self, *up: bool) -> None:
+        self.addresses = [f"127.0.0.1:{free_port()}" for _ in up]
+        self.up, self.starts, self.killed = [*up], [1] * len(up), []
+
+    def state(self) -> list[dict]:
+        return [{"address": a, "up": u} for a, u in zip(self.addresses, self.up, strict=True)]
+
+    def kill(self, i: int) -> None:
+        self.killed.append(i)
+
+
+def test_one_server_always_stays(monkeypatch):
+    fakes = Fakes(True, True, True)
+    demo = Demo(fakes, fakes)
+
+    def kill(which: str) -> int:
+        try:
+            demo.kill(which)
+        except Refused as refused:
+            return refused.status
+        return 200
+
+    assert kill("1") == 200 and fakes.killed == [1]
+    assert kill("2") == 429  # not so soon after the last one
+    monkeypatch.setattr(Demo, "REST", 0.0)
+    fakes.up = [True, False, False]
+    assert kill("0") == 409  # the last one
+    fakes.up = [True, False, True]
+    assert kill("1") == 409  # it is dead already
+    assert [kill(which) for which in ("3", "-1", "x", "")] == [404] * 4
+    assert kill("2") == 200 and fakes.killed == [1, 2]
+
+
+def test_the_page_hears_of_servers_that_are_down():
+    fakes = Fakes(True, False)
+    state = json.loads(asyncio.run(Demo(fakes, fakes).state()))
+    assert [server["now"] for server in state["servers"]] == [None, None]
+    assert [server["up"] for server in state["servers"]] == [True, False]
+
+
+def test_the_other_readers_come_only_once_at_a_time(monkeypatch):
+    async def visit() -> None:
+        fakes, finish = Fakes(True, True), asyncio.Event()
+        asked = []
+
+        async def route(nobody: object, method: str, path: str, raw: bytes) -> None:
+            asked.append(json.loads(raw)["messages"][-1]["content"])
+            await finish.wait()
+
+        demo = Demo(fakes, fakes)
+        monkeypatch.setattr(demo, "route", route)
+        demo.gather()
+        with pytest.raises(Refused, match="still here"):
+            demo.gather()
+        await asyncio.sleep(0)
+        assert len({*asked}) == len(asked) == 16
+        finish.set()
+        await asyncio.gather(*demo.crowd)
+        await asyncio.sleep(0)
+        assert not demo.crowd
+        demo.gather()  # and now they may come again
+        await asyncio.gather(*demo.crowd)
+        assert len(asked) == 32
+
+    asyncio.run(visit())
 
 
 def test_an_answer_survives_a_visitor_who_kills_its_server(tmp_path):
@@ -25,6 +131,10 @@ def test_an_answer_survives_a_visitor_who_kills_its_server(tmp_path):
             return json.loads(ask(port, "/state")[1])["servers"]
         except OSError:
             return []
+
+    def sent() -> int:
+        lines = ask(port, "/metrics")[1].splitlines()
+        return sum(int(x.split()[-1]) for x in lines if x.startswith("flux_router_sent_total{"))
 
     try:
         wait_for(lambda: servers() and all(s["up"] and s["now"] for s in servers()))
@@ -55,7 +165,9 @@ def test_an_answer_survives_a_visitor_who_kills_its_server(tmp_path):
 
         wait_for(lambda: all(s["up"] for s in servers()))  # it was started again
         assert servers()[writing]["starts"] == 2
+        before = sent()
         assert ask(port, "/crowd", {"x": 1})[0] == 200
+        wait_for(lambda: sent() == before + 16)
         wait_for(lambda: json.loads(ask(port, "/state")[1])["crowd"] == 0)
         assert ask(port, "/v1/completions", {"prompt": "x", "max_tokens": 3001})[0] == 400
         demo.send_signal(signal.SIGTERM)
