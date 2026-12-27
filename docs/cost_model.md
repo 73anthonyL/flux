@@ -87,8 +87,26 @@ then served the first two parts at seven rates each ([`t4_run4`](../results/t4_r
 
 - **The prediction is good for one part and poor for the other:** 10% and 35% too high with the
   roofline model, 3% and 19% with the simpler line. As feared, both are too fast on busy steps.
-- **vLLM takes 1.6 times as many requests.** Prompts dominate this traffic, and that is where flux
-  is furthest behind. Its kernel covers only the decode part of a step.
+- **vLLM takes 1.6 times as many requests,** but part of that is a setting. flux served at most 64
+  requests at once here, and vLLM 256, which is its default.
+
+**Why, as far as the recorded steps tell.** This page used to say that flux loses on prompts because
+its kernel covers only the decode part of a step. The steps of the same 14 runs say otherwise. What a
+prompt costs for looking back at its history, which is all that such a kernel could save, is 3 to 7%
+of the time. Two other things cost more:
+
+- With 64 requests running, flux reads no new prompt until one of them ends. At 5 per second that
+  was so in 486 steps, 21 of 109 seconds, while up to 109 requests waited and 70% of the memory was
+  free. The chats in the [README](../README.md#against-vllm) never had more than 41 at once, so this
+  does not concern them.
+- A full step of 512 tokens takes flux 114 ms (the median of 3,742). vLLM does not report its steps,
+  but at full load, when most of them should carry a part of a prompt, its median gap between tokens
+  is 85 to 90 ms. Where the difference goes is not known yet.
+  [`prompt_parts.py`](../bench/prompt_parts.py) will take such a step apart.
+
+With up to 256 at once the simulator expects 2.54 and 3.64 requests per second instead of 2.23 and
+3.52 ([committed](../results/t4_capacity_prediction_at_once.json) before the run). So the setting
+should explain a part of the distance and not all of it.
 
 **What fails first, and a better order.** In the simulation it is always the first token. A burst
 arrives, a queue forms, and requests that are too late already hold up those that could still be in

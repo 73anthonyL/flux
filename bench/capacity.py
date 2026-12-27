@@ -73,11 +73,9 @@ def step_models(path: Path) -> dict[str, CostModel | LinearModel]:
 
 
 def simulate(job: tuple) -> dict:
-    model, trace, rate, seed, count, kv_gb, kv_bytes, first_token_target = job
+    model, trace, rate, seed, count, kv_gb, kv_bytes, options = job
     cache = KVCache(int(kv_gb * 1e9) // (kv_bytes * BLOCK), BLOCK)
-    engine = Engine(
-        SimExecutor(model), cache, SchedulerConfig(first_token_target=first_token_target)
-    )
+    engine = Engine(SimExecutor(model), cache, SchedulerConfig(**options))
     return summarize(engine.run(*make(trace, 32_000, seed, rate, count)), TARGET)
 
 
@@ -94,6 +92,7 @@ def predict(args: argparse.Namespace) -> None:
     models = step_models(args.hardware)
     config = next(m.config for m in models.values() if isinstance(m, CostModel))
     cases = list(product(models, args.seeds))
+    options = {"first_token_target": args.first_token_target, "max_running": args.max_running}
     jobs = [
         (
             models[name],
@@ -103,7 +102,7 @@ def predict(args: argparse.Namespace) -> None:
             args.requests,
             args.kv_gb,
             config.kv_bytes_per_token(),
-            args.first_token_target,
+            options,
         )
         for name, seed in cases
         for rate in args.rates
@@ -125,7 +124,7 @@ def predict(args: argparse.Namespace) -> None:
                 "rates": args.rates,
                 "requests": args.requests,
                 "kv_gb": args.kv_gb,
-                "first_token_target": args.first_token_target,
+                **options,
                 "predictions": predictions,
             },
             indent=1,
@@ -166,6 +165,7 @@ def main() -> None:
     first.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     first.add_argument("--requests", type=int, default=TRACE_REQUESTS)
     first.add_argument("--kv-gb", type=float, default=8.0)
+    first.add_argument("--max-running", type=int, default=64, help="requests at once")
     first.add_argument("--first-token-target", type=float, help="see SchedulerConfig")
     first.add_argument("--out", type=Path, required=True)
     second = commands.add_parser("compare")

@@ -14,7 +14,7 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | [Guessing ahead](docs/guessing.md) | Code edits 3.8 times faster for one user, 1.7 times for eight |
 | [JSON schemas](docs/schemas.md) | 200 of 200 answers valid, against 154 without the rules; 82% of 2,855 real schemas supported |
 | [Cost model](docs/cost_model.md) | 6.6% median error on steps it was not fitted to, worse on served traffic |
-| [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat, and takes 1.6 times the load on recorded traffic |
+| [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat, and takes 1.6 times the load on recorded traffic, [partly because of a setting](docs/cost_model.md) |
 
 | | Of the server and the router, on an M1 |
 |---|---|

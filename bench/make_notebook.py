@@ -101,6 +101,19 @@ for window, rates in RATES.items():
 sh("python bench/capacity.py compare --prediction results/t4_capacity_prediction.json "
    "--runs results/t4_flux_azure-chat_*_at_*.json", check=False)"""
 
+# What a higher limit brings, next to the old one on the same machine, and the clock of the GPU.
+AT_ONCE = """watch = subprocess.Popen("nvidia-smi -i 0 --query-gpu=timestamp,clocks.sm,power.draw,"
+    "temperature.gpu,clocks_throttle_reasons.active --format=csv -l 2 "
+    "> results/t4_clocks.csv", shell=True, executable="/bin/bash", start_new_session=True)
+sh(f"python bench/prompt_parts.py --model {MODEL} --out results/t4_prompt_parts.json", check=False)
+LIMITS = {256: {0: "2 2.5 3 3.5", 1: "2.5 3 3.5 4 4.5"}, 64: {0: "2.5", 1: "3"}}
+for limit, windows in LIMITS.items():
+    for window, rates in windows.items():
+        sh(f"python bench/serve.py flux --model {MODEL} --workload azure-chat --seed {window} "
+           f"--rates {rates} --attention {ATTENTION} --max-running {limit} "
+           f"--out results/t4_flux_{limit}_azure-chat_{window}.json", check=False)
+os.killpg(watch.pid, 15)"""
+
 HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 --new-tokens 128 "
    f"--kv-tokens 65536 --out results/t4_vs_hf.json", check=False)"""
 
@@ -304,6 +317,7 @@ def main() -> None:
             "parallel",
             "invariance",
             "adapters",
+            "at-once",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -352,6 +366,7 @@ def main() -> None:
         "parallel": [PARALLEL],
         "invariance": [INVARIANCE],
         "adapters": [ADAPTERS],
+        "at-once": [AT_ONCE],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]
