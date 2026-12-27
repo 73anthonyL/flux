@@ -1,7 +1,7 @@
 """Measure single steps, fit the cost model to some, and test it on the rest.
 
 Four models are scored: the T4 datasheet peaks, the guess written down before any T4 was
-measured, the roofline with rates measured separately and only its overheads fitted, and a
+measured, the roofline with two rates measured on their own and the rest fitted, and a
 fitted three-parameter line that knows nothing about hardware. The last one is there to keep
 the roofline honest.
 

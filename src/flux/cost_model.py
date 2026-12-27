@@ -8,6 +8,9 @@ longer (the roofline model):
 Decoding a few requests multiplies the weights by very few tokens, so reading the weights
 dominates and extra requests are almost free. Prefilling multiplies the same weights by
 hundreds of tokens, so arithmetic dominates.
+
+Attention of a prompt chunk gets an arithmetic rate of its own. It multiplies every new token with
+its whole history, and on a T4 it does that about nine times slower than a plain matrix product.
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ class Hardware:
     memory: float  # achievable bytes/s
     step_overhead: float  # seconds per step, whatever is in it
     chunk_overhead: float  # extra seconds per prompt chunk, which gets its own attention calls
+    attention: float | None = None  # FLOP/s of prompt attention; the same as `compute` if None
 
 
 T4_DATASHEET = Hardware(compute=65e12, memory=320e9, step_overhead=0.0, chunk_overhead=0.0)
@@ -91,8 +95,12 @@ class CostModel:
     def breakdown(self, step: StepShape) -> dict[str, float]:
         """Seconds per part of the step."""
         hw = self.hardware
+        rates = {"chunk_attention": hw.attention or hw.compute}
         parts = {
-            name: sum(max(flops / hw.compute, traffic / hw.memory) for flops, traffic in work)
+            name: sum(
+                max(flops / rates.get(name, hw.compute), traffic / hw.memory)
+                for flops, traffic in work
+            )
             for name, work in self.work(step).items()
         }
         return parts | {"overhead": hw.step_overhead + hw.chunk_overhead * len(step.chunks)}
@@ -140,17 +148,26 @@ def fit(
     measured: Sequence[float],
     in_place: bool = True,
 ) -> Hardware:
-    """Fit the two overheads, given compute and memory rates that were measured on their own.
+    """Fit the two overheads and the rate of prompt attention, given compute and memory rates that
+    were measured on their own.
 
-    Fitting all four from step times does not work. Reading the weights costs the same in every
+    Fitting everything from step times does not work. Reading the weights costs the same in every
     small step, and so does a fixed overhead, so slow memory and high overhead look identical
-    unless the memory rate is known from somewhere else.
+    unless the memory rate is known from somewhere else. Prompt attention can be told apart,
+    because nothing else grows with the new tokens times their history.
     """
     model = CostModel(config, Hardware(compute, memory, 0.0, 0.0), in_place)
+    parts = [model.breakdown(s) for s in steps]
+    # Beyond about ten tokens, arithmetic limits prompt attention, so its memory traffic is ignored.
+    known = [sum(p.values()) - p["chunk_attention"] for p in parts]
     measured = np.asarray(measured)
-    left_over = measured - [model.step_time(s) for s in steps]
-    chunks = np.array([len(s.chunks) for s in steps], dtype=float)
+    left_over = measured - known
+    chunks = [len(s.chunks) for s in steps]
+    flops = [sum(f for f, _ in model.work(s)["chunk_attention"]) for s in steps]
     weight = 1 / measured  # least squares on relative error
-    features = np.stack([np.ones_like(chunks), chunks], axis=1) * weight[:, None]
-    (step, chunk), *_ = np.linalg.lstsq(features, left_over * weight, rcond=None)
-    return Hardware(compute, memory, max(0.0, float(step)), max(0.0, float(chunk)))
+    features = np.stack([np.ones(len(steps)), chunks, flops], axis=1) * weight[:, None]
+    size = np.linalg.norm(features, axis=0)
+    size[size == 0] = 1.0  # no prompt chunks at all
+    found, *_ = np.linalg.lstsq(features / size, left_over * weight, rcond=None)
+    step, chunk, per_flop = np.maximum(found / size, 0.0).tolist()
+    return Hardware(compute, memory, step, chunk, 1 / per_flop if per_flop else None)
