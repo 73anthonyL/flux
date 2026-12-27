@@ -15,7 +15,7 @@ from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.kv_cache import KVCache
 from flux.model import Qwen2
-from flux.scheduler import SchedulerConfig
+from flux.scheduler import Request, SchedulerConfig
 
 tokenizers = pytest.importorskip("tokenizers")
 from flux.server import HttpServer, Serving, Text, make_handler  # noqa: E402
@@ -33,20 +33,21 @@ def byte_tokenizer():
     return tokenizer
 
 
-@pytest.fixture
-def server():
+def make_engine() -> Engine:
     config = replace(TINY, vocab_size=259)
     model = Qwen2(config, dict(hf_model(config).state_dict()))
-    engine = Engine(
-        TorchExecutor(model, BLOCKS, 4),
-        KVCache(BLOCKS, 4),
-        SchedulerConfig(max_running=16, max_step_tokens=64),
-    )
-    serving = Serving(engine)
-    handler = make_handler(serving, Text(byte_tokenizer()), "tiny")
+    settings = SchedulerConfig(max_running=16, max_step_tokens=64)
+    return Engine(TorchExecutor(model, BLOCKS, 4), KVCache(BLOCKS, 4), settings)
+
+
+@pytest.fixture
+def server():
+    text = Text(byte_tokenizer())
+    serving = Serving(make_engine())
+    handler = make_handler(serving, text, "tiny")
     http_server = HttpServer(("127.0.0.1", 0), handler)
     threading.Thread(target=http_server.serve_forever, daemon=True).start()
-    http_server.serving = serving
+    http_server.serving, http_server.text = serving, text
     yield http_server
     http_server.shutdown()
     http_server.server_close()
@@ -94,11 +95,31 @@ def test_chat_reports_usage_and_reuses_the_cached_prefix(server):
     assert second["usage"]["prompt_tokens_details"]["cached_tokens"] > 0
 
 
+def test_text_is_what_the_engine_produces_without_a_server(server):
+    prompt = server.text.encode("compare me")
+    run = make_engine().run([Request(0, prompt, 20, stop_tokens=server.text.stop_tokens)])
+    reply = json.loads(post(server, {"prompt": "compare me", "max_tokens": 20})[1])
+    tokens = run.requests[0].output
+    assert reply["choices"][0]["text"] == "".join(server.text.pieces(tokens))
+    assert reply["usage"]["completion_tokens"] == len(tokens)
+
+
 def test_generation_ends_at_a_stop_token(server):
-    serving = server.serving
-    free = list(serving.submit([1, 2, 3], 8))
-    stopped = list(serving.submit([1, 2, 3], 8, stop_tokens=frozenset({free[2]})))
-    assert stopped == free[: free.index(free[2]) + 1]
+    body = {"prompt": "stop", "max_tokens": 8}
+    free = list(server.serving.submit(server.text.encode("stop"), 8))
+    assert json.loads(post(server, body)[1])["choices"][0]["finish_reason"] == "length"
+    server.text.stop_tokens = frozenset({free[2]})
+    for _ in range(2):  # the second time, the prompt comes from the prefix cache
+        reply = json.loads(post(server, body)[1])
+        assert reply["choices"][0]["finish_reason"] == "stop"
+        assert reply["usage"]["completion_tokens"] == free.index(free[2]) + 1
+
+
+def test_text_hides_special_tokens_and_waits_for_whole_characters():
+    text = Text(byte_tokenizer())
+    first, second = text.encode("é")  # one character, two tokens
+    end = text.tokenizer.token_to_id("<|im_end|>")
+    assert list(text.pieces([*text.encode("a"), first, second, end])) == ["a", "é"]
 
 
 def test_a_seed_makes_sampling_repeatable(server):

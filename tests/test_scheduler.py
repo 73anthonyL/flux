@@ -79,6 +79,21 @@ def test_preempted_request_returns_at_once_if_another_holds_its_history():
     assert s.recomputed_tokens == 0
 
 
+def test_cancelling_leaves_nothing_behind():
+    s = make(num_blocks=6)
+    a, b, c = (Request(i, [i] * 8, 12) for i in range(3))
+    for request in (a, b, c):
+        s.add(request)
+    while not s.preemptions:
+        finish_step(s, s.schedule())
+    assert b in s.waiting and c in s.waiting  # one lost its memory, one never had any
+    for request in (c, b, a):
+        s.cancel(request)
+    assert not s.has_work
+    assert s.cache.allocator.num_free == 6
+    assert not s.cache._keys
+
+
 def test_newest_request_is_preempted_when_memory_runs_out():
     s = make(num_blocks=4, prefix_caching=False)
     s.add(Request(1, [1] * 7, 6))

@@ -17,7 +17,7 @@ import queue
 import secrets
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -156,10 +156,10 @@ class Text:
             raise BadRequest("the prompt must be a non-empty string")
         return self.tokenizer.encode(text, add_special_tokens=False).ids
 
-    def pieces(self, stream: Stream) -> Iterator[str]:
+    def pieces(self, tokens: Iterable[int]) -> Iterator[str]:
         """Printable text as soon as it is complete. A character can span several tokens."""
         decoder = DecodeStream(skip_special_tokens=True)
-        for token in stream:
+        for token in tokens:
             if piece := decoder.step(self.tokenizer, token):
                 yield piece
 
