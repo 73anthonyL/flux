@@ -117,6 +117,23 @@ for limit, windows in LIMITS.items():
            f"--out results/t4_flux_{limit}_azure-chat_{window}.json", check=False)
 os.killpg(watch.pid, 15)"""
 
+# Kaggle's T4s differ in speed by 14 to 30%, so both engines have to be measured on the same one.
+SAME_MACHINE = """watch = subprocess.Popen("nvidia-smi -i 0 --query-gpu=timestamp,clocks.sm,"
+    "power.draw,temperature.gpu,clocks_throttle_reasons.active --format=csv -l 2 "
+    "> results/t4_clocks.csv", shell=True, executable="/bin/bash", start_new_session=True)
+ENGINES = {"flux": f"python bench/serve.py flux --attention {ATTENTION}",
+           "vllm": f"{VPY} bench/serve.py vllm --label '{label}' --vllm-step-tokens 512"}
+for turn in (1, 2):
+    for engine, serve in ENGINES.items():
+        for window, rates in {0: "2.5 3 3.5 4", 1: "3.5 4 4.5 5"}.items():
+            sh(f"{serve} --model {MODEL} --workload azure-chat --seed {window} --rates {rates} "
+               f"--out results/t4_{engine}_turn{turn}_azure-chat_{window}.json 2>&1 | tail -80",
+               check=False)
+        for workload in ["chat-light", "chat-heavy", "chat-shared-prompt", "agents"]:
+            sh(f"{serve} --model {MODEL} --workload {workload} "
+               f"--out results/t4_{engine}_turn{turn}_{workload}.json 2>&1 | tail -20", check=False)
+os.killpg(watch.pid, 15)"""
+
 HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 --new-tokens 128 "
    f"--kv-tokens 65536 --out results/t4_vs_hf.json", check=False)"""
 
@@ -330,6 +347,7 @@ def main() -> None:
             "invariance",
             "adapters",
             "at-once",
+            "same-machine",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -380,6 +398,7 @@ def main() -> None:
         "invariance": [INVARIANCE],
         "adapters": [ADAPTERS],
         "at-once": [AT_ONCE],
+        "same-machine": [VLLM, PATCH, SAME_MACHINE],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]

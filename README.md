@@ -16,7 +16,7 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | [Many versions of one model](docs/adapters.md) | 16 requests for 16 LoRA versions in one batch, 10 to 12 times faster than one version after the other |
 | [The same answer in any batch](docs/batch_invariance.md) | 24 of 24 sampled answers the same bit for bit, against 6 to 8 without, for steps that take 2.3 to 3.3 times as long |
 | [Cost model](docs/cost_model.md) | 6.6% median error on steps it was not fitted to, worse on served traffic |
-| [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat, and takes 1.6 times the load on recorded traffic, [partly because of a setting](docs/cost_model.md) |
+| [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat. On recorded traffic it took 1.14 to 1.17 times the load, [on another T4](docs/cost_model.md), so that is not settled |
 
 | | Of the server and the router, on an M1 |
 |---|---|

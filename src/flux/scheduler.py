@@ -142,7 +142,8 @@ class Chunk:
 
 @dataclass(frozen=True)
 class SchedulerConfig:
-    max_running: int = 64
+    max_running: int = 256
+    """More only wait, also when there is memory left for them."""
     max_step_tokens: int = 512
     policy: Policy = Policy.CHUNKED
     admission_reserve: float = 0.01

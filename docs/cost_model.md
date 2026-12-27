@@ -87,26 +87,47 @@ then served the first two parts at seven rates each ([`t4_run4`](../results/t4_r
 
 - **The prediction is good for one part and poor for the other:** 10% and 35% too high with the
   roofline model, 3% and 19% with the simpler line. As feared, both are too fast on busy steps.
-- **vLLM takes 1.6 times as many requests,** but part of that is a setting. flux served at most 64
-  requests at once here, and vLLM 256, which is its default.
+- **vLLM took 1.6 times as many requests,** and this page used to say no more than that. But it was not a
+  fair comparison, for two reasons: a setting, and the machines.
 
-**Why, as far as the recorded steps tell.** This page used to say that flux loses on prompts because
-its kernel covers only the decode part of a step. The steps of the same 14 runs say otherwise. What a
-prompt costs for looking back at its history, which is all that such a kernel could save, is 3 to 7%
-of the time. Two other things cost more:
+**The setting.** flux served at most 64 requests at once, and vLLM 256, which is its default. With 64
+running, flux reads no new prompt until one of them ends. At 5 per second that was so in 486 steps, 21
+of 109 seconds, while up to 109 requests waited and 70% of the memory was free. A
+[second run](../results/t4_run6/capacity.json) served the same requests with up to 256 at once:
 
-- With 64 requests running, flux reads no new prompt until one of them ends. At 5 per second that
-  was so in 486 steps, 21 of 109 seconds, while up to 109 requests waited and 70% of the memory was
-  free. The chats in the [README](../README.md#against-vllm) never had more than 41 at once, so this
-  does not concern them.
-- A full step of 512 tokens takes flux 114 ms (the median of 3,742). vLLM does not report its steps,
-  but at full load, when most of them should carry a part of a prompt, its median gap between tokens
-  is 85 to 90 ms. Where the difference goes is not known yet.
-  [`prompt_parts.py`](../bench/prompt_parts.py) will take such a step apart.
+| | Requests 1 to 300 | 301 to 600 |
+|---|---|---|
+| Predicted, [committed](../results/t4_capacity_prediction_at_once.json) before the run | 2.54 | 3.64 |
+| **Measured** | **2.71** | **3.68** |
 
-With up to 256 at once the simulator expects 2.54 and 3.64 requests per second instead of 2.23 and
-3.52 ([committed](../results/t4_capacity_prediction_at_once.json) before the run). So the setting
-should explain a part of the distance and not all of it.
+Two rates were repeated with the old limit on the same machine:
+
+| Served in time | At most 64 at once | At most 256 |
+|---|---|---|
+| Requests 1 to 300, at 2.5 per second | 72% | **98%** |
+| Requests 301 to 600, at 3 per second | 99% | 99% |
+
+In the second row there were never more than 61 at once, so the limit did not matter. 256 is the default
+now. The chats in the [README](../README.md#against-vllm) never had more than 41 at once, so it does not
+concern them.
+
+**The machines.** Kaggle's T4s are not equally fast. With the same code, 2,048 tokens of a prompt took
+386 ms on [one](../results/t4_run5/parallel.json) and about 294 ms on
+[another](../results/t4_run6/prompt_parts.json). vLLM's 3.18 and 4.21 come from a machine on which steps with a prompt ran 14% faster
+than on the one that measured flux's 2.03 and 2.62. The second run had a fast one as well: with the old
+limit it served 72% of the requests in time where the first run had managed 42%. So a part of the gain
+from 2.03 to 2.71 is the machine, and that the prediction fits so well is partly luck, because its
+constants come from the slow one.
+
+vLLM's numbers are 1.14 to 1.17 times those of the second run. That is not settled either, since these
+are two machines again. The next run lets both engines take turns on one.
+
+**Where a full step goes** ([`prompt_parts.py`](../bench/prompt_parts.py)): 64 requests that write and
+448 tokens of a prompt take 84 ms. More than half, 46 ms, is matrix products. Looking back takes 22 ms,
+half for the prompt and half for those that write. About 13 ms go to small operations between them, such as
+activations and rotations, each launched on its own. The GPU is idle for 2 ms. This page once said that
+flux loses on prompts because its kernel covers only the decode part of a step. In the recorded steps,
+what a prompt costs for looking back is 3 to 7% of the time, so that was wrong.
 
 **What fails first, and a better order.** In the simulation it is always the first token. A burst
 arrives, a queue forms, and requests that are too late already hold up those that could still be in

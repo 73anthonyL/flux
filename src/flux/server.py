@@ -531,7 +531,7 @@ def main() -> None:
         help="for each GPU, keep cached prompts here once --kv-gb is full; "
         "for GPUs with memory of their own",
     )
-    parser.add_argument("--max-running", type=int, default=64)
+    parser.add_argument("--max-running", type=int, default=SchedulerConfig.max_running)
     parser.add_argument(
         "--adapters",
         nargs="+",

@@ -156,7 +156,7 @@ def main() -> None:
     flux.add_argument("--attention", choices=["auto", "gather"], default="auto")
     flux.add_argument("--policy", choices=[p.value for p in Policy], default="chunked")
     flux.add_argument("--step-tokens", type=int, default=512)
-    flux.add_argument("--max-running", type=int, default=64)
+    flux.add_argument("--max-running", type=int, default=SchedulerConfig.max_running)
     flux.add_argument("--overlap", action="store_true")
     flux.add_argument("--graphs", action="store_true", help="record decode steps, see graphs.py")
     flux.add_argument("--first-token-target", type=float, help="see SchedulerConfig")

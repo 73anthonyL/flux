@@ -120,7 +120,7 @@ def stories(executor: TorchExecutor, path: Path, temperature: float) -> dict:
 
     def write(group: range, **settings: int) -> dict[int, list[int]]:
         requests = [Request(i, prompts[i], TOKENS, temperature=temperature, seed=i) for i in group]
-        run = Engine(executor, KVCache(512, BLOCK), SchedulerConfig(**settings)).run(requests)
+        run = Engine(executor, KVCache(512, BLOCK), SchedulerConfig(32, **settings)).run(requests)
         return {r.id: r.output for r in run.requests}
 
     everyone = range(len(TOPICS))

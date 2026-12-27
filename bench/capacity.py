@@ -165,7 +165,9 @@ def main() -> None:
     first.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     first.add_argument("--requests", type=int, default=TRACE_REQUESTS)
     first.add_argument("--kv-gb", type=float, default=8.0)
-    first.add_argument("--max-running", type=int, default=64, help="requests at once")
+    first.add_argument(
+        "--max-running", type=int, default=SchedulerConfig.max_running, help="requests at once"
+    )
     first.add_argument("--first-token-target", type=float, help="see SchedulerConfig")
     first.add_argument("--out", type=Path, required=True)
     second = commands.add_parser("compare")
