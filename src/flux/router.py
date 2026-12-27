@@ -25,8 +25,10 @@ import signal
 import threading
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .kv_cache import Key
+from .limits import Limits, Refused, read_keys
 from .monitor import write
 from .routing import Full, Router, Routing, prefix_keys
 from .web import MAX_BODY_BYTES, MOST_DISCARDED, BadRequest, JsonHandler
@@ -220,9 +222,12 @@ async def read_head(reader: asyncio.StreamReader) -> tuple[list[str], dict[str, 
 class Gateway:
     """The router over HTTP. One thread carries all connections, because most of them only wait."""
 
-    def __init__(self, fleet: Fleet, patience: float = 600.0) -> None:
+    names_workers = False
+    """Whether a streamed answer says, in comments that clients ignore, which worker writes."""
+
+    def __init__(self, fleet: Fleet, patience: float = 600.0, limits: Limits | None = None) -> None:
         """`patience` is how long a worker may stay silent before the router gives up on it."""
-        self.fleet, self.patience = fleet, patience
+        self.fleet, self.patience, self.limits = fleet, patience, limits or Limits()
         self.open: set[asyncio.Task] = set()
         # An answer takes two files. The rest is for the checks, and to refuse clients politely.
         self.most_open = max(1, (resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 64) // 2)
@@ -248,21 +253,18 @@ class Gateway:
             async with asyncio.timeout(60):
                 (method, path, *_), headers = await read_head(reader)
                 raw = await self.read_body(reader, writer, headers) if method == "POST" else b""
-            if method == "POST":
-                await self.unless_gone(reader, self.route(writer, method, path, raw))
-            elif method != "GET":
+            if method not in ("GET", "POST"):
                 self.fail(writer, 405, "only GET and POST are supported")
-            elif path == "/health":
-                workers = self.fleet.state()
-                up = any(worker["up"] for worker in workers)
-                self.reply(writer, 200 if up else 503, json.dumps({"workers": workers}).encode())
-            elif path == "/metrics":
-                text = self.fleet.metrics().encode()
-                self.reply(writer, 200, text, "text/plain; version=0.0.4")
+            elif own := await self.own(method, path):
+                self.reply(writer, *own)
             else:
-                await self.unless_gone(reader, self.route(writer, method, path, b""))
+                if method == "POST":
+                    self.limits.admit(headers, writer.get_extra_info("peername")[0])
+                await self.unless_gone(reader, self.route(writer, method, path, raw))
         except BadRequest as error:
             self.fail(writer, 400, str(error))
+        except Refused as error:
+            self.fail(writer, error.status, str(error), error.wait)
         except (*BROKEN, ClientGone):
             pass  # nobody is there to be told
         finally:
@@ -275,6 +277,17 @@ class Gateway:
             finally:
                 writer.transport.abort()  # does nothing if it is closed
                 self.open.discard(task)
+
+    async def own(self, method: str, path: str) -> tuple[int, bytes, str] | None:
+        """The answer to what the router can answer itself, or None."""
+        if (method, path) == ("GET", "/health"):
+            workers = self.fleet.state()
+            up = any(worker["up"] for worker in workers)
+            text = json.dumps({"workers": workers})
+            return 200 if up else 503, text.encode(), "application/json"
+        if (method, path) == ("GET", "/metrics"):
+            return 200, self.fleet.metrics().encode(), "text/plain; version=0.0.4"
+        return None
 
     @staticmethod
     async def unless_gone(reader: asyncio.StreamReader, work: Coroutine) -> None:
@@ -322,16 +335,23 @@ class Gateway:
     ) -> None:
         writer.write(self.head(status, kind, worker, len(data)) + data)
 
-    def fail(self, writer: asyncio.StreamWriter, status: int, message: str) -> None:
+    def fail(
+        self, writer: asyncio.StreamWriter, status: int, message: str, wait: int | None = None
+    ) -> None:
+        """`wait` is after how many seconds it may be worth to ask again."""
         error = {"error": {"message": message, "type": "invalid_request_error"}}
-        self.reply(writer, status, json.dumps(error).encode())
+        data = json.dumps(error).encode()
+        writer.write(self.head(status, "application/json", "", len(data), wait) + data)
 
     @staticmethod
-    def head(status: int, kind: str, worker: str = "", length: int | None = None) -> bytes:
+    def head(
+        status: int, kind: str, worker: str = "", length: int | None = None, wait: int | None = None
+    ) -> bytes:
         lines = [f"HTTP/1.1 {status} {http.client.responses.get(status, '')}"]
         lines += [f"Content-Type: {kind}", "Connection: close"]
         lines += [f"X-Flux-Worker: {worker}"] if worker else []
-        lines += ["Retry-After: 1"] if status == 429 else []
+        lines += [f"Retry-After: {wait}"] if wait else []
+        lines += ["WWW-Authenticate: Bearer"] if status == 401 else []
         lines += ["Cache-Control: no-cache"] if length is None else [f"Content-Length: {length}"]
         return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
 
@@ -347,6 +367,7 @@ class Gateway:
 
         # A long prompt takes milliseconds, in which nobody else would get their tokens.
         body, keys, tokens = await asyncio.to_thread(read) if len(raw) > 100_000 else read()
+        raw = self.limits.shorten(body, raw) if raw else raw
         request_id, failures, answer = next(self.fleet.ids), 0, Answer()
         while failures < TRIES and answer.tokens is not None:
             message = raw
@@ -358,7 +379,7 @@ class Gateway:
             try:
                 worker = self.fleet.choose(request_id, keys, tokens, begun=failures > 0)
             except Full:
-                return self.fail(writer, 429, "all servers are busy, try again later")
+                return self.fail(writer, 429, "all servers are busy, try again later", wait=1)
             if worker is None:
                 break
             connection = None
@@ -441,6 +462,7 @@ class Gateway:
         events, which the client already has."""
         now = asyncio.get_running_loop().time
         reports: list[bytes | None] = []  # of the tokens behind each event, not parsed yet
+        named = not self.names_workers
         rest = b""
         try:
             while data := await reader.read(65_536):
@@ -457,6 +479,9 @@ class Gateway:
                     if len(reports) > answer.events:
                         if not answer.events:  # so another worker can still start from nothing
                             new.append(self.head(200, "text/event-stream", address))
+                        if not named:
+                            new.append(b": worker %s\n\n" % address.encode())
+                            named = True
                         new += event, b"\n\n"
                         answer.events += 1
                     if event == b"data: [DONE]":
@@ -489,6 +514,27 @@ async def run(gateway: Gateway, host: str, port: int, grace: float = 30.0) -> No
         await asyncio.wait(gateway.open, timeout=grace)
 
 
+def raise_file_limit() -> None:
+    """Every stream takes two files, and the usual limit on Linux is 1,024."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = 65_536 if hard == resource.RLIM_INFINITY else min(hard, 65_536)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, wanted), hard))
+
+
+def add_limits(parser: argparse.ArgumentParser) -> None:
+    add = parser.add_argument_group("limits for clients").add_argument
+    add("--api-keys", type=Path, metavar="FILE", help="a name and a key on every line")
+    add("--per-minute", type=float, help="requests of one client, by key or else by address")
+    add("--burst", type=int, default=10, help="as many may come at once")
+    add("--most-tokens", type=int, help="the longest answer that a client may ask for")
+    add("--client-header", help="where a proxy in front puts the client's address")
+
+
+def limits_from(args: argparse.Namespace) -> Limits:
+    keys = read_keys(args.api_keys) if args.api_keys else None
+    return Limits(keys, args.per_minute, args.burst, args.most_tokens, args.client_header)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--workers", nargs="+", required=True, metavar="HOST:PORT")
@@ -501,16 +547,14 @@ def main() -> None:
         type=int,
         help="unfinished requests a worker may have; more are turned away with status 429",
     )
+    add_limits(parser)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    # Every stream takes two files, and the usual limit on Linux is 1,024.
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    wanted = 65_536 if hard == resource.RLIM_INFINITY else min(hard, 65_536)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, wanted), hard))
+    raise_file_limit()
     options = {"cache_tokens": args.cache_tokens, "most_each": args.most_each}
     fleet = Fleet(args.workers, args.routing, **options)
-    asyncio.run(run(Gateway(fleet), args.host, args.port))
+    asyncio.run(run(Gateway(fleet, limits=limits_from(args)), args.host, args.port))
 
 
 if __name__ == "__main__":

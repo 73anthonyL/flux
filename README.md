@@ -22,6 +22,8 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | [One router, many streams](docs/reliability.md#one-router-for-many-servers) | 1,600 streams at once without a refused connection, with a quarter of the CPU time of the first version, which had a thread for each |
 | [Accuracy](docs/accuracy.md) | The same as Hugging Face within 0.1 points on 4,548 questions, asked by EleutherAI's lm-eval |
 
+[![Server A wrote the first word of an answer, a label says that it died, and server B wrote the rest.](docs/images/demo.png)](#try-it)
+
 ```mermaid
 flowchart LR
     H["HTTP server<br>OpenAI API, streaming"] --> S["Scheduler<br>who runs, how many tokens"]
@@ -144,6 +146,16 @@ times as long.
 clock. The model behind it is 6.6% off on single steps of new shapes and 5 to 16% on served ones.
 Predictions are committed before a run and stay in the repository, also the wrong ones.
 
+## Try it
+
+```bash
+pip install -e ".[server]"
+python -m flux.demo --model /path/to/Qwen2.5-0.5B-Instruct --kv-gb 0.2   # http://127.0.0.1:8000
+```
+
+This starts two servers behind the router, and a page on which you can kill either of them in the
+middle of an answer. The picture above is from an M1 with 13 other answers in the same batch.
+
 ## Serve a model
 
 ```bash
@@ -162,8 +174,10 @@ step, and a client that disconnects gives its memory back. The random numbers of
 only on its `seed` and the position. In float16 the rounding still depends on who else is being
 served, and that is often enough to change a sampled answer.
 [`--batch-invariant`](docs/batch_invariance.md) prevents it at a price. The server listens on this
-machine only by default and has no authentication. Tested with a tiny model, and by hand with the
-full 1.5B weights on a T4 ([its answers](results/t4_run2/server_answers.json)).
+machine only by default and has no authentication. The router can ask for keys (`--api-keys`) and
+limit how often a client asks (`--per-minute`) and for how much (`--most-tokens`). Tested with a
+tiny model, and by hand with the full 1.5B weights on a T4 ([its
+answers](results/t4_run2/server_answers.json)).
 
 Messages are written in the chat format that comes with the model. `chat_template_kwargs` go to that
 format, such as `{"enable_thinking": false}` for Qwen3. Tools need a model that calls them the way
@@ -195,6 +209,8 @@ Qwen2.5 and Qwen3 do.
 | `src/flux/tools.py` | Tool calls, in OpenAI's API and in the format of Qwen2.5 and Qwen3 |
 | `src/flux/server.py`, `monitor.py` | OpenAI-compatible HTTP server with streaming, and its metrics |
 | `src/flux/router.py`, `routing.py` | One address in front of several servers, and which one gets a request |
+| `src/flux/limits.py` | API keys, requests per minute, longest answers |
+| `src/flux/demo.py`, `demo.html` | The page on which visitors kill servers |
 | `src/flux/cluster.py` | Several simulated engines behind the router |
 | `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |
 | `bench/` | Every number here and in `docs/`, plus serving runs and a simulated ablation |

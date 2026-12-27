@@ -95,4 +95,5 @@ of open files, it blamed the servers. Each of them now has a test that fails on 
 - The router itself is one process. If it dies, the clients have to ask again.
 - A token counts as sent once the operating system has it. If the router's machine fails, some may
   be lost.
-- Who may use the server, and how much, is left to what stands in front of it.
+- The router knows keys and limits for each client ([`limits.py`](../src/flux/limits.py)), but no
+  encryption. That is left to what stands in front of it.

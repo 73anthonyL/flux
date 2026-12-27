@@ -80,6 +80,31 @@ class Monitor:
         with self.lock:
             self.requests['reason="cancelled"'] += 1
 
+    def state(self) -> dict:
+        """What a page that shows the server needs, several times per second."""
+        scheduler = self.engine.scheduler
+        with self.lock:
+            steps, seconds = sum(self.step_time.counts), self.step_time.sum
+            written = self.tokens["output"]
+        return {
+            "requests": [
+                {
+                    "id": request.id,
+                    "prompt": len(request.prompt),
+                    "cached": request.cached_tokens,
+                    "read": min(request.num_computed, len(request.prompt)),
+                    "written": len(request.output),
+                    "limit": request.max_new_tokens,
+                }
+                for request in [*scheduler.running]
+            ],
+            "waiting": len(scheduler.waiting),
+            "memory": self.engine.cache.allocator.usage(),
+            "output_tokens": written,
+            "steps": steps,
+            "step_seconds": seconds,
+        }
+
     def text(self) -> str:
         scheduler, cache = self.engine.scheduler, self.engine.cache
         blocks, memory = cache.allocator, cache.main_memory

@@ -20,6 +20,7 @@ from flux.cost_model import CostModel, Hardware
 from flux.engine import Engine
 from flux.executor import SimExecutor
 from flux.kv_cache import KVCache
+from flux.limits import Limits
 from flux.router import SILENT, TRIES, Fleet, Gateway, prompt_keys
 from flux.routing import Router, Routing, prefix_keys
 from flux.scheduler import Request, SchedulerConfig
@@ -637,6 +638,27 @@ def test_a_long_prompt_is_passed_on_without_growing(front, workers):
     status, reply = front.do(raw_request(front.address, body))
     assert status == 200 and reply.endswith(b"[DONE]\n\n")
     assert workers[0].seen == [{"prompt": prompt, "stream": True, "answer_so_far": []}]
+
+
+def test_a_client_without_a_key_or_with_too_many_requests_is_refused(front, workers):
+    front.gateway.limits = Limits({"secret": "ann"}, per_minute=1, burst=2, most_tokens=9)
+
+    def ask(key: str, **body: object) -> http.client.HTTPResponse:
+        connection = http.client.HTTPConnection(*front.address, timeout=20)
+        headers = {"Authorization": f"Bearer {key}"}
+        connection.request("POST", "/v1/completions", json.dumps({"prompt": "0"} | body), headers)
+        return connection.getresponse()
+
+    refused = ask("wrong")
+    assert refused.status == 401 and refused.headers["WWW-Authenticate"] == "Bearer"
+    assert not any(worker.seen for worker in workers)
+    assert ask("secret").status == 200 and ask("secret", max_tokens=10).status == 400
+    assert [body for worker in workers for body in worker.seen] == [
+        {"prompt": "0", "max_tokens": 9}
+    ]
+    late = ask("secret")
+    assert late.status == 429 and 55 <= int(late.headers["Retry-After"]) <= 60
+    assert front.ask({}, "/health", "GET")[0] == 200  # for whoever checks the router
 
 
 def test_a_router_can_stand_behind_another_one(front, workers):

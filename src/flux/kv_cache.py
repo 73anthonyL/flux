@@ -105,6 +105,16 @@ class BlockAllocator:
         self._key[block] = key
         self._by_key[key] = block
 
+    def usage(self) -> dict[str, int]:
+        """How many blocks are in use, are used by more than one request, or only kept for later.
+        Any thread may ask, so the counts can be off by the changes of a moment."""
+        kept = sum(
+            not ref and key is not None for ref, key in zip(self._ref, self._key, strict=True)
+        )
+        shared = sum(ref > 1 for ref in self._ref)
+        used = self.num_blocks - self.num_free
+        return {"blocks": self.num_blocks, "used": used, "shared": shared, "kept": kept}
+
     def check(self) -> None:
         """Raise if any invariant is broken. Used by the tests after every operation."""
         for block in range(self.num_blocks):

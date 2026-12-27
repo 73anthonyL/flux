@@ -246,6 +246,8 @@ def make_handler(
                     self.reply(200, {"status": "ok"})
             elif self.path == "/metrics":
                 self.reply_text(200, serving.monitor.text(), "text/plain; version=0.0.4")
+            elif self.path == "/state":
+                self.reply(200, serving.monitor.state())
             elif self.path == "/v1/models":
                 models = [{"id": model_name, "object": "model"}]
                 models += [

@@ -1,0 +1,90 @@
+"""Who may ask, how often, and for how much."""
+
+import json
+
+import pytest
+
+from flux.limits import Limits, Refused, read_keys
+
+
+class Clock:
+    now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def ask(limits: Limits, address: str = "1.1.1.1", **headers: str) -> int:
+    """The status that a request gets."""
+    try:
+        limits.admit(headers, address)
+    except Refused as refused:
+        return refused.status
+    return 200
+
+
+def test_a_burst_is_fine_and_then_the_rate_counts():
+    clock = Clock()
+    limits = Limits(per_minute=30, burst=3, clock=clock)
+    assert [ask(limits) for _ in range(5)] == [200, 200, 200, 429, 429]
+    assert ask(limits, "2.2.2.2") == 200  # everybody has a bucket of their own
+    with pytest.raises(Refused) as refused:
+        limits.admit({}, "1.1.1.1")
+    assert refused.value.wait == 2  # seconds for one request at 30 per minute
+    clock.now = 2.0
+    assert [ask(limits) for _ in range(2)] == [200, 429]
+    clock.now = 1000.0  # a long rest gives no more than a full bucket
+    assert [ask(limits) for _ in range(4)] == [200, 200, 200, 429]
+
+
+def test_a_flood_of_clients_does_not_fill_the_memory(monkeypatch):
+    monkeypatch.setattr(Limits, "MOST_CLIENTS", 10)
+    clock = Clock()
+    limits = Limits(per_minute=1, burst=2, clock=clock)
+    assert [ask(limits, "busy") for _ in range(3)] == [200, 200, 429]
+    for i in range(9):
+        ask(limits, f"first {i}")
+    clock.now = 60.0  # those are full again and the busy one is not
+    ask(limits, "new")
+    assert set(limits.buckets) == {"busy", "new"}
+    for i in range(50):
+        ask(limits, f"second {i}")
+    assert len(limits.buckets) <= 10
+
+
+def test_a_key_is_needed_if_there_are_any(tmp_path):
+    (tmp_path / "keys").write_text("ann secret-1\n\nbob secret-2\n")
+    limits = Limits(read_keys(tmp_path / "keys"), per_minute=1, burst=1)
+    assert limits.admit({"authorization": "Bearer secret-1"}, "1.1.1.1") == "ann"
+    assert ask(limits, "2.2.2.2", authorization="Bearer secret-1") == 429  # from anywhere
+    assert ask(limits, authorization="bearer secret-2") == 200
+    for wrong in ("", "Bearer", "Bearer secret", "Basic secret-1", "secret-1"):
+        assert ask(limits, authorization=wrong) == 401
+    assert ask(limits) == 401
+    (tmp_path / "keys").write_text("only-a-name\n")
+    with pytest.raises(ValueError, match="a name and a key"):
+        read_keys(tmp_path / "keys")
+
+
+def test_only_what_the_proxy_says_about_the_address_counts():
+    limits = Limits(per_minute=1, burst=1, client_header="X-Forwarded-For")
+    forged = {"x-forwarded-for": "9.9.9.9, 3.3.3.3"}
+    assert limits.admit(forged, "proxy") == "3.3.3.3"
+    assert limits.admit({}, "proxy") == "proxy"
+    # Without a proxy the header is only something that the client wrote.
+    assert Limits(per_minute=1).admit(forged, "4.4.4.4") == "4.4.4.4"
+
+
+def test_answers_have_a_longest_length():
+    limits = Limits(most_tokens=100)
+
+    def shorten(**body: object) -> dict:
+        return json.loads(limits.shorten(body, json.dumps(body).encode() + b"\n"))
+
+    assert shorten(prompt="x") == {"prompt": "x", "max_tokens": 100}
+    assert shorten(prompt="x", max_tokens=None)["max_tokens"] == 100
+    assert shorten(prompt="x", max_tokens=5) == {"prompt": "x", "max_tokens": 5}
+    for name in ("max_tokens", "max_completion_tokens"):
+        with pytest.raises(Refused, match="at most 100"):
+            shorten(prompt="x", **{name: 101})
+    assert Limits().shorten({}, b"as it is") == b"as it is"

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flux: kill a server, keep the answer</title>
+<style>
+:root {
+  --paper: #f6f5f1; --ink: #1c1d1f; --soft: #62656a; --line: #d3d1c9; --a: #1f5fbf; --b: #b4530a;
+  --wash-a: #dfe8f7; --wash-b: #f8e5d3; --stop: #a3211d;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #17181a; --ink: #eceae4; --soft: #a0a3a8; --line: #37393d; --a: #86b1f5; --b: #f0a45f;
+    --wash-a: #1f2d45; --wash-b: #43301d; --stop: #ff8f87;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--paper); color: var(--ink);
+  font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 48px; }
+header { display: flex; justify-content: space-between; gap: 16px; font-size: 14px; color: var(--soft); }
+a { color: inherit; }
+h1 { font-size: clamp(26px, 4vw, 38px); line-height: 1.15; margin: 20px 0 8px; font-weight: 650; text-wrap: balance; }
+.lead { max-width: 62ch; margin: 0 0 24px; color: var(--soft); }
+.cols { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 36px; }
+@media (max-width: 860px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+form { display: flex; gap: 8px; }
+input {
+  flex: 1; min-width: 0; font: inherit; color: inherit; background: transparent; padding: 10px 12px;
+  border: 1px solid var(--soft); border-radius: 6px;
+}
+button {
+  font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--ink); background: var(--ink); color: var(--paper); white-space: nowrap;
+}
+button.plain { background: transparent; color: var(--ink); font-weight: 500; }
+button.stop { background: transparent; color: var(--stop); border-color: var(--stop); width: 100%; margin-top: 12px; }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 3px solid var(--a); outline-offset: 2px; }
+#answer {
+  min-height: 300px; margin: 18px 0 10px; padding: 0; font-size: 18px; line-height: 1.75;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#answer .s0 { background: var(--wash-a); box-shadow: inset 0 -2px var(--a); }
+#answer .s1 { background: var(--wash-b); box-shadow: inset 0 -2px var(--b); }
+#answer .cut {
+  display: inline-block; margin: 0 6px; padding: 0 8px; font-size: 13px; line-height: 22px; font-weight: 600;
+  color: var(--paper); background: var(--stop); border-radius: 4px; white-space: normal; vertical-align: 1px;
+}
+#answer .hint { color: var(--soft); }
+#facts { min-height: 24px; font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.server { border-top: 3px solid var(--who); padding: 12px 0 22px; }
+.server h2 { font-size: 17px; margin: 0; display: flex; justify-content: space-between; align-items: baseline; }
+.server h2 span { font-size: 14px; font-weight: 500; color: var(--soft); font-variant-numeric: tabular-nums; }
+.bar { display: flex; height: 14px; margin: 10px 0 4px; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.bar i { display: block; height: 100%; transition: width .2s linear; }
+.used { background: var(--who); } .kept { background: var(--who); opacity: .35; }
+.small { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.rows { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin-top: 10px; min-height: 22px; }
+.rows b { height: 9px; border: 1px solid var(--who); border-radius: 2px; overflow: hidden; }
+.rows b i { display: block; height: 100%; background: var(--who); }
+.more { margin-top: 6px; } .more p { margin: 8px 0 0; }
+details { margin-top: 36px; border-top: 1px solid var(--line); padding-top: 14px; max-width: 72ch; }
+summary { cursor: pointer; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+</style>
+<main>
+  <header><span>flux, an LLM inference engine</span><a href="https://github.com/73anthonyL/flux">Source and measurements</a></header>
+  <h1>Kill a server in the middle of an answer. The answer goes on.</h1>
+  <p class="lead">The colour shows which server wrote each word. When one dies, another gets the words that you
+    already have and writes the next one.</p>
+  <div class="cols">
+    <section aria-label="Your question">
+      <form id="ask">
+        <input id="prompt" aria-label="Question" autocomplete="off" maxlength="400" value="Tell me the story of a lighthouse keeper who finds a letter.">
+        <button id="send">Ask</button>
+      </form>
+      <div id="answer"><span class="hint">Ask something, then kill the server that is writing.</span></div>
+      <div id="facts" role="status"></div>
+    </section>
+    <section aria-label="Servers">
+      <div id="servers"></div>
+      <div class="more">
+        <button class="plain" id="crowd">Add 16 more readers</button>
+        <p class="small">They share one batch with you. Watch the tokens per second go up while your own text
+          hardly slows down.</p>
+      </div>
+    </section>
+  </div>
+  <details>
+    <summary>What happens when a server dies</summary>
+    <p>Each server tells the router which tokens are behind every piece of text. The router keeps them until the answer
+      is complete. If the connection breaks, it sends the question and those tokens to another server, which reads them
+      again as if they were part of the question and goes on with the next token. Asking again from the start would give
+      another text, because rounding depends on who else is being served.</p>
+    <p>The dead server is started again and gets requests as soon as its health check works.</p>
+  </details>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const names = ["Server A", "Server B", "Server C", "Server D"];
+const colour = (i) => (i % 2 ? "var(--b)" : "var(--a)");
+let addresses = [], before = [], writing = null, busy = false;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+/* Reads server-sent events, and the comments that say which server writes. */
+async function stream(messages, limit, on) {
+  const reply = await fetch("/v1/chat/completions", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages, stream: true, max_tokens: limit, temperature: 0.7 }),
+  });
+  if (!reply.ok) {
+    const body = await reply.json().catch(() => ({}));
+    throw new Error(body.error ? body.error.message : `status ${reply.status}`);
+  }
+  const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "", done = false;
+  for (;;) {
+    const { value, done: end } = await reader.read();
+    if (end) break;
+    const lines = (rest + value).split("\n");
+    rest = lines.pop();
+    for (const line of lines) {
+      if (line.startsWith(": worker ")) on.worker(line.slice(9));
+      else if (line === "data: [DONE]") done = true;
+      else if (line.startsWith("data: ")) {
+        const choice = JSON.parse(line.slice(6)).choices[0];
+        if (choice && choice.delta.content) on.text(choice.delta.content);
+      }
+    }
+  }
+  if (!done) throw new Error("the answer broke off");
+}
+
+$("ask").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy || !$("prompt").value.trim()) return;
+  busy = true; $("send").disabled = true;
+  const box = $("answer"), gaps = [];
+  let span = null, words = 0, last = performance.now(), first = null, cuts = 0, lost = null;
+  box.replaceChildren(); $("facts").textContent = "";
+  try {
+    await stream([{ role: "user", content: $("prompt").value }], 400, {
+      worker(address) {
+        const i = Math.max(0, addresses.indexOf(address));
+        if (span) {
+          cuts += 1; lost = performance.now() - last;
+          box.append(el("span", { className: "cut", textContent: `${names[writing]} died, ${names[i]} went on after ${(lost / 1000).toFixed(1)} s` }));
+        }
+        writing = i; span = el("span", { className: "s" + (i % 2) }); box.append(span); buttons();
+      },
+      text(piece) {
+        const now = performance.now();
+        if (first === null) first = now - last; else gaps.push(now - last);
+        last = now; words += 1; span.append(piece);
+        const middle = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
+        $("facts").textContent = `First word after ${(first / 1000).toFixed(2)} s` + (middle ? `, then one every ${middle.toFixed(0)} ms` : "") + `. ${words} so far` + (cuts ? `, ${cuts} ${cuts > 1 ? "deaths" : "death"} survived.` : ".");
+      },
+    });
+  } catch (error) {
+    box.append(el("span", { className: "cut", textContent: error.message }));
+  }
+  busy = false; writing = null; $("send").disabled = false; buttons();
+});
+
+$("crowd").addEventListener("click", () => tell("/crowd"));
+
+async function tell(path) {
+  const reply = await fetch(path, { method: "POST", body: "{}" });
+  if (!reply.ok) $("facts").textContent = (await reply.json()).error.message;
+}
+
+function buttons() {
+  document.querySelectorAll("button.stop").forEach((button, i) => {
+    button.textContent = i === writing ? `Kill ${names[i]}, which is writing your answer` : `Kill ${names[i]}`;
+  });
+}
+
+function draw(servers) {
+  const root = $("servers"), now = performance.now();
+  if (root.children.length !== servers.length) {
+    root.replaceChildren(...servers.map((_, i) => {
+      const stop = el("button", { className: "stop", type: "button" });
+      stop.addEventListener("click", () => tell(`/kill/${i}`));
+      const box = el("div", { className: "server" },
+        el("h2", {}, names[i], el("span")), el("div", { className: "bar" }, el("i", { className: "used" }), el("i", { className: "kept" })),
+        el("div", { className: "small" }), el("div", { className: "rows" }), stop);
+      box.style.setProperty("--who", colour(i));
+      return box;
+    }));
+    buttons();
+  }
+  const up = servers.filter((s) => s.up).length;
+  servers.forEach((server, i) => {
+    const box = root.children[i], state = server.up ? server.now : null;
+    const old = before[i];
+    let speed = 0;
+    if (state && old && state.output_tokens >= old.tokens) speed = (state.output_tokens - old.tokens) / (now - old.at) * 1000;
+    before[i] = state ? { tokens: state.output_tokens, at: now, speed: old ? 0.6 * (old.speed || 0) + 0.4 * speed : speed } : null;
+    box.querySelector("h2 span").textContent = state ? `${before[i].speed.toFixed(0)} tokens/s` : server.starts > 1 ? "dead, starting again" : "starting";
+    const memory = state ? state.memory : { blocks: 1, used: 0, kept: 0, shared: 0 };
+    box.querySelector(".used").style.width = 100 * memory.used / memory.blocks + "%";
+    box.querySelector(".kept").style.width = 100 * memory.kept / memory.blocks + "%";
+    box.querySelector(".small").textContent = state
+      ? `Memory: ${(100 * memory.used / memory.blocks).toFixed(0)}% in use, ${(100 * memory.kept / memory.blocks).toFixed(0)}% kept for prompts that come again. ${state.requests.length} answers at once.`
+      : "Its memory is gone, with everything it was working on.";
+    box.querySelector(".rows").replaceChildren(...(state ? state.requests.slice(0, 32) : []).map((r) => {
+      const fill = el("i"); fill.style.width = 100 * r.written / r.limit + "%"; return el("b", {}, fill);
+    }));
+    box.querySelector(".stop").disabled = !server.up || up < 2;
+  });
+}
+
+async function watch() {
+  try {
+    const { servers, crowd } = await (await fetch("/state")).json();
+    $("crowd").disabled = crowd > 0;
+    $("crowd").textContent = crowd ? `${crowd} other readers` : "Add 16 more readers";
+    addresses = servers.map((s) => s.address);
+    draw(servers);
+  } catch { /* the next look may work */ }
+  setTimeout(watch, document.hidden ? 2000 : 300);
+}
+watch();
+</script>
+</html>
