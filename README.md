@@ -12,7 +12,7 @@ over the cache blocks in place. The server speaks OpenAI's API.
 | [Attention kernel](#a-weakness-the-first-run-exposed-and-the-fix) | 3.4 to 5.7 times faster than copying the blocks first |
 | [Prefix cache](#results-on-a-tesla-t4) | First token after 0.10 s, not 2.1 s, when chats share 1,024 tokens |
 | [Guessing ahead](#guessing-ahead) | Code edits 3.8 times faster for one user, 1.7 times for eight |
-| [JSON schemas](#output-that-matches-a-schema) | 82% of 2,855 real ones supported, no wrong output in 6,993 random texts |
+| [JSON schemas](#output-that-matches-a-schema) | 200 of 200 answers valid, against 154 without the rules; 82% of 2,855 real schemas supported |
 | [Cost model](#does-the-cost-model-work) | 6.6% median error on steps it was not fitted to, worse on served traffic |
 | [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat |
 
@@ -243,6 +243,21 @@ letters.
 Support ranges from 97% for simple function calls to 18% for the largest files from GitHub. Two in
 five refusals are schemas that would need more than 32,000 states.
 
+**On the T4 every answer was valid.** The model got 200 of the supported schemas, drawn at random from
+those that fit into a prompt of 1,024 tokens, and had to write a value for each
+([`structured.json`](results/t4_run3/structured.json)):
+
+| | Valid answers | All 200, eight at once | The first 24, one at a time |
+|---|---|---|---|
+| Schema only in the prompt | 154 of 200 | 68 s | 59 s |
+| Enforced | 200 of 200 | 65 s | 48 s |
+| Enforced, and certain text guessed | 200 of 200 | 43 s | 25 s |
+
+Without the rules, 43 of the 154 were wrapped in a Markdown code fence, so only 111 could be parsed as
+they came. The times are for whole answers, because the enforced ones are shorter: 18,259 tokens and
+not 22,555. Per token, enforcing costs time, with 280 against 331 tokens/s at eight at once. Guessing
+brings that to 428.
+
 - **Complete even at the length limit.** The automaton knows how many bytes are still missing from
   each state. A token that leaves too little room for the rest is ruled out as well, so
   `max_tokens` never cuts an answer in half. Only a limit below the shortest possible answer can.
@@ -470,6 +485,7 @@ python bench/make_notebook.py                     # writes kaggle/flux_t4.ipynb 
 
 ## Limits
 
-- Qwen2 architecture, one GPU. The server has no tools, stop strings or log probabilities.
+- Qwen2 architecture, and a model has to fit on one GPU. The server has no stop strings or log
+  probabilities.
 - The kernels need float16 and heads whose width is a multiple of 32. Anything else copies.
 - Prompt chunks still copy their blocks. Hundreds of queries share that copy, so it matters less.
