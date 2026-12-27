@@ -20,9 +20,13 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from .kv_cache import KVCache
 from .speculation import guess
+
+if TYPE_CHECKING:
+    from .grammar import Guide
 
 PENDING = -1
 """Stands for a token that a launched step will produce."""
@@ -49,6 +53,8 @@ class Request:
     top_p: float = 1.0
     seed: int = 0
     session: int | None = None
+    guide: Guide | None = None
+    """Which tokens may follow the output so far, if it has to match a schema."""
 
     tokens: list[int] = field(init=False)
     num_computed: int = field(default=0, init=False)
@@ -139,6 +145,8 @@ class Scheduler:
         return bool(self.waiting or self.running)
 
     def add(self, request: Request) -> None:
+        if self.config.overlap and request.guide:
+            raise ValueError("a schema needs the last token, which overlapping does not wait for")
         # The final sampled token is never fed back, so it needs no KV slot. A request that
         # fits alone can always finish, which is what guarantees the engine makes progress.
         longest = len(request.prompt) + request.max_new_tokens - 1

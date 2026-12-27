@@ -21,6 +21,12 @@ the literature mostly skips.
 DistServe already modelled latency from FLOPs and memory accesses; its simulated
 and real SLO attainment agree [within about 2 points](https://arxiv.org/pdf/2401.09670).
 
+Schema output uses known ideas too: [Outlines](https://arxiv.org/abs/2307.09702) turned patterns
+into token masks through an automaton, SGLang jumps ahead where only one text is possible, and
+[XGrammar](https://arxiv.org/abs/2411.15100) and
+[llguidance](https://github.com/guidance-ai/llguidance) are the engines in common use.
+[JSONSchemaBench](https://arxiv.org/abs/2501.10868) compares them.
+
 ## 2. Simulators and performance models
 
 | System | How step time is predicted | Validated on | Reported error | Limits and what is open |

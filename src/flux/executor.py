@@ -11,6 +11,7 @@ import torch
 
 from .config import ModelConfig
 from .cost_model import CostModel, StepShape
+from .grammar import allowed
 from .kv_cache import KVCache
 from .model import Batch, DecodeGroup, KVPool, PromptChunk, Qwen2
 from .paged_attention import DecodeAttention, best_attention
@@ -103,6 +104,18 @@ def upload(values: list, dtype: torch.dtype, device: torch.device) -> torch.Tens
     if device.type == "cuda":
         return torch.tensor(values, dtype=dtype, pin_memory=True).to(device, non_blocking=True)
     return torch.tensor(values, dtype=dtype, device=device)
+
+
+def constrain(logits: torch.Tensor, sampling: list[Chunk]) -> torch.Tensor:
+    """Rule out the tokens that would break the schema of a request, given the text before them."""
+    if not any(c.request.guide for c in sampling):
+        return logits
+    places = []
+    for c in sampling:
+        r = c.request
+        room = len(r.prompt) + r.max_new_tokens - len(r.tokens)
+        places += r.guide.places(r.tokens, c.draft, room) if r.guide else [None] * len(rows(c))
+    return logits.masked_fill(~allowed(places), float("-inf"))
 
 
 def choose(
@@ -227,6 +240,7 @@ class TorchExecutor(Executor):
         if not sampling:
             reached = self._mark()
             return lambda: reached() or {}
+        logits = constrain(logits, sampling)
         histories = [(c.request, n) for c in sampling for n in rows(c)]
         chosen = choose(logits, [r for r, _ in histories], [n for _, n in histories]).int()
         self._chosen = chosen

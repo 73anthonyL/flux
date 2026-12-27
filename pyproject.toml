@@ -7,7 +7,7 @@ dependencies = ["torch>=2.4", "numpy", "safetensors"]
 
 [project.optional-dependencies]
 server = ["tokenizers"]
-dev = ["pytest", "ruff", "transformers", "tokenizers"]
+dev = ["jsonschema[format]", "pytest", "ruff", "transformers", "tokenizers"]
 
 [build-system]
 requires = ["setuptools>=68"]

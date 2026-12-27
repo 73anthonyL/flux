@@ -4,6 +4,9 @@ Output often repeats its input: code that is being edited, a document that is be
 field that is being copied into JSON. When the last few tokens have occurred before, whatever
 followed them then is a good guess for what follows now. There is no second model to run.
 
+If the output has to match a JSON schema, the schema often says what comes next, such as the name of
+the next property. That is guessed first.
+
 The model checks the guesses in the step that computes the next token anyway. A guess is kept only
 if it is exactly the token that would have been chosen without it, so guessing changes how fast
 an output appears and not what it says.
@@ -22,6 +25,16 @@ MATCH = 3
 
 def guess(request: Request, count: int) -> tuple[int, ...]:
     """Up to `count` guesses for the tokens after the last one, or none if it is new text."""
+    guide = request.guide
+    if guide is None:
+        return repeat(request, count)
+    # A guess that breaks the rules would leave the model without any token to choose after it.
+    if forced := guide.fitting(request.tokens, guide.propose(request.tokens)[:count]):
+        return forced
+    return guide.fitting(request.tokens, repeat(request, count))
+
+
+def repeat(request: Request, count: int) -> tuple[int, ...]:
     tokens, seen = request.tokens, request.seen
     # `seen` maps every run of MATCH tokens to where it last ended, except the run at the very
     # end. Each call adds only what is new since the call before.

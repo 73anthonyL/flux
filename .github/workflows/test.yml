@@ -13,7 +13,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -e . pytest ruff transformers==5.20.0
+      - run: pip install -e . pytest ruff transformers==5.20.0 'jsonschema[format]'
       - run: ruff check . && ruff format --check .
       # Runs the CUDA kernel's logic on the CPU, and compiles it for a T4 if clang can.
       - run: python -m pytest -q -rs

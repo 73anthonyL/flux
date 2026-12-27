@@ -105,6 +105,10 @@ HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 
 SPECULATE = """sh(f"python bench/speculate.py --model {MODEL} --rounds 2 "
    f"--out results/t4_speculation.json")"""
 
+STRUCTURED = """sh("pip install -q 'jsonschema[format]'")
+sh("python bench/structured.py coverage --out results/structured_coverage.json")
+sh(f"python bench/structured.py generate --model {MODEL} --out results/t4_structured.json")"""
+
 OVERLAP = """sh(f"python bench/overlap.py --model {MODEL} --out results/t4_overlap.json")
 for workload in ["chat-light", "chat-shared-prompt"]:
     sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} --overlap "
@@ -199,7 +203,7 @@ shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", choices=["tune", "flux", "vllm", "capacity"])
+    parser.add_argument("--only", choices=["tune", "flux", "vllm", "capacity", "structured"])
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
     args = parser.parse_args()
     packed = io.BytesIO()
@@ -224,7 +228,17 @@ def main() -> None:
         body = textwrap.indent(source, "    ")
         return f"import traceback\ntry:\n{body}\nexcept Exception:\n    traceback.print_exc()"
 
-    flux = [CALIBRATE, SERVER, CAPACITY, SPECULATE, FLUX, OVERLAP, ABLATION, HUGGING_FACE]
+    flux = [
+        CALIBRATE,
+        SERVER,
+        CAPACITY,
+        SPECULATE,
+        STRUCTURED,
+        FLUX,
+        OVERLAP,
+        ABLATION,
+        HUGGING_FACE,
+    ]
     patched = [VLLM_WORKLOADS, VLLM_CAPACITY]
     parts = {
         None: [TESTS, *map(survives, [*flux, VLLM, STOCK, PATCH, *patched]), COLLECT],
@@ -235,6 +249,7 @@ def main() -> None:
             *map(survives, [CALIBRATE, CAPACITY, SPECULATE, VLLM, PATCH, VLLM_CAPACITY]),
             COLLECT,
         ],
+        "structured": [TESTS, survives(STRUCTURED), COLLECT],
         "tune": [TUNE],
     }
     code = [SETUP, MODEL, *parts[args.only]]

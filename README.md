@@ -195,6 +195,28 @@ On the T4 all edited functions were the same with and without guessing, but in m
 differently, which can turn a near tie around. That is not proven for these answers yet. The
 benchmark now judges every split again in float32, and the next run will show it.
 
+## Output that matches a schema
+
+`response_format` with a JSON schema makes the answer a program can rely on. The schema becomes an
+automaton over bytes ([`grammar.py`](src/flux/grammar.py)), and before each token is chosen, every
+token that would leave it is ruled out on the GPU.
+
+- **Complete even at the length limit.** The automaton knows how many bytes are still missing from
+  each state. A token that leaves too little room for the rest is ruled out as well, so
+  `max_tokens` never cuts an answer in half. Only a limit below the shortest possible answer can.
+- **Refused, not ignored.** A schema with a part that cannot be guaranteed, such as `uniqueItems`,
+  gets an error that names it. Dropping the keyword would let wrong answers through.
+- **It feeds the guessing.** Where the schema leaves no choice, such as in the name of a required
+  property, the text is offered as a guess, and one step checks all of it.
+- **What it does not do.** The answer has the right form, but its content is up to the model.
+  Properties come in the order of the schema, and ones the schema does not name are never written.
+
+The tests write random texts with the automaton and check them with the `jsonschema` package. They
+also let an untrained model write at a high temperature, where every answer has to be valid. The
+idea is that of [Outlines](https://arxiv.org/abs/2307.09702), and
+[XGrammar](https://arxiv.org/abs/2411.15100) and
+[llguidance](https://github.com/guidance-ai/llguidance) support far more of JSON Schema.
+
 ## Predictions for the T4, against what happened
 
 These were committed before any T4 run, from guessed hardware constants (`T4_GUESS`). One decode
@@ -287,6 +309,7 @@ the limit itself, so small errors decide everything.
 | `src/flux/kv_cache.py` | Which block holds which tokens, sharing, eviction |
 | `src/flux/scheduler.py` | Who runs in each step, and for how many tokens |
 | `src/flux/speculation.py` | Guesses the next tokens from repeated text |
+| `src/flux/grammar.py`, `patterns.py` | Turns a JSON schema into an automaton and rules out tokens |
 | `src/flux/model.py` | Qwen2 forward pass over a mixed batch of decodes and prompt chunks |
 | `src/flux/executor.py` | Runs a step on a real model or on a virtual clock |
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |

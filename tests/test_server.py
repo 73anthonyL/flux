@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
+import torch
 from test_model import TINY, hf_model
 
 from flux.engine import Engine
@@ -18,7 +19,8 @@ from flux.model import Qwen2
 from flux.scheduler import Request, SchedulerConfig
 
 tokenizers = pytest.importorskip("tokenizers")
-from flux.server import HttpServer, Serving, Text, make_handler  # noqa: E402
+from flux.grammar import token_bytes  # noqa: E402
+from flux.server import Formats, HttpServer, Serving, Text, make_handler  # noqa: E402
 
 BLOCKS = 200
 
@@ -44,7 +46,8 @@ def make_engine(overlap: bool = False) -> Engine:
 def server(request):
     text = Text(byte_tokenizer())
     serving = Serving(make_engine(request.param))
-    handler = make_handler(serving, text, "tiny")
+    formats = Formats(text, 259, torch.device("cpu"))
+    handler = make_handler(serving, text, formats, "tiny")
     http_server = HttpServer(("127.0.0.1", 0), handler)
     threading.Thread(target=http_server.serve_forever, daemon=True).start()
     http_server.serving, http_server.text = serving, text
@@ -194,3 +197,65 @@ def test_chat_format_matches_the_official_template():
         ids = official(expected, add_special_tokens=False)["input_ids"]
         assert text.chat_prompt(messages) == ids
     assert len(text.stop_tokens) == 2
+
+
+def test_a_schema_is_kept_over_http(server):
+    schema = {
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}, "n": {"type": "integer", "maximum": 9999}},
+        "required": ["ok", "n"],
+    }
+    wanted = {"type": "json_schema", "json_schema": {"name": "x", "schema": schema}}
+    body = {"prompt": "hello", "max_tokens": 40, "temperature": 1.5, "response_format": wanted}
+    overlapped = server.serving.engine.scheduler.config.overlap
+    for seed in range(4):
+        status, reply = post(server, body | {"seed": seed})
+        if overlapped:
+            assert status == 400 and "overlapping" in reply
+            continue
+        value = json.loads(json.loads(reply)["choices"][0]["text"])
+        assert list(value) == ["ok", "n"] and value["n"] <= 9999
+
+
+@pytest.mark.parametrize(
+    "wanted, reason",
+    [
+        ({"type": "xml"}, "response_format"),
+        ({"type": "json_schema"}, "response_format"),
+        ({"type": "json_schema", "json_schema": {"schema": {"multipleOf": 2}}}, "multipleOf"),
+        ({"type": "json_schema", "json_schema": {"schema": {"enum": 5}}}, "not valid"),
+        ({"type": "json_schema", "json_schema": {"schema": [1]}}, "not supported"),
+    ],
+)
+def test_bad_schemas_are_refused_with_a_reason(server, wanted, reason):
+    status, reply = post(server, {"prompt": "x", "response_format": wanted})
+    assert status == 400 and reason in reply
+
+
+def test_only_the_latest_schemas_are_kept():
+    text = Text(byte_tokenizer())
+    formats = Formats(text, 259, torch.device("cpu"))
+    schemas = [{"const": i} for i in range(Formats.KEEP + 1)]
+
+    def rules(schema: object) -> object:
+        wanted = {"type": "json_schema", "json_schema": {"schema": schema}}
+        return formats.guide(wanted, 1).rules
+
+    first = rules(schemas[0])
+    assert rules(schemas[0]) is first  # not compiled again
+    for schema in schemas[1:]:
+        rules(schema)
+    assert len(formats.rules) == Formats.KEEP
+    assert rules(schemas[0]) is not first
+
+
+@pytest.mark.skipif(not MODEL_DIR, reason="needs the tokenizer of a real model")
+def test_the_bytes_of_every_token_of_a_real_tokenizer():
+    tokenizer = tokenizers.Tokenizer.from_file(f"{MODEL_DIR}/tokenizer.json")
+    found = token_bytes(tokenizer, tokenizer.get_vocab_size() + 5)
+    assert found[-5:] == [None] * 5
+    special = [i for i, data in enumerate(found[:-5]) if data is None]
+    assert special == sorted(i for i, t in tokenizer.get_added_tokens_decoder().items())
+    for i, data in enumerate(found[:-5]):
+        if data is not None:
+            assert tokenizer.decode([i]) == data.decode(errors="replace")

@@ -27,6 +27,7 @@ from tokenizers.decoders import DecodeStream
 
 from .engine import Engine
 from .executor import TorchExecutor
+from .grammar import Grammar, Guide, Rules, Unsupported, Vocabulary, token_bytes
 from .kv_cache import KVCache
 from .model import Qwen2
 from .scheduler import Request, SchedulerConfig
@@ -163,10 +164,50 @@ class Text:
                 yield piece
 
 
-UNSUPPORTED = {"n": 1, "tools": None, "stop": None, "logprobs": None, "response_format": None}
+class Formats:
+    """Compiles the schemas that clients ask for and keeps the latest ones."""
+
+    KEEP = 8  # with at most 60 MB of GPU memory each for Qwen2.5
+
+    def __init__(self, text: Text, vocab_size: int, device: torch.device) -> None:
+        tokens = token_bytes(text.tokenizer, vocab_size)
+        self.vocabulary = Vocabulary(tokens, text.stop_tokens, text.encode, device)
+        self.rules: dict[str, Rules] = {}
+        self.lock = threading.Lock()
+
+    def guide(self, wanted: object, prompt_tokens: int) -> Guide | None:
+        """`response_format` of OpenAI's API."""
+        kind = wanted.get("type") if isinstance(wanted, dict) else wanted
+        if kind in (None, "text"):
+            return None
+        if kind == "json_object":
+            schema: object = {"type": "object"}
+        elif kind == "json_schema" and isinstance(wanted.get("json_schema"), dict):
+            schema = wanted["json_schema"].get("schema", {})
+        else:
+            raise BadRequest("response_format must be text, json_object or json_schema")
+        key = json.dumps(schema)
+        with self.lock:
+            rules = self.rules.pop(key, None)
+            if rules is None:
+                try:
+                    rules = Rules(Grammar(schema), self.vocabulary)
+                except Unsupported as error:
+                    raise BadRequest(f"this schema is not supported: {error}") from error
+                except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
+                    raise BadRequest("the schema is not valid") from error
+                if len(self.rules) >= self.KEEP:
+                    del self.rules[next(iter(self.rules))]
+            self.rules[key] = rules  # the latest one is last
+        return Guide(rules, prompt_tokens)
 
 
-def make_handler(serving: Serving, text: Text, model_name: str) -> type[BaseHTTPRequestHandler]:
+UNSUPPORTED = {"n": 1, "tools": None, "stop": None, "logprobs": None}
+
+
+def make_handler(
+    serving: Serving, text: Text, formats: Formats, model_name: str
+) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         streaming = False
 
@@ -193,11 +234,12 @@ def make_handler(serving: Serving, text: Text, model_name: str) -> type[BaseHTTP
                 limit = body.get("max_completion_tokens") or body.get("max_tokens") or 256
                 if not isinstance(limit, int) or limit < 1:
                     raise BadRequest("max_tokens must be a positive integer")
-                sampling = self.sampling(body)
+                options = self.sampling(body)
+                options["guide"] = formats.guide(body.get("response_format"), len(prompt))
             except BadRequest as error:
                 return self.fail(400, str(error))
 
-            stream = serving.submit(prompt, limit, stop_tokens=text.stop_tokens, **sampling)
+            stream = serving.submit(prompt, limit, stop_tokens=text.stop_tokens, **options)
             pieces = text.pieces(stream)
             try:
                 # Wait for the first piece before answering, so that errors get a proper status.
@@ -346,7 +388,8 @@ def main() -> None:
         ),
     )
     text = Text(Tokenizer.from_file(str(args.model / "tokenizer.json")))
-    handler = make_handler(Serving(engine), text, args.model.name)
+    formats = Formats(text, model.config.vocab_size, model.device)
+    handler = make_handler(Serving(engine), text, formats, args.model.name)
     server = HttpServer((args.host, args.port), handler)
     attention = type(engine.executor.decode_attention).__name__
     print(f"http://{args.host}:{args.port}/v1 on {device}, {attention}, {blocks * block} KV tokens")
