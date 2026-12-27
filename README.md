@@ -1,5 +1,7 @@
 # flux
 
+[![tests](https://github.com/73anthonyL/flux/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/73anthonyL/flux/actions/workflows/test.yml)
+
 A small LLM inference engine for Qwen2.5, built to be measured and explained. It has a GPU
 kernel that attends over paged KV memory in place, prefix caching, continuous batching with
 chunked prefill and preemption, and a cost model that lets the real scheduler run on a
