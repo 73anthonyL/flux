@@ -79,9 +79,9 @@ class JsonHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if not 0 < length <= MAX_BODY_BYTES:
             # Closing a connection with unread data resets it, and the answer may be lost.
-            for _ in range(0, min(length, MOST_DISCARDED), 65_536):
-                if not self.rfile.read1(65_536):
-                    break
+            left = min(length, MOST_DISCARDED)
+            while left > 0 and (data := self.rfile.read1(min(left, 65_536))):
+                left -= len(data)
             raise BadRequest("missing or oversized body")
         return self.rfile.read(length)
 

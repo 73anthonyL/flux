@@ -1,6 +1,7 @@
 """The HTTP server, over real sockets, with a tiny random model and a byte-level tokenizer."""
 
 import http.client
+import io
 import itertools
 import json
 import os
@@ -36,7 +37,7 @@ from flux.grammar import Grammar  # noqa: E402
 from flux.monitor import Histogram, write  # noqa: E402
 from flux.patterns import Unsupported  # noqa: E402
 from flux.server import Formats, HttpServer, Serving, make_handler  # noqa: E402
-from flux.web import BadRequest  # noqa: E402
+from flux.web import BadRequest, JsonHandler  # noqa: E402
 
 BLOCKS = 400
 
@@ -248,6 +249,22 @@ def test_bad_requests_are_refused(server, body):
 def test_the_answer_about_an_unknown_path_arrives_after_a_long_body(server):
     for _ in range(5):  # an unread body resets the connection, sometimes before the answer is read
         assert post(server, json.dumps({"input": "x" * 7_000_000}), "/v1/embeddings")[0] == 404
+
+
+def test_a_body_that_is_too_long_is_read_to_its_end_also_in_small_pieces():
+    """Each read was counted as a full one. On a busy machine many are not, and what was left
+    unread reset the connection before the answer had arrived."""
+
+    class Pieces(io.BytesIO):
+        def read1(self, size: int = -1) -> bytes:
+            return super().read1(min(size, 20_000))
+
+    handler = JsonHandler.__new__(JsonHandler)
+    handler.rfile = Pieces(bytes(9 * 2**20))
+    handler.headers = {"Content-Length": str(9 * 2**20)}
+    with pytest.raises(BadRequest):
+        handler.read_raw()
+    assert not handler.rfile.read()
 
 
 def test_a_server_that_is_leaving_says_so_and_then_takes_nothing_new(server):
