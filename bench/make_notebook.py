@@ -138,12 +138,13 @@ for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
 INVARIANCE = """sh("python -m pytest -q -rs tests/test_invariant.py", check=False)
 sh(f"python bench/invariance.py --model {MODEL} --out results/t4_invariance.json")"""
 
-PARALLEL = """sh("python -m pytest -q -rs tests/test_parallel.py", check=False)
-sh(f"python bench/parallel.py run --model {MODEL} --out results/t4_parallel.json", check=False)
+# Both GPUs, unlike everywhere else. Processes that wait for each other can hang.
+PARALLEL = """both = "CUDA_VISIBLE_DEVICES=0,1 timeout 2400 python bench/parallel.py run"
+sh("timeout 900 python -m pytest -q -rs tests/test_parallel.py", check=False)
+sh(f"{both} --model {MODEL} --out results/t4_parallel.json", check=False)
 BIG = next(p.parent for p in Path("/kaggle/input").rglob("config.json")
            if "7b-instruct" in str(p).lower())
-sh(f"python bench/parallel.py run --model {BIG} --gpus 2 --counts 1 4 16 32 "
-   "--out results/t4_parallel_7b.json")"""
+sh(f"{both} --model {BIG} --gpus 2 --counts 1 4 16 32 --out results/t4_parallel_7b.json")"""
 
 MAIN_MEMORY = """sh("python -m pytest -q -rs tests/test_main_memory.py", check=False)
 for trace, rates in {"toolagent": "1 1.5", "conversation": "1"}.items():
