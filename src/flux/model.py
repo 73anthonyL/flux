@@ -68,16 +68,16 @@ class KVPool:
         self.v[layer].index_copy_(0, slots, v)
 
 
-def rope(config: ModelConfig, positions: Tensor) -> tuple[Tensor, Tensor]:
+def rope(config: ModelConfig, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:
+    """Cosine and sine of each position's rotation angles. The angles need float32."""
     steps = torch.arange(0, config.head_dim, 2, device=positions.device, dtype=torch.float32)
     angles = positions.float()[:, None] / config.rope_theta ** (steps / config.head_dim)
-    return angles.cos()[:, None, :], angles.sin()[:, None, :]
+    return angles.cos()[:, None, :].to(dtype), angles.sin()[:, None, :].to(dtype)
 
 
 def rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
     """Rotate the pairs (x[i], x[i + d/2]) by a position-dependent angle."""
     a, b = x.chunk(2, dim=-1)
-    cos, sin = cos.to(x.dtype), sin.to(x.dtype)
     return torch.cat((a * cos - b * sin, a * sin + b * cos), dim=-1)
 
 
@@ -111,16 +111,15 @@ class Qwen2:
         return cls(config, weights)
 
     def norm(self, x: Tensor, name: str) -> Tensor:
-        # Squares overflow float16 above 255, so the mean is taken in float32.
-        wide = x.float()
-        scale = torch.rsqrt(wide.pow(2).mean(-1, keepdim=True) + self.config.rms_norm_eps)
-        return (wide * scale).to(x.dtype) * self.w[name]
+        # PyTorch takes the mean of squares in float32 here. In float16, anything above 255
+        # would overflow when squared.
+        return F.rms_norm(x, (self.config.hidden_size,), self.w[name], self.config.rms_norm_eps)
 
     @torch.inference_mode()
     def forward(self, batch: Batch, pool: KVPool, decode_attention: DecodeAttention) -> Tensor:
         """Logits for the sampled positions, [samples, vocab]."""
         x = self.embed[batch.tokens]
-        cos, sin = rope(self.config, batch.positions)
+        cos, sin = rope(self.config, batch.positions, self.dtype)
         for i in range(self.config.num_layers):
             p = f"model.layers.{i}."
             h = self.norm(x, p + "input_layernorm.weight")

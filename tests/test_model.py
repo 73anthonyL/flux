@@ -89,6 +89,13 @@ def test_logits_match_hugging_face_for_any_chunking(tiny, step_tokens):
     torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
 
 
+def test_norm_survives_values_whose_squares_overflow_float16(tiny):
+    x = torch.full((1, TINY.hidden_size), 1000.0)
+    model = Qwen2(TINY, {k: v.half() for k, v in tiny[1].w.items()})
+    name = "model.norm.weight"
+    torch.testing.assert_close(model.norm(x.half(), name).float(), tiny[1].norm(x, name))
+
+
 def expected_outputs(reference, texts: list[list[int]], new: int) -> list[list[int]]:
     out = []
     for text in texts:

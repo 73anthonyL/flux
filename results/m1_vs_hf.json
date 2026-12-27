@@ -1,0 +1,32 @@
+{
+ "environment": {
+  "device": "mps",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "settings": {
+  "model": "random-small",
+  "device": "mps",
+  "requests": "16",
+  "new_tokens": "16",
+  "step_tokens": "512",
+  "kv_tokens": "16384",
+  "rounds": "2",
+  "out": "results/m1_vs_hf.json"
+ },
+ "seconds": {
+  "flux": [
+   1.9829437920125201,
+   1.6433517500408925
+  ],
+  "hugging face": [
+   2.7602401659823954,
+   2.371983040997293
+  ]
+ },
+ "output_tokens": 256,
+ "identical_outputs": 16
+}

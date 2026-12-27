@@ -4,6 +4,7 @@ import ctypes
 import shutil
 import subprocess
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -57,13 +58,28 @@ CASES = {
 }
 
 
+def check(kernel, config, name: str, device: str) -> None:
+    lengths, spread = CASES[name]
+    args = case(config, lengths, device, spread)
+    actual = kernel(*args).cpu().float()
+    torch.testing.assert_close(actual, reference(args), atol=4e-3 * spread, rtol=2e-3)
+
+
 @needs_metal
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("name", CASES)
 def test_metal_kernel_matches_reference(shape, name):
-    args = case(SHAPES[shape], *(CASES[name][:1]), "mps", CASES[name][1])
-    actual = MetalAttention(SHAPES[shape], BLOCK)(*args).cpu().float()
-    torch.testing.assert_close(actual, reference(args), atol=4e-3 * CASES[name][1], rtol=2e-3)
+    check(MetalAttention(SHAPES[shape], BLOCK), SHAPES[shape], name, "mps")
+
+
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or shutil.which("nvcc") is None,
+    reason="needs an NVIDIA GPU and nvcc",
+)
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("name", CASES)
+def test_cuda_kernel_matches_reference(shape, name):
+    check(CudaAttention(SHAPES[shape], BLOCK), SHAPES[shape], name, "cuda")
 
 
 @pytest.fixture(scope="module")
@@ -88,9 +104,8 @@ def emulated(tmp_path_factory):
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("name", CASES)
 def test_emulated_cuda_kernel_matches_reference(emulated, shape, name):
-    args = case(SHAPES[shape], *(CASES[name][:1]), "cpu", CASES[name][1])
-    actual = CudaAttention.call(emulated[shape], *args, stream=None).float()
-    torch.testing.assert_close(actual, reference(args), atol=4e-3 * CASES[name][1], rtol=2e-3)
+    kernel = partial(CudaAttention.call, emulated[shape], stream=None)
+    check(kernel, SHAPES[shape], name, "cpu")
 
 
 def find_clang() -> str | None:
@@ -105,20 +120,13 @@ def find_clang() -> str | None:
 @pytest.mark.skipif(find_clang() is None, reason="needs a clang that can target NVIDIA GPUs")
 def test_cuda_kernel_compiles_for_a_t4(tmp_path):
     out = tmp_path / "kernel.ptx"
+    flags = "-x cuda --cuda-device-only -nocudainc -nocudalib -fdeclspec -std=c++17 -O3 -S"
+    target = ["--cuda-gpu-arch=sm_75", "--cuda-feature=+ptx63"]
+    header = ["-include", str(HERE / "cuda_emulator/device_stub.h")]
+    source = str(HERE.parent / "src/flux/paged_attention.cu")
+    defines = kernel_defines(QWEN2_5_1_5B, BLOCK)
     subprocess.run(
-        [find_clang(), "-x", "cuda", "--cuda-device-only", "-nocudainc", "-nocudalib"]
-        + [
-            "--cuda-gpu-arch=sm_75",
-            "--cuda-feature=+ptx63",
-            "-std=c++17",
-            "-O3",
-            "-fdeclspec",
-            "-S",
-            "-o",
-            str(out),
-        ]
-        + ["-include", str(HERE / "cuda_emulator/device_stub.h")]
-        + [*kernel_defines(QWEN2_5_1_5B, BLOCK), str(HERE.parent / "src/flux/paged_attention.cu")],
+        [find_clang(), *flags.split(), *target, *header, *defines, source, "-o", str(out)],
         check=True,
     )
     ptx = out.read_text()

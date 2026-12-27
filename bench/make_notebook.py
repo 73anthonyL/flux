@@ -51,11 +51,11 @@ else:
     MODEL = snapshot_download("Qwen/Qwen2.5-1.5B-Instruct")
 print(MODEL)"""
 
-TESTS = """sh("pip install -q pytest")
-sh(f"FLUX_TEST_MODEL={MODEL} python -m pytest -q")"""
+TESTS = """sh("pip install -q pytest transformers==5.20.0")  # the version flux was tested against
+sh(f"FLUX_TEST_MODEL={MODEL} python -m pytest -q -rs")"""
 
-CALIBRATE = """sh(f"python bench/calibrate.py --model {MODEL} --out results/t4_hardware.json")
-sh(f"python bench/attention.py --model {MODEL} --out results/t4_attention.json")"""
+CALIBRATE = """sh(f"python bench/attention.py --model {MODEL} --out results/t4_attention.json")
+sh(f"python bench/calibrate.py --model {MODEL} --out results/t4_hardware.json")"""
 
 FLUX = """for workload in ["chat-light", "chat-heavy", "chat-shared-prompt", "agents"]:
     sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} "
@@ -67,9 +67,13 @@ ABLATION = """for name, flags in {
     "static": "--policy static",
     "prefill_first": "--policy prefill_first --step-tokens 2048",
     "no_prefix_cache": "--no-prefix-cache",
+    "copying_attention": "--attention gather",
 }.items():
     sh(f"python bench/serve.py flux --model {MODEL} --workload chat-shared-prompt {flags} "
        f"--out results/t4_flux_ablation_{name}.json")"""
+
+HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 --new-tokens 128 "
+   f"--kv-tokens 65536 --out results/t4_vs_hf.json", check=False)"""
 
 VLLM = """sh("pip install -q uv && uv venv -q /kaggle/temp/vllm --python 3.12")
 sh("uv pip install -q -p /kaggle/temp/vllm vllm==0.36.0 --torch-backend=auto")
@@ -110,9 +114,10 @@ shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
 def main() -> None:
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
-        for pattern in ("src/flux/*.py", "bench/*.py", "tests/*.py", "pyproject.toml"):
+        for pattern in ("src/flux/*.*", "bench/*.py", "tests/**/*.*", "pyproject.toml"):
             for file in sorted(ROOT.glob(pattern)):
-                archive.write(file, file.relative_to(ROOT))
+                if file.suffix != ".pyc":
+                    archive.write(file, file.relative_to(ROOT))
     project = base64.b64encode(packed.getvalue()).decode()
 
     def cell(kind: str, source: str) -> dict:
@@ -124,7 +129,18 @@ def main() -> None:
             **extra,
         }
 
-    code = [SETUP, MODEL, TESTS, CALIBRATE, FLUX, ABLATION, VLLM, PATCH, COLLECT]
+    code = [
+        SETUP,
+        MODEL,
+        TESTS,
+        CALIBRATE,
+        FLUX,
+        ABLATION,
+        HUGGING_FACE,
+        VLLM,
+        PATCH,
+        COLLECT,
+    ]
     notebook = {
         "nbformat": 4,
         "nbformat_minor": 5,
