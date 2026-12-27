@@ -2,13 +2,33 @@
 
 [![tests](https://github.com/73anthonyL/flux/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/73anthonyL/flux/actions/workflows/test.yml)
 
-A small LLM inference engine for Qwen2.5, built to be measured and explained. It has a GPU
-kernel that attends over paged KV memory in place, prefix caching, continuous batching with
-chunked prefill and preemption, and a cost model that lets the real scheduler run on a
-simulated GPU.
+An LLM inference engine for Qwen2.5, written from scratch to be measured and explained. Many
+requests share one GPU through continuous batching and a paged KV cache, and a CUDA kernel attends
+over the cache blocks in place. The server speaks OpenAI's API.
 
-**Status:** runs on CPU, Apple M1 and NVIDIA T4. The techniques are established ones; see
-[prior art](docs/planning/PRIOR_ART.md) for who did them first.
+| | On one Tesla T4 with Qwen2.5-1.5B-Instruct |
+|---|---|
+| [Throughput](#results-on-a-tesla-t4) | 1,146 tokens/s, 3.2 times Hugging Face's continuous batching |
+| [Attention kernel](#a-weakness-the-first-run-exposed-and-the-fix) | 3.4 to 5.7 times faster than copying the blocks first |
+| [Prefix cache](#results-on-a-tesla-t4) | First token after 0.10 s, not 2.1 s, when chats share 1,024 tokens |
+| [Guessing ahead](#guessing-ahead) | Code edits 3.9 times faster for one user, 1.7 times for eight |
+| [JSON schemas](#output-that-matches-a-schema) | 82% of 2,855 real ones supported, no wrong output in 6,993 random texts |
+| [Cost model](#does-the-cost-model-work) | 6.6% median error on steps it was not fitted to, worse on served traffic |
+| [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat |
+
+```mermaid
+flowchart LR
+    H["HTTP server<br>OpenAI API, streaming"] --> S["Scheduler<br>who runs, how many tokens"]
+    S <--> K["KV cache<br>blocks, sharing, eviction"]
+    S -->|plan of a step| M["Model<br>CUDA or Metal kernel"]
+    M --> C["Next tokens<br>schema mask, sampling"]
+    C --> S
+    S -->|same plan| V["Cost model<br>on a virtual clock"]
+```
+
+The same scheduler runs on the GPU and in the simulator. It works on CPUs, Apple M1 and NVIDIA T4.
+The techniques are established ones; see [prior art](docs/planning/PRIOR_ART.md) for who did them
+first.
 
 ## Results on a Tesla T4
 
@@ -53,7 +73,7 @@ nothing, so this is vLLM with the fix from its unmerged
 
 Where flux loses the time:
 
-- **Between tokens**, to the CPU: see "What limits a step now" below.
+- **Between tokens**, to the CPU: see "What limited a step then" below.
 - **On long prompts.** In light chat, flux returns the first token sooner for prompts of up to 512
   tokens (41 against 50 ms at 65 to 128 tokens) and later for longer ones (628 against 476 ms above
   2048). Each 512-token chunk of a prompt costs more the more history it attends to. Prompt chunks
@@ -111,8 +131,8 @@ changes, among them a CUDA kernel for the norm, gained about 1% at best and were
 
 **A second answer did not pay off.** `--overlap` plans and launches each step while the GPU still
 runs the one before, and new tokens go from one step to the next without passing through the CPU.
-On the T4, decode steps got 1.01 to 1.04 times faster ([`launching.py`](bench/launching.py)). In served
-chat the median gap fell by about 3.5%, but the first token came 17 to 23% later, because a new
+On the T4, decode steps got 1.01 to 1.04 times faster ([`launching.py`](bench/launching.py)). In
+served chat the median gap fell by about 3.5%, but the first token came 17 to 23% later, because a new
 request has to wait for the step that is already launched. The reason fits the numbers above:
 launching is itself the limit, so not waiting for the GPU saves little. It stays off by default.
 
@@ -199,9 +219,10 @@ tests compare outputs with and without guessing, under preemption, sampling and 
 find no difference.
 
 On the T4 all edited functions were the same with and without guessing, but in most settings 3 or
-4 of the 8 chat answers were not, and sometimes 1 of the 8 quotes. The likely cause is float16: a step with more rows rounds
-differently, which can turn a near tie around. That is not proven for these answers yet. The
-benchmark now judges every split again in float32, and the next run will show it.
+4 of the 8 chat answers were not, and sometimes 1 of the 8 quotes. The likely cause is float16: a
+step with more rows rounds differently, which can turn a near tie around. That is not proven for
+these answers yet. The benchmark now judges every split again in float32, and the next run will
+show it.
 
 ## Output that matches a schema
 
