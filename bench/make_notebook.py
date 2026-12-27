@@ -135,6 +135,13 @@ for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
         sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} {flags} "
            f"--attention {ATTENTION} --out results/t4_flux_{name}_{workload}.json")"""
 
+PARALLEL = """sh("python -m pytest -q -rs tests/test_parallel.py", check=False)
+sh(f"python bench/parallel.py run --model {MODEL} --out results/t4_parallel.json", check=False)
+BIG = next(p.parent for p in Path("/kaggle/input").rglob("config.json")
+           if "7b-instruct" in str(p).lower())
+sh(f"python bench/parallel.py run --model {BIG} --gpus 2 --counts 1 4 16 32 "
+   "--out results/t4_parallel_7b.json")"""
+
 MAIN_MEMORY = """sh("python -m pytest -q -rs tests/test_main_memory.py", check=False)
 for trace, rates in {"toolagent": "1 1.5", "conversation": "1"}.items():
     sh(f"python bench/main_memory.py run --model {MODEL} --requests 1000 --traces {trace} "
@@ -268,6 +275,7 @@ def main() -> None:
             "routing",
             "fourbit",
             "memory",
+            "parallel",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -319,6 +327,7 @@ def main() -> None:
         "routing": [ROUTING],
         "fourbit": [FOURBIT, FOURBIT_CALLS, SEVEN],
         "memory": [MAIN_MEMORY],
+        "parallel": [PARALLEL],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]

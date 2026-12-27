@@ -6,6 +6,7 @@ import random
 import time
 from collections.abc import Callable
 from itertools import chain, islice
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -14,9 +15,13 @@ from .constrain import allowed
 from .cost_model import CostModel, StepShape
 from .graphs import DecodeGraphs, Work
 from .kv_cache import KVCache
-from .model import Batch, DecodeGroup, KVPool, PromptChunk, Qwen2
-from .paged_attention import DecodeAttention, best_attention
+from .model import Batch, Qwen2
+from .paged_attention import DecodeAttention
 from .scheduler import PENDING, Chunk, Request
+from .worker import NOTHING, Copies, Layout, Worker, upload
+
+if TYPE_CHECKING:
+    from .parallel import Followers
 
 Wait = Callable[[], dict[int, list[int]]]
 """Waits for a launched step. For each request that reached its last token, returns the token chosen
@@ -103,14 +108,6 @@ class SimExecutor(Executor):
         self.clock = max(self.clock, when)
 
 
-def upload(values: list, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
-    """Copy to the device. An ordinary copy to an NVIDIA GPU first waits for all earlier work, which
-    would undo overlapping. One from pinned memory takes its place in the queue instead."""
-    if device.type == "cuda":
-        return torch.tensor(values, dtype=dtype, pin_memory=True).to(device, non_blocking=True)
-    return torch.tensor(values, dtype=dtype, device=device)
-
-
 def constrain(logits: torch.Tensor, sampling: list[Chunk]) -> torch.Tensor:
     """Rule out the tokens that would break the schema of a request, given the text before them."""
     places = []
@@ -132,6 +129,9 @@ def choose(
     Temperature 0 takes the likeliest token. Otherwise the token is drawn from the smallest set
     of likeliest tokens whose probability reaches top_p. The random number depends only on the
     request's seed and the position, so neither batching nor preemption changes an output.
+
+    They do change the rounding. So the draw goes through the tokens in the order of their numbers
+    and not from the likeliest down, where two that are nearly equal would trade places.
     """
     greedy = logits.argmax(-1)
     if not any(r.temperature for r in requests):
@@ -142,9 +142,12 @@ def choose(
 
     temperature = column([r.temperature for r in requests])
     scaled = logits.float() / torch.where(temperature > 0, temperature, 1.0)
-    p, tokens = scaled.softmax(-1).sort(-1, descending=True)
-    before = p.cumsum(-1) - p  # probability of everything likelier
-    kept = p * (before < column([r.top_p for r in requests]))
+    p = scaled.softmax(-1)
+    if any(r.temperature and r.top_p < 1 for r in requests):
+        falling, tokens = p.sort(-1, descending=True)
+        before = falling.cumsum(-1) - falling  # probability of everything likelier
+        kept = before < column([r.top_p for r in requests])
+        p = p * torch.zeros_like(kept).scatter(-1, tokens, kept)
     positions = positions or [len(r.tokens) for r in requests]
     draws = column(
         [
@@ -152,47 +155,9 @@ def choose(
             for r, at in zip(requests, positions, strict=True)
         ]
     )
-    reached = kept.cumsum(-1) > draws * kept.sum(-1, keepdim=True)
-    drawn = tokens.gather(-1, reached.int().argmax(-1, keepdim=True))
+    reached = p.cumsum(-1)
+    drawn = (reached > draws * reached[:, -1:]).int().argmax(-1, keepdim=True)
     return torch.where(temperature > 0, drawn, greedy[:, None])[:, 0]
-
-
-class Slots:
-    """KV entries in main memory, one row per slot. `MainMemory` knows what is in them.
-
-    On an NVIDIA GPU the copies run on its stream, after the last step and before the next one, so
-    nothing here waits for them.
-    """
-
-    def __init__(self, pool: KVPool, num_slots: int) -> None:
-        self.pool = pool
-        self.on_nvidia = pool.all.device.type == "cuda"
-        tensors, _, heads, width = pool.all.shape
-        self.data = torch.empty(
-            (num_slots, tensors, pool.block_size, heads, width),
-            dtype=pool.all.dtype,
-            pin_memory=self.on_nvidia,
-        )
-
-    def _rows(self, blocks: list[int]) -> torch.Tensor:
-        size, device = self.pool.block_size, self.pool.all.device
-        first = torch.tensor(blocks, device=device) * size
-        return (first[:, None] + torch.arange(size, device=device)).flatten()
-
-    def copy(self, saves: dict[int, int], loads: dict[int, int]) -> None:
-        whole = self.pool.all
-        tensors, _, heads, width = whole.shape
-        if saves:
-            rows = whole.index_select(1, self._rows(list(saves.values())))
-            rows = rows.view(tensors, len(saves), -1, heads, width).transpose(0, 1).contiguous()
-            for slot, row in zip(saves, rows, strict=True):
-                self.data[slot].copy_(row, non_blocking=self.on_nvidia)
-        if loads:
-            shape = (len(loads), *self.data.shape[1:])
-            rows = torch.empty(shape, dtype=whole.dtype, device=whole.device)
-            for slot, row in zip(loads.values(), rows, strict=True):
-                row.copy_(self.data[slot], non_blocking=self.on_nvidia)
-            whole.index_copy_(1, self._rows(list(loads)), rows.transpose(0, 1).flatten(1, 2))
 
 
 class TorchExecutor(Executor):
@@ -204,16 +169,20 @@ class TorchExecutor(Executor):
         decode_attention: DecodeAttention | None = None,
         record: Callable[[Work], Work] | None = None,
         num_slots: int = 0,
+        others: Followers | None = None,
     ) -> None:
         """`record` turns the work of a step into something that repeats it, see graphs.py.
-        `num_slots` blocks fit into main memory, as many as `cache.main_memory` has."""
-        self.model = model
-        self.decode_attention = decode_attention or best_attention(
-            model.config, block_size, model.device, model.dtype
-        )
+        `num_slots` blocks fit into main memory, as many as `cache.main_memory` has. `others` are
+        the GPUs with the other shares of the model, see parallel.py."""
+        if record and others:
+            raise ValueError("sums over several GPUs cannot be recorded")
         blocks = num_blocks + bool(record)
-        self.pool = KVPool(model.config, blocks, block_size, model.dtype, model.device)
-        self.slots = Slots(self.pool, num_slots) if num_slots else None
+        self.worker = Worker(model, blocks, block_size, num_slots, decode_attention)
+        self.model, self.pool, self.slots = model, self.worker.pool, self.worker.slots
+        self.decode_attention = self.worker.decode_attention
+        self.others = others
+        if others:
+            others.start(blocks, block_size, num_slots)
         self.graphs = (
             DecodeGraphs(model, self.pool, num_blocks, self.decode_attention, record)
             if record
@@ -228,11 +197,13 @@ class TorchExecutor(Executor):
     def blocks_that_fit(config: ModelConfig, block_size: int, bytes_: int, dtype_bytes: int) -> int:
         return bytes_ // (config.kv_bytes_per_token(dtype_bytes) * block_size)
 
-    def build(self, plan: list[Chunk], cache: KVCache) -> Batch:
-        size, device = self.block_size, self.model.device
+    def lay_out(
+        self, plan: list[Chunk], cache: KVCache, saves: Copies = NOTHING, loads: Copies = NOTHING
+    ) -> Layout:
+        size = self.block_size
         singles, chunks = split(plan)
         tokens, positions, slots, sample = [], [], [], []
-        pending, source = [], []  # where in this step, and from which row of the latest one
+        pending, source = [], []
         for c in singles + chunks:
             table = cache.table(c.request.id)
             end = c.end + len(c.draft)
@@ -251,41 +222,22 @@ class TorchExecutor(Executor):
         lengths = [n for c in singles for n in rows(c)]
         width = cache.blocks_for(max(lengths, default=0))
         tables = [blocks(c, n) for c in singles for n in rows(c)]
-        tables = [t + [0] * (width - len(t)) for t in tables]
-        chunk_blocks = [blocks(c, c.end) for c in chunks]
-        num_decodes = len(lengths)
-
-        # A transfer to the GPU costs about the same whatever its size, so make only one.
-        lists = [tokens, positions, slots, sample, pending, source, [*chain(*tables)], lengths]
-        lists += chunk_blocks
-        packed = upload([*chain(*lists)], torch.int32, device).split([len(x) for x in lists])
-        tokens, positions, slots, sample, pending, source, tables, lengths, *chunk_blocks = packed
-        if len(pending):
-            tokens[pending] = self._chosen[source]
-
-        prompt_chunks, begin = [], num_decodes
-        for c, table in zip(chunks, chunk_blocks, strict=True):
-            context = torch.arange(len(table) * size, device=device)
-            later = context > torch.arange(c.start, c.end, device=device)[:, None]
-            mask = torch.zeros(later.shape, dtype=self.model.dtype, device=device)
-            prompt_chunks.append(
-                PromptChunk(
-                    begin=begin,
-                    end=begin + c.count,
-                    blocks=table,
-                    mask=mask.masked_fill_(later, float("-inf")),
-                )
-            )
-            begin += c.count
-        return Batch(
+        return Layout(
             tokens=tokens,
             positions=positions,
-            slots=slots.long(),
+            slots=slots,
             sample=sample,
-            num_decodes=num_decodes,
-            decodes=DecodeGroup(tables.view(-1, width), lengths) if singles else None,
-            chunks=prompt_chunks,
+            pending=pending,
+            source=source,
+            tables=[*chain(*(t + [0] * (width - len(t)) for t in tables))],
+            lengths=lengths,
+            chunks=[(c.start, c.end, blocks(c, c.end)) for c in chunks],
+            saves=saves,
+            loads=loads,
         )
+
+    def build(self, plan: list[Chunk], cache: KVCache) -> Batch:
+        return self.worker.batch(self.lay_out(plan, cache), self._chosen)
 
     def _upload(self, values: list[int]) -> torch.Tensor:
         return upload(values, torch.int32, self.model.device)
@@ -318,11 +270,14 @@ class TorchExecutor(Executor):
         return self.graphs.run(tokens, positions, slots, tables, self._upload, fill_in)
 
     def launch(self, plan: list[Chunk], cache: KVCache) -> Wait:
-        if cache.main_memory is not None:
-            self.slots.copy(*cache.main_memory.take())
+        copies = cache.main_memory.take() if cache.main_memory is not None else (NOTHING, NOTHING)
+        self.worker.copy(*copies)
         logits = self._replay(plan, cache)
         if logits is None:
-            logits = self.model.forward(self.build(plan, cache), self.pool, self.decode_attention)
+            layout = self.lay_out(plan, cache, *copies)
+            if self.others:
+                self.others.send(layout)
+            logits = self.worker.run(layout, self._chosen)
         singles, chunks = split(plan)
         sampling = [c for c in singles + chunks if c.samples]
         self._latest = {}

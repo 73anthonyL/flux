@@ -40,7 +40,7 @@ EVERYTHING = 10**9
 
 
 def wait(device: str) -> None:
-    {"cuda": torch.cuda, "mps": torch.mps}[device].synchronize()
+    {"cuda": torch.cuda, "mps": torch.mps, "cpu": torch.cpu}[device].synchronize()
 
 
 def milliseconds(work: Callable[[], object], device: str, repeats: int = 20) -> float:
@@ -88,14 +88,17 @@ def shapes(device: str) -> list[dict]:
     return rows
 
 
-def decode(model: Qwen2, counts: list[int], prompt: int, new_tokens: int, rounds: int):
-    blocks = max(counts) * -(-(prompt + new_tokens) // BLOCK)
-    executor = TorchExecutor(model, blocks, BLOCK)
+def blocks_for(counts: list[int], tokens: int) -> int:
+    return max(counts) * -(-tokens // BLOCK)
+
+
+def decode(executor: TorchExecutor, counts: list[int], prompt: int, new_tokens: int, rounds: int):
+    blocks, vocabulary = blocks_for(counts, prompt + new_tokens), executor.model.config.vocab_size
     for count in counts:
         speeds = []
         for i in range(rounds + 1):  # the first round is a warm-up
             rng = np.random.default_rng(i)
-            texts = rng.integers(0, model.config.vocab_size, (count, prompt)).tolist()
+            texts = rng.integers(0, vocabulary, (count, prompt)).tolist()
             engine = Engine(
                 executor,
                 KVCache(blocks, BLOCK, prefix_caching=False),
@@ -133,7 +136,9 @@ def main() -> None:
         row = {"model": path.name, "bits": 4 if packed else 16, "weights_gb": size / 1e9}
         row["steps"] = []
         result["models"].append(row)
-        for step in decode(model, args.counts, args.prompt, args.new_tokens, args.rounds):
+        blocks = blocks_for(args.counts, args.prompt + args.new_tokens)
+        executor = TorchExecutor(model, blocks, BLOCK)
+        for step in decode(executor, args.counts, args.prompt, args.new_tokens, args.rounds):
             row["steps"].append(step)
             seconds = np.median(step["seconds"])
             print(

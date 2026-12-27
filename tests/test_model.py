@@ -162,6 +162,15 @@ def test_each_position_gets_its_own_draw():
     assert len(seen) > 15
 
 
+def test_tokens_that_are_nearly_equally_likely_do_not_trade_places():
+    """Another batch rounds differently. If that changed a draw, a router could not let another
+    server repeat an answer."""
+    requests = [Request(i, [0], 1, temperature=0.8, seed=i) for i in range(300)]
+    one, other = (1e-6 * torch.randn(300, 200, generator=torch.manual_seed(i)) for i in range(2))
+    assert (one.argmax(-1) != other.argmax(-1)).sum() > 290  # their order is nothing but rounding
+    assert choose(one, requests).equal(choose(other, requests))
+
+
 def test_sampled_outputs_do_not_depend_on_batching_or_preemption(tiny):
     def requests():
         settings = [{}, {"temperature": 1.0, "seed": 3}, {"temperature": 0.7, "top_p": 0.5}]

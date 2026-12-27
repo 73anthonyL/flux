@@ -1,0 +1,131 @@
+{
+ "predicted": true,
+ "hardware": "results/t4_run3/hardware.json",
+ "runs": [
+  {
+   "gpus": 1,
+   "prompt_chunks": [
+    0.0638335411903319,
+    0.07661561153740971,
+    0.08939768188448753,
+    0.10413074171386269
+   ],
+   "steps": [
+    {
+     "requests": 1,
+     "seconds": 0.017608610352929217,
+     "parts": {
+      "blocks": 0.010953154094380402,
+      "head": 0.0019509894822973494,
+      "decode_attention": 3.4516241894055885e-05,
+      "chunk_attention": 0,
+      "copies": 0.0,
+      "overhead": 0.004669950534357408
+     }
+    },
+    {
+     "requests": 4,
+     "seconds": 0.017712159078611383,
+     "parts": {
+      "blocks": 0.010953154094380402,
+      "head": 0.0019509894822973494,
+      "decode_attention": 0.00013806496757622354,
+      "chunk_attention": 0,
+      "copies": 0.0,
+      "overhead": 0.004669950534357408
+     }
+    },
+    {
+     "requests": 16,
+     "seconds": 0.018126353981340056,
+     "parts": {
+      "blocks": 0.010953154094380402,
+      "head": 0.0019509894822973494,
+      "decode_attention": 0.0005522598703048942,
+      "chunk_attention": 0,
+      "copies": 0.0,
+      "overhead": 0.004669950534357408
+     }
+    },
+    {
+     "requests": 64,
+     "seconds": 0.019783133592254736,
+     "parts": {
+      "blocks": 0.010953154094380402,
+      "head": 0.0019509894822973494,
+      "decode_attention": 0.0022090394812195767,
+      "chunk_attention": 0,
+      "copies": 0.0,
+      "overhead": 0.004669950534357408
+     }
+    }
+   ]
+  },
+  {
+   "gpus": 2,
+   "prompt_chunks": [
+    0.05743769253725493,
+    0.06382872771079383,
+    0.07021976288433274,
+    0.078561787540169
+   ],
+   "steps": [
+    {
+     "requests": 1,
+     "seconds": 0.014949181584791986,
+     "parts": {
+      "blocks": 0.005476577047190201,
+      "head": 0.0019509894822973494,
+      "decode_attention": 1.7258120947027943e-05,
+      "chunk_attention": 0,
+      "copies": 0.0,
+      "sums": 0.0028344064,
+      "overhead": 0.004669950534357408
+     }
+    },
+    {
+     "requests": 4,
+     "seconds": 0.015104175147633072,
+     "parts": {
+      "blocks": 0.005476577047190201,
+      "head": 0.0019509894822973494,
+      "decode_attention": 6.903248378811177e-05,
+      "chunk_attention": 0,
+      "copies": 0.0,
+      "sums": 0.0029376256000000003,
+      "overhead": 0.004669950534357408
+     }
+    },
+    {
+     "requests": 16,
+     "seconds": 0.015724149398997404,
+     "parts": {
+      "blocks": 0.005476577047190201,
+      "head": 0.0019509894822973494,
+      "decode_attention": 0.0002761299351524471,
+      "chunk_attention": 0,
+      "copies": 0.0,
+      "sums": 0.0033505024,
+      "overhead": 0.004669950534357408
+     }
+    },
+    {
+     "requests": 64,
+     "seconds": 0.018204046404454746,
+     "parts": {
+      "blocks": 0.005476577047190201,
+      "head": 0.0019509894822973494,
+      "decode_attention": 0.0011045197406097883,
+      "chunk_attention": 0,
+      "copies": 0.0,
+      "sums": 0.005002009599999999,
+      "overhead": 0.004669950534357408
+     }
+    }
+   ]
+  }
+ ],
+ "model": "Qwen2.5-1.5B-Instruct",
+ "prompt": 256,
+ "new_tokens": 64
+}

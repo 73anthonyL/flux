@@ -47,6 +47,9 @@ class Hardware:
     chunk_overhead: float  # extra seconds per prompt chunk, which gets its own attention calls
     attention: float | None = None  # FLOP/s of prompt attention; the same as `compute` if None
     link: float = 12e9  # bytes/s between the GPU and main memory, a guess for PCIe 3.0 x16
+    # Adding up what several GPUs computed, also guesses: seconds per sum, and bytes/s.
+    sum_overhead: float = 50e-6
+    sum_rate: float = 5e9
 
 
 T4_DATASHEET = Hardware(compute=65e12, memory=320e9, step_overhead=0.0, chunk_overhead=0.0)
@@ -80,7 +83,7 @@ class CostModel:
 
         def attention(pairs: int, kv_tokens: int, passes: int) -> tuple[float, float]:
             # Scores plus weighted sum: 2 multiply-adds per query, key and channel.
-            flops = 4 * c.num_layers * c.hidden_size * pairs
+            flops = 4 * c.num_layers * c.num_heads * c.head_dim * pairs
             return flops, passes * kv_tokens * c.kv_bytes_per_token(self.dtype_bytes)
 
         # Copying first means the history is read, written, and read again, and every request
@@ -106,6 +109,9 @@ class CostModel:
             for name, work in self.work(step).items()
         }
         parts["copies"] = step.copied * self.config.kv_bytes_per_token(self.dtype_bytes) / hw.link
+        if self.config.gpus > 1:
+            size = step.tokens * self.config.hidden_size * self.dtype_bytes
+            parts["sums"] = 2 * self.config.num_layers * (hw.sum_overhead + size / hw.sum_rate)
         return parts | {"overhead": hw.step_overhead + hw.chunk_overhead * len(step.chunks)}
 
     def step_time(self, step: StepShape) -> float:

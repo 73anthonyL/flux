@@ -143,6 +143,7 @@ cores. That narrowness is why it is short enough to explain line by line.
 | **Established technique** | One scheduler over real and simulated execution | LLM-Emu, Revati, ROSS |
 | **Established technique** | Decode attention that follows the block table | vLLM, FlashInfer, vllm-metal |
 | **Established technique** | 4-bit weights in groups of 32 with a scale and an offset; choosing them from calibration inputs | [GPTQ](https://arxiv.org/abs/2210.17323); [AWQ](https://arxiv.org/abs/2306.00978); llama.cpp; MLX, whose kernel masks bits instead of shifting them |
+| **Established technique** | Dividing the heads and MLP channels of each layer over several GPUs | [Megatron-LM](https://arxiv.org/abs/1909.08053) |
 | **Established technique** | Keeping evicted KV blocks in main memory and copying them back | [CachedAttention](https://arxiv.org/abs/2403.19708); [Mooncake](https://arxiv.org/abs/2407.00079); [LMCache](https://github.com/LMCache/LMCache) |
 | **Educational reimplementation** | The allocator, prefix cache and scheduler | nano-vllm, mini-sglang |
 | **Engineering improvement**, once measured | Mixed prefill/decode steps plus preemption in a small, tested engine | Sarathi-Serve, vLLM; nano-vllm and mini-sglang both lack mixed steps |

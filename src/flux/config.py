@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 
@@ -18,16 +18,25 @@ class ModelConfig:
     rope_theta: float
     rms_norm_eps: float
     tie_word_embeddings: bool
+    gpus: int = 1  # the heads and the intermediate size are what each of them has
 
     def __post_init__(self) -> None:
-        if self.hidden_size % self.num_heads:
+        if self.hidden_size % (self.num_heads * self.gpus):
             raise ValueError("hidden_size must be divisible by num_heads")
         if self.num_heads % self.num_kv_heads:
             raise ValueError("num_heads must be divisible by num_kv_heads")
 
+    def split(self, gpus: int) -> ModelConfig:
+        """What one of several GPUs computes if each takes a share of every layer."""
+        sizes = {x: getattr(self, x) for x in ("num_heads", "num_kv_heads", "intermediate_size")}
+        for name, size in sizes.items():
+            if size % gpus:
+                raise ValueError(f"{name} is {size}, which cannot be divided by {gpus}")
+        return replace(self, gpus=gpus, **{name: size // gpus for name, size in sizes.items()})
+
     @property
     def head_dim(self) -> int:
-        return self.hidden_size // self.num_heads
+        return self.hidden_size // (self.num_heads * self.gpus)
 
     @property
     def queries_per_kv_head(self) -> int:
@@ -36,8 +45,11 @@ class ModelConfig:
     @property
     def block_params(self) -> int:
         """Weights each token is multiplied by in the transformer blocks (no norms, biases)."""
-        d, kv = self.hidden_size, self.num_kv_heads * self.head_dim
-        attention = d * d + 2 * d * kv + d * d
+        d, q, kv = (
+            n * self.head_dim
+            for n in (self.num_heads * self.gpus, self.num_heads, self.num_kv_heads)
+        )
+        attention = d * q + 2 * d * kv + q * d
         return self.num_layers * (attention + 3 * d * self.intermediate_size)
 
     @property

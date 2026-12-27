@@ -25,7 +25,7 @@ import torch
 from tokenizers import Tokenizer
 from tokenizers.decoders import DecodeStream
 
-from . import tools
+from . import parallel, tools
 from .compiler import Compiler, compile_now
 from .constrain import Guide, Rules, Vocabulary, token_bytes
 from .engine import Engine
@@ -422,7 +422,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--model", type=Path, required=True, help="a Qwen2.5 snapshot directory")
     parser.add_argument("--device", default=None, help="cuda, mps or cpu; found if left out")
-    parser.add_argument("--kv-gb", type=float, default=2.0)
+    parser.add_argument("--gpus", type=int, default=1, help="split the model over this many")
+    parser.add_argument("--kv-gb", type=float, default=2.0, help="on each GPU")
     parser.add_argument(
         "--main-memory-gb",
         type=float,
@@ -447,6 +448,8 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
+    if args.gpus > 1 and args.graphs:
+        parser.error("--graphs works with one GPU only")
 
     device = args.device or (
         "cuda"
@@ -456,14 +459,17 @@ def main() -> None:
         else "cpu"
     )
     dtype = torch.float32 if device == "cpu" else torch.float16
-    model = Qwen2.load(args.model, device, dtype)
+    if args.gpus > 1:
+        model, others = parallel.load(args.model, device, dtype, args.gpus)
+    else:
+        model, others = Qwen2.load(args.model, device, dtype), None
     block = 16
     blocks, slots = (
         TorchExecutor.blocks_that_fit(model.config, block, int(size * 1e9), dtype.itemsize)
         for size in (args.kv_gb, args.main_memory_gb)
     )
     recorder = CudaRecorder() if args.graphs else None
-    executor = TorchExecutor(model, blocks, block, record=recorder, num_slots=slots)
+    executor = TorchExecutor(model, blocks, block, record=recorder, num_slots=slots, others=others)
     executor.record_all(args.max_running)
     engine = Engine(
         executor,

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import torch
+import torch.distributed as dist
 import torch.nn.functional as F
 from torch import Tensor
 
@@ -91,9 +92,21 @@ def rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
     return torch.addcmul(x * cos, x.roll(x.shape[-1] // 2, dims=-1), sin)
 
 
+def divided(name: str) -> int | None:
+    """The axis along which several GPUs divide a weight, or None if all of them need all of it."""
+    if any(part in name for part in ("q_proj", "k_proj", "v_proj", "gate_proj", "up_proj")):
+        return 0  # each computes some of the outputs
+    if any(part in name for part in ("o_proj", "down_proj")):
+        return 1  # each has some of the inputs
+    return None
+
+
 class Qwen2:
-    def __init__(self, config: ModelConfig, weights: dict[str, Tensor | FourBit]) -> None:
+    def __init__(
+        self, config: ModelConfig, weights: dict[str, Tensor | FourBit], rank: int = 0
+    ) -> None:
         self.config = config
+        self.rank = rank  # which of `config.gpus` shares this is
         self.w = weights
         self.embed = weights["model.embed_tokens.weight"]
         self.head = self.embed if config.tie_word_embeddings else weights["lm_head.weight"]
@@ -127,11 +140,32 @@ class Qwen2:
         return self.embed.dtype
 
     @classmethod
-    def load(cls, path: str | Path, device: str, dtype: torch.dtype, bits: int = 16) -> Qwen2:
-        """With 4 bits the matrices are rounded one by one, so all of them never need to fit."""
+    def load(
+        cls,
+        path: str | Path,
+        device: str,
+        dtype: torch.dtype,
+        bits: int = 16,
+        rank: int = 0,
+        gpus: int = 1,
+    ) -> Qwen2:
+        """With 4 bits the matrices are rounded one by one, so all of them never need to fit. With
+        several GPUs this reads the share of one of them."""
         from safetensors import safe_open
 
-        config = ModelConfig.from_hf(path)
+        config = ModelConfig.from_hf(path).split(gpus)
+
+        def read(file: safe_open, name: str, end: str = "") -> Tensor:
+            """`end` is the part of a 4-bit matrix. A row of its parts is a row of the matrix, and
+            equal shares of their columns are equal shares of its columns."""
+            tensor = file.get_slice(name + end)
+            axis = None if gpus == 1 else divided(name)
+            if axis is None:
+                return tensor[:]
+            size = tensor.get_shape()[axis] // gpus
+            mine = slice(rank * size, (rank + 1) * size)
+            return tensor[mine] if axis == 0 else tensor[:, mine]
+
         weights = {}
         for file in sorted(Path(path).glob("*.safetensors")):
             with safe_open(file, framework="pt", device="cpu") as f:
@@ -141,12 +175,12 @@ class Qwen2:
                         continue
                     if name.endswith(".words"):  # from gptq.py
                         name = name.removesuffix(".words")
-                        packed = FourBit(*(f.get_tensor(name + x) for x in (".words", ".lines")))
+                        packed = FourBit(*(read(f, name, x) for x in (".words", ".lines")))
                         weights[name] = packed.to(device)
                         continue
-                    w = f.get_tensor(name).to(device=device, dtype=dtype)
+                    w = read(f, name).to(device=device, dtype=dtype)
                     weights[name] = quantize(w) if bits == 4 and w.ndim == 2 else w
-        return cls(config, weights)
+        return cls(config, weights, rank)
 
     def norm(self, x: Tensor, name: str) -> Tensor:
         # PyTorch takes the mean of squares in float32 here. In float16, anything above 255
@@ -159,13 +193,24 @@ class Qwen2:
         y = self.four_bit_product(x, weight)
         return y if bias is None else y + bias
 
+    def add_up(self, x: Tensor) -> Tensor:
+        """The sum over all GPUs. On NVIDIA GPUs this is queued like any other work, so nothing
+        waits here."""
+        if self.config.gpus > 1:
+            dist.all_reduce(x)
+        return x
+
     @torch.inference_mode()
-    def forward(self, batch: Batch, pool: KVPool, decode_attention: DecodeAttention) -> Tensor:
-        """Logits for the sampled positions, [samples, vocab]."""
+    def forward(
+        self, batch: Batch, pool: KVPool, decode_attention: DecodeAttention
+    ) -> Tensor | None:
+        """Logits for the sampled positions, [samples, vocab]. Only the first GPU computes them."""
         x = self.embed[batch.tokens]
         cos, sin = rope(self.config, batch.positions, self.dtype)
         for i in range(self.config.num_layers):
             x = self.layer(i, x, cos, sin, batch, pool, decode_attention)
+        if self.rank:
+            return None
         x = x if batch.sample is None else x[batch.sample]
         return self.linear(self.norm(x, "model.norm.weight"), self.head)
 
@@ -184,7 +229,7 @@ class Qwen2:
         x = x + self.attention(i, h, cos, sin, batch, pool, decode_attention)
         h = self.norm(x, p + "post_attention_layernorm.weight")
         gate, up = self.linear(h, self.gate_up[i]).chunk(2, dim=-1)
-        return x + self.linear(F.silu(gate) * up, self.w[p + "mlp.down_proj.weight"])
+        return x + self.add_up(self.linear(F.silu(gate) * up, self.w[p + "mlp.down_proj.weight"]))
 
     def attention(
         self,
@@ -212,7 +257,7 @@ class Qwen2:
             y = decode_attention(
                 q[: batch.num_decodes], keys, values, batch.decodes.blocks, batch.decodes.lengths
             )
-            out.append(y.reshape(batch.num_decodes, c.hidden_size))
+            out.append(y.reshape(batch.num_decodes, -1))
         for chunk in batch.chunks:
             size = chunk.end - chunk.begin
             # Copying is fine here: hundreds of queries share it, so it is a small part of the
@@ -226,8 +271,6 @@ class Qwen2:
                 v_run[:, None].expand(-1, c.queries_per_kv_head, -1, -1),
                 attn_mask=chunk.mask,
             )
-            out.append(y.permute(2, 0, 1, 3).reshape(size, c.hidden_size))
-        return self.linear(
-            torch.cat(out) if len(out) > 1 else out[0],
-            self.w[f"model.layers.{layer}.self_attn.o_proj.weight"],
-        )
+            out.append(y.permute(2, 0, 1, 3).reshape(size, -1))
+        y = torch.cat(out) if len(out) > 1 else out[0]
+        return self.add_up(self.linear(y, self.w[f"model.layers.{layer}.self_attn.o_proj.weight"]))

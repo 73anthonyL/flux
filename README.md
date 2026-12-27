@@ -467,7 +467,7 @@ tokens that came back were answered in 0.5 s and not in 2.1 s.
 [CachedAttention](https://arxiv.org/abs/2403.19708), Mooncake and
 [LMCache](https://github.com/LMCache/LMCache) do this for larger systems, and also use disks.
 
-## Several GPUs
+## Several GPUs: many requests
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python -m flux.server --model DIR --port 8001 &
@@ -507,11 +507,38 @@ longest prompts alone take over 2 seconds to read. There, at 1 request per secon
   the other worker writes the answer again and the router leaves out what the client has. It
   compares the two on the way, and breaks the answer off if they differ. A test kills one of three
   busy server processes, and all 90 answers come out as if nothing had happened
-  ([`test_fleet.py`](tests/test_fleet.py)). That was on a CPU in float32. In float16 a near tie can
-  turn out differently on another worker. A request may take down two workers at most.
+  ([`test_fleet.py`](tests/test_fleet.py)). A request may take down two workers at most.
+- **That holds in float32 only.** In float16, every batch rounds a little differently, and one other
+  token early on changes the rest. Of 24 stories of 100 tokens that Qwen2.5-0.5B wrote on an M1 at
+  temperature 0.8, only 2 came out the same in a batch of 8 as alone, and 12 with `top_p` 0.9. So on
+  a GPU, most half-sent answers would be broken off.
 
 [Preble](https://arxiv.org/abs/2407.00023) and Mooncake weigh cached prefixes against load in a
 similar way, for larger systems.
+
+## Several GPUs: a model too large for one
+
+```bash
+python -m flux.server --model DIR --gpus 2
+```
+
+Qwen2.5-7B takes 15 GB in float16, which leaves a T4 no room for a KV cache. `--gpus 2` divides the
+attention heads and MLP channels of every layer, as [Megatron-LM](https://arxiv.org/abs/1909.08053)
+does. Each GPU then needs 8.7 GB, and holds its share of the KV cache. Twice per layer, the two add
+up what they computed.
+
+Launching a step keeps a CPU core busy for most of it, so each GPU has a process of its own
+([`parallel.py`](src/flux/parallel.py)). The first one runs the engine and picks the tokens. The
+other gets every step as a list of numbers: tokens, positions, blocks. So batching, the prefix
+cache, guessing ahead, overlapping and the cache in main memory all work as before, and the tests
+compare each of them with a model in one process. If one process dies the other one ends too, so
+that a router notices and no GPU keeps its memory occupied.
+
+**Not measured on T4s yet.** The cost model expects 39 ms for a step of the 7B model on two T4s. One
+T4 would need 64 ms if it had the memory. It is not half, because each step still has to be launched
+(4.7 ms), the output matrix is not divided (4.6 ms), and the sums take time (2.9 ms, a guess). The
+[prediction](results/t4_parallel_7b_prediction.json) is committed. On a CPU, Qwen2.5-0.5B gives the
+same 8 answers in two processes as in one.
 
 ## Layout
 
@@ -528,6 +555,8 @@ similar way, for larger systems.
 | `src/flux/gptq.py` | Rounds a model to 4 bits with the least harm to its outputs |
 | `src/flux/model.py` | Qwen2 forward pass over a mixed batch of decodes and prompt chunks |
 | `src/flux/executor.py` | Runs a step on a real model or on a virtual clock |
+| `src/flux/worker.py` | The part of a step that every GPU runs |
+| `src/flux/parallel.py` | One model on several GPUs, each with a process of its own |
 | `src/flux/graphs.py` | Records decode steps, so that one call launches all of their GPU work |
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |
 | `src/flux/engine.py` | The serving loop |
@@ -560,13 +589,13 @@ python bench/make_notebook.py                     # writes kaggle/flux_t4.ipynb 
 - The kernels for 4-bit weights match a float32 product. With rounding switched off, going through the
   model layer by layer gives every matrix exactly the inputs that it has in the whole model.
 - Forty simultaneous HTTP clients get the same text as each would alone.
+- A model split over two processes gives the same tokens as a whole one, and if one dies both end.
 - With a second cache in main memory, every step finds the right entries in every block it reads.
 - Under random load, no block leaks, no two requests write the same slot, and nothing writes to
   a shared block.
 
 ## Limits
 
-- Qwen2 architecture, and a model has to fit on one GPU. The server has no stop strings or log
-  probabilities.
+- Qwen2 architecture only. The server has no stop strings or log probabilities.
 - The kernels need float16 and heads whose width is a multiple of 32. Anything else copies.
 - Prompt chunks still copy their blocks. Hundreds of queries share that copy, so it matters less.
