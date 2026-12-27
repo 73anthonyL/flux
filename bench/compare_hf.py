@@ -75,7 +75,7 @@ def explain_splits(
     measured, judge = hugging_face_twin(model), hugging_face_twin(exact)
     splits = []
     for i, a, b in pairs:
-        at = next(j for j, (x, y) in enumerate(zip(a, b, strict=True)) if x != y)
+        at = next(j for j, (x, y) in enumerate(zip(a, b, strict=False)) if x != y)
         tokens = torch.tensor([prompts[i] + a[:at]], device=model.device)
         low, full = (m(tokens, logits_to_keep=at + 1).logits[0].float() for m in (measured, judge))
         best = full.topk(2)

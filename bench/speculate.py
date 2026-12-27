@@ -6,7 +6,9 @@ Three kinds of request, from most to least repetition of the prompt in the answe
     quote   copy the sentences of a documentation page that answer a question
     chat    questions without any source text, where there is little to find
 
-Answers are greedy and end where the model ends them. Runs of all settings take turns.
+Answers are greedy and end where the model ends them. Runs of all settings take turns. A step with
+guesses has more rows, and float16 products of another size round differently, so a near tie can
+turn out the other way. Every answer that changes is therefore judged again in float32.
 
     python bench/speculate.py --model DIR --device cuda --out results/t4_speculation.json
 """
@@ -27,6 +29,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from common import environment
+from compare_hf import explain_splits
 from tokenizers import Tokenizer
 
 from flux.engine import Engine
@@ -107,7 +110,7 @@ def main() -> None:
         done = Engine(executor, KVCache(blocks, BLOCK), config).run(requests).requests
         return max(r.finished_at for r in done), sorted(done, key=lambda r: r.id)
 
-    rows, answers = [], {}
+    rows, answers, changed = [], {}, {}
     print(f"{'':8}{'at once':>8}{'guesses':>8}{'tok/s':>8}{'speedup':>9}{'right':>8}{'same':>7}")
     for kind, texts in prompts().items():
         for concurrency in args.concurrency:
@@ -122,6 +125,9 @@ def main() -> None:
             plain = [q.output for q in last[0]]
             answers[kind] = ["".join(text.pieces(output)) for output in plain]
             for n in args.draft_tokens:
+                for q, p in zip(last[n], plain, strict=True):
+                    if q.output != p:
+                        changed[kind, q.id, tuple(p), tuple(q.output)] = q.prompt
                 guessed = sum(q.guessed_tokens for q in last[n])
                 row = {
                     "kind": kind,
@@ -141,8 +147,22 @@ def main() -> None:
                     f"{row['speedup']:8.2f}x{row['right_guesses']:8.0%}"
                     f"{row['identical_answers']:4}/{len(texts)}"
                 )
+    plain, guessing = ([list(key[i]) for key in changed] for i in (2, 3))
+    splits = explain_splits(model, list(changed.values()), plain, guessing)
+    for key, split in zip(changed, splits, strict=True):
+        split["kind"], split["request"] = key[:2]
+        print(
+            f"{key[0]} {key[1]} splits at token {split['token']}: the choices are "
+            f"{abs(split['flux_minus_other_float32']):.4f} apart in float32, typically "
+            f"{split['typical_gap_float32']:.4f}; the two likeliest: {split['both_in_top_two']}"
+        )
     args.out.parent.mkdir(exist_ok=True)
-    result = {"environment": environment(args.device), "rows": rows, "answers": answers}
+    result = {
+        "environment": environment(args.device),
+        "rows": rows,
+        "splits": splits,
+        "answers": answers,
+    }
     args.out.write_text(json.dumps(result, indent=1))
 
 

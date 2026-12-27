@@ -41,7 +41,8 @@ vLLM 0.36.0 is faster on nearly every measure. Each cell is flux, then vLLM, in 
 | Simulated agents | 29.4 / **21.0** | 164 / **100** | 144 / **113** | 804 / **412** |
 
 Both got the same requests at the same times, the same KV memory, and at most 512 tokens per step.
-With vLLM's own step size of 2048 its median gaps are the same, but its 99th percentile gap in
+flux's numbers are from before the joined weights described below. With vLLM's own step size of
+2048 its median gaps are the same, but its 99th percentile gap in
 heavy chat is 139 ms. vLLM's tokens are timed when its client receives them, flux's when the engine
 has them, which favors flux slightly. Each workload ran once.
 
@@ -92,17 +93,30 @@ Shared-prompt chat is the exception: there both lines now do about equally well 
 The workload with the longest histories, simulated agents, gained the most: its median gap between
 tokens went from 48 to 29 ms.
 
-**What limits a step now** is the CPU, for small batches. With one request, the CPU spends 16 of
-19 ms launching work, and the GPU needs only 2.5 ms more to finish
-([`step_parts.py`](bench/step_parts.py)). Two answers to that have since been added, and are not
-measured on the T4 yet: launching fewer and larger operations, and `--overlap`, which plans and
-launches each step while the GPU still runs the one before. The new tokens then go from one step
-to the next without passing through the CPU. The price is that a request's last step is wasted
-when it ends at a stop token, and that new requests wait a little longer to start. On the M1
-([`overlap.py`](bench/overlap.py)) it made no clear difference, 1.01 to 1.12 times faster.
+**What limited a step then** was the CPU, for small batches. With one request, it spent 16 of
+19 ms launching work, and the GPU needed only 2.5 ms more to finish
+([`step_parts.py`](bench/step_parts.py)). So weights that multiply the same input were joined, and
+rotating queries and keys went from 14 operations to 3. A layer now takes 19 launches on the GPU
+and not 34. Both versions took turns on one T4, 60 rounds or more per shape:
+
+| Requests x longest history | Before | Joined | |
+|---|---|---|---|
+| 1 x 256 | 18.9 ms | 16.3 ms | 1.16x |
+| 16 x 1024 | 22.4 ms | 19.6 ms | 1.14x |
+| 64 x 256 | 28.0 ms | 25.8 ms | 1.08x |
+| 16 x 256, and 256 tokens of a prompt | 61.9 ms | 61.4 ms | 1.01x |
+
+It does nothing for steps that carry part of a prompt, where the GPU is the limit. Three further
+changes, among them a CUDA kernel for the norm, gained about 1% at best and were dropped.
+
+A second answer is not measured on the T4 yet: `--overlap` plans and launches each step while the
+GPU still runs the one before. The new tokens then go from one step to the next without passing
+through the CPU. The price is that a request's last step is wasted when it ends at a stop token, and
+that new requests wait a little longer to start. On the M1 ([`overlap.py`](bench/overlap.py)) it
+made no clear difference, 1.01 to 1.12 times faster.
 
 Raw numbers: [first run](results/t4_run1), [tuning](results/t4_tuning),
-[second run](results/t4_run2).
+[second run](results/t4_run2), [joined weights and guessing](results/t4_forward).
 
 ## The kernel
 
@@ -162,10 +176,24 @@ Reading blocks in place makes this simple. The kernel already gives every row of
 history length, so a guess is one more row on the same blocks, and its length hides the guesses
 after it. On a T4 a step with 16 rows took 3% longer than a step with one.
 
+**How much it helps depends on the text.** Tokens per second on a T4 with up to 8 guesses, for 8
+requests of each kind ([`speculate.py`](bench/speculate.py)):
+
+| | One at a time | | Eight at once | |
+|---|---|---|---|---|
+| Edit a Python function | 55 to 211 | 3.9x | 311 to 539 | 1.7x |
+| Quote from a documentation page | 56 to 83 | 1.5x | 172 to 249 | 1.4x |
+| Chat, with nothing to copy | 58 to 62 | 1.06x | 393 to 393 | 1.00x |
+
 A guess is kept only if it is the token that would have been chosen anyway. This also holds for
 sampled output, because a request's random numbers depend only on its seed and the position. The
-tests compare outputs with and without guessing, under preemption, sampling and stop tokens. The
-speed on real text ([`speculate.py`](bench/speculate.py)) has not been measured on a T4 yet.
+tests compare outputs with and without guessing, under preemption, sampling and stop tokens, and
+find no difference.
+
+On the T4 all edited functions were the same with and without guessing, but in most settings 3 or
+4 of the 8 chat answers were not, and sometimes 1 of the 8 quotes. The likely cause is float16: a step with more rows rounds
+differently, which can turn a near tie around. That is not proven for these answers yet. The
+benchmark now judges every split again in float32, and the next run will show it.
 
 ## Predictions for the T4, against what happened
 
@@ -186,11 +214,19 @@ All three were too optimistic, the largest batch by the most.
 
 Partly. It predicts isolated steps well and served traffic less well.
 
-**On the T4**, with constants fitted on that GPU, the median error is 5.4% on unseen step shapes
+**On the T4**, with constants fitted on that GPU, the median error is 6.6% on unseen step shapes
 (3.5% for the three-parameter line) and 5 to 16% on served steps. With the first kernel, served
 steps were 7 to 35% off, because the model charges for the total history and that kernel made every
-step wait for the longest one. The model is still too fast on busy workloads: it underestimates
-the 99th percentile gap by 34 to 54%.
+step wait for the longest one.
+
+**A flaw that good averages hid.** Most steps only decode. In the few that also run part of a
+prompt behind more than 1,000 tokens of history, the model was 39 to 45% too fast. It assumed that
+a prompt's attention runs as fast as a plain matrix product, and it runs at about a ninth of that,
+3.7 against 35 TFLOP/s. With a rate of its own, fitted to the same single steps, attention is 4 to
+24% too fast on served steps that the fit never saw, and the time of the whole agents run is 3% too
+low instead of 18%. Heavy chat hardly improved: its total is still 19% too low. When the simulator
+also schedules for itself, the 99th percentile gap was 34 to 54% too low. Now it is between 33% too
+low and 11% too high.
 
 **On the M1:**
 
@@ -211,6 +247,38 @@ of prompt step in each situation:
 
 The model leaves out both effects. They may be much smaller on a T4, which the notebook checks.
 
+## Predicting capacity on real traffic
+
+The workloads above are made up. Microsoft has published an hour of real chat traffic from Azure,
+with the time and the lengths of each request but not the text
+([dataset](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md),
+[Splitwise paper](https://arxiv.org/abs/2311.18677)). It is harder: the median prompt has 1,020
+tokens, against 300 in the light and heavy chat above. `--workload azure-chat` replays 300 requests
+of it in a row, faster or slower than they really came, with random tokens as text.
+
+**The question:** how many requests per second can one T4 take before more than 10% are slow? Slow
+means that the first token takes more than 2 s or the 99th percentile gap is above 0.2 s. The target
+is the one the older results used.
+
+**The prediction** needs no serving: the real scheduler runs on a virtual clock, whose step times
+come from single steps measured on the T4 ([`capacity.py`](bench/capacity.py)). In requests per
+second:
+
+| Step times from | Requests 1 to 300 | 301 to 600 | 601 to 900 |
+|---|---|---|---|
+| Roofline cost model | 2.7 | 4.1 | 3.5 |
+| Three-parameter line | 2.6 | 3.7 | 3.5 |
+
+**Not measured on a T4 yet.** These numbers were
+[committed](results/t4_capacity_prediction.json) before the run, with constants from before the
+joined weights. The run will calibrate and predict again before it serves anything. Both models are
+too fast on busy recorded runs, so the real capacity may be lower.
+
+A first try on the M1 failed. At 1 request per second, 100% were predicted to be served well and
+34% were. Steps took 0.9 times as long as predicted at the start of the run and 1.4 times at the
+end, on a laptop that was short of memory. Prompt steps there also take about 0.2 s, which is
+the limit itself, so small errors decide everything.
+
 ## Layout
 
 | File | What it does |
@@ -224,6 +292,7 @@ The model leaves out both effects. They may be much smaller on a T4, which the n
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |
 | `src/flux/engine.py` | The serving loop |
 | `src/flux/server.py` | OpenAI-compatible HTTP server with streaming |
+| `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |
 | `bench/` | Every number above, plus serving runs and a simulated ablation |
 
 ## Run
