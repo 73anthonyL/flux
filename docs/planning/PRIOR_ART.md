@@ -24,6 +24,10 @@ and real SLO attainment agree [within about 2 points](https://arxiv.org/pdf/2401
 [Niyama](https://arxiv.org/abs/2503.22562) adapts chunk lengths to latency targets and moves
 requests that would miss theirs back under overload. flux does the second for one target.
 
+[Preble](https://arxiv.org/abs/2407.00023) spreads prompts over several GPUs by weighing cached
+prefixes against load, and [Mooncake](https://arxiv.org/abs/2407.00079) does so for separate prefill
+and decode clusters. flux's router is a small version of that idea, with an estimate of the caches.
+
 Schema output uses known ideas too: [Outlines](https://arxiv.org/abs/2307.09702) turned patterns
 into token masks through an automaton, SGLang jumps ahead where only one text is possible, and
 [XGrammar](https://arxiv.org/abs/2411.15100) and

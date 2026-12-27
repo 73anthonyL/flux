@@ -18,7 +18,6 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import torch
@@ -35,9 +34,9 @@ from .kv_cache import KVCache
 from .model import Qwen2
 from .patterns import Unsupported
 from .scheduler import Request, SchedulerConfig
+from .web import BadRequest, HttpServer, JsonHandler
 
 DEFAULT_SYSTEM = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."
-MAX_BODY_BYTES = 8 * 2**20
 
 
 class Stream:
@@ -124,15 +123,6 @@ class Serving:
                 stream.events.put(RuntimeError("the engine has stopped"))
 
 
-class HttpServer(ThreadingHTTPServer):
-    request_queue_size = 256  # the default of 5 refuses clients that arrive in a burst
-    daemon_threads = True
-
-
-class BadRequest(ValueError):
-    pass
-
-
 ROLES = ("system", "user", "assistant", "tool")
 
 
@@ -176,6 +166,11 @@ class Text:
         return self.encode(text + "<|im_start|>assistant\n")
 
     def encode(self, text: object) -> list[int]:
+        """The tokens of a text. As in OpenAI's API, a prompt may also be a list of tokens."""
+        if isinstance(text, list) and text and all(type(token) is int for token in text):
+            if not 0 <= min(text) <= max(text) < self.tokenizer.get_vocab_size():
+                raise BadRequest("the prompt has a token that does not exist")
+            return text
         if not isinstance(text, str) or not text:
             raise BadRequest("the prompt must be a non-empty string")
         return self.tokenizer.encode(text, add_special_tokens=False).ids
@@ -240,8 +235,8 @@ UNSUPPORTED = {"n": 1, "stop": None, "logprobs": None}
 
 def make_handler(
     serving: Serving, text: Text, formats: Formats, model_name: str
-) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
+) -> type[JsonHandler]:
+    class Handler(JsonHandler):
         streaming = False
 
         def do_GET(self) -> None:
@@ -270,6 +265,8 @@ def make_handler(
                     raise BadRequest("max_tokens must be a positive integer")
                 options = self.sampling(body)
                 options["guide"] = formats.guide(body.get("response_format"), len(prompt))
+                if body.get("ignore_eos") and (usable or options["guide"]):
+                    raise BadRequest("ignore_eos cannot be used with tools or response_format")
                 if usable and options["guide"]:
                     raise BadRequest("tools and response_format cannot be used together")
                 if usable:
@@ -277,7 +274,9 @@ def make_handler(
             except (BadRequest, tools.BadTools) as error:
                 return self.fail(400, str(error))
 
-            stream = serving.submit(prompt, limit, stop_tokens=text.stop_tokens, **options)
+            # Like vLLM's option of this name, for measurements with answers of a known length.
+            stop_tokens = frozenset() if body.get("ignore_eos") else text.stop_tokens
+            stream = serving.submit(prompt, limit, stop_tokens=stop_tokens, **options)
             pieces = text.pieces(stream)
             try:
                 # Wait for the first piece before answering, so that errors get a proper status.
@@ -303,15 +302,7 @@ def make_handler(
             return tools.choose(tools.check(body["tools"]), body.get("tool_choice"))
 
         def read_body(self) -> dict:
-            length = int(self.headers.get("Content-Length") or 0)
-            if not 0 < length <= MAX_BODY_BYTES:
-                raise BadRequest("missing or oversized body")
-            try:
-                body = json.loads(self.rfile.read(length))
-            except ValueError as error:
-                raise BadRequest("the body is not valid JSON") from error
-            if not isinstance(body, dict):
-                raise BadRequest("the body must be a JSON object")
+            body = self.parse(self.read_raw())
             for name, allowed in UNSUPPORTED.items():
                 if body.get(name) not in (None, False, allowed):
                     raise BadRequest(f"{name} is not supported")
@@ -392,20 +383,6 @@ def make_handler(
             finish = self.why_finished(stream, called)
             send(({"delta": {}} if chat else {"text": ""}) | finish)
             self.wfile.write(b"data: [DONE]\n\n")
-
-        def reply(self, status: int, body: dict) -> None:
-            data = json.dumps(body).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def fail(self, status: int, message: str) -> None:
-            self.reply(status, {"error": {"message": message, "type": "invalid_request_error"}})
-
-        def log_message(self, *args: object) -> None:
-            pass
 
     return Handler
 

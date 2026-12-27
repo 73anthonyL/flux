@@ -50,3 +50,17 @@ def test_capacity_is_where_the_line_crosses_ninety_percent():
     assert capacity([1, 2], [1.0, 0.9]) is None  # never too slow at these rates
     assert capacity([1, 2], [0.5, 0.1]) is None  # always too slow
     assert np.isclose(capacity([1, 2], [0.9, 0.0]), 1.0)
+
+
+def test_rounded_arrival_times_are_spread_out():
+    from routing import arrival_times
+
+    recorded = [0] * 5 + [3000] * 3 + [6001] * 4 + [8999] * 8  # as in the Mooncake traces
+    times = arrival_times(recorded, rate=2.0)
+    assert times == arrival_times(recorded, rate=2.0) and times[0] == 0
+    assert np.all(np.diff(times) > 0)
+    assert times[-1] == pytest.approx(19 / 2.0)
+    # At another rate only the scale differs, and every group stays within its own 3 seconds.
+    assert np.allclose(np.array(arrival_times(recorded, 1.0)), 2 * np.array(times))
+    seconds = np.array(times) / times[-1] * 11.9
+    assert seconds[4] < 3 < seconds[8] < 9 < seconds[13]

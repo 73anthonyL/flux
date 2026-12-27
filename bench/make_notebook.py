@@ -123,6 +123,10 @@ sh(f"python bench/structured.py generate --model {MODEL} --out results/t4_struct
 CALLS = """sh("pip install -q jsonschema")
 sh(f"python bench/calls.py --model {MODEL} --out results/t4_calls.json")"""
 
+ROUTING = """sh(f"python bench/routing.py serve --model {MODEL} --workers 2 --requests 600 "
+   "--rates 2 3 --routings round-robin fewest-requests least-work "
+   "--out results/t4_routing.json")"""
+
 LAUNCHING = """sh("python -m pytest -q tests/test_graphs.py", check=False)
 sh(f"python bench/launching.py --model {MODEL} --out results/t4_launching.json")
 for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
@@ -224,7 +228,17 @@ def main() -> None:
         "--only",
         nargs="+",
         default=[],
-        choices=["tune", "flux", "vllm", "capacity", "structured", "calls", "order", "launching"],
+        choices=[
+            "tune",
+            "flux",
+            "vllm",
+            "capacity",
+            "structured",
+            "calls",
+            "order",
+            "launching",
+            "routing",
+        ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
     args = parser.parse_args()
@@ -272,6 +286,7 @@ def main() -> None:
         "launching": [LAUNCHING],
         "structured": [STRUCTURED],
         "calls": [CALLS],
+        "routing": [ROUTING],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]

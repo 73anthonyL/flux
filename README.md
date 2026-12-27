@@ -368,6 +368,48 @@ A first try on the M1 failed. At 1 request per second, 100% were predicted to be
 end, on a laptop that was short of memory. Prompt steps there also take about 0.2 s, which is
 the limit itself, so small errors decide everything.
 
+## Several GPUs
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python -m flux.server --model DIR --port 8001 &
+CUDA_VISIBLE_DEVICES=1 python -m flux.server --model DIR --port 8002 &
+python -m flux.router --workers 127.0.0.1:8001 127.0.0.1:8002
+```
+
+Each GPU has a prefix cache of its own, so it matters where a request goes. The worker that has
+already read the start of a prompt has little left to do, but if all similar prompts go there, they
+queue. The router picks the worker with the least left to read, counting what waits there and what
+is new in this prompt ([`routing.py`](src/flux/routing.py)). It learns that only from the requests
+and answers that pass by.
+
+**In the simulator,** the traffic is that of Kimi's tool and agent service
+([Mooncake traces](https://arxiv.org/abs/2407.00079)), which records when prompts shared their
+beginnings. Requests per second and GPU before more than 10% are slow, by the target used above:
+
+| Routing | 2 GPUs | 4 GPUs | 8 GPUs |
+|---|---|---|---|
+| Each worker in turn | 1.0 | 1.1 | 1.2 |
+| Fewest unfinished requests | 1.1 | 1.3 | 1.5 |
+| **Least left to read** | **1.3** | **2.0** | **2.1** |
+
+Always choosing the longest cached prefix fails at every rate. All prompts share some beginning, so
+one worker gets nearly everything. On the conversation trace no routing reaches 90%, because its
+longest prompts alone take over 2 seconds to read. There, at 1 request per second on each of 4 GPUs,
+95% of first tokens come within 1.3 s, against 3.5 s with the fewest requests and 4.1 s in turn.
+
+- **Changed in the traces:** prompts are shrunk to an eighth to suit a T4, and the tokens are
+  random. All recorded times are 3 seconds apart, with up to 47 requests at each, so every group is
+  spread at random over its 3 seconds ([`routing.py`](bench/routing.py)).
+- **Not measured yet.** A run on two T4s is prepared, and its
+  [prediction](results/t4_routing_prediction.json) was committed first. With two GPUs the gain
+  should be small.
+- **When a worker fails,** the router sends it nothing more until its `/health` works again.
+  Requests it had not begun to answer go to another worker, at most twice, so that one harmful
+  request cannot take down all of them. An answer that breaks off halfway is not repeated.
+
+[Preble](https://arxiv.org/abs/2407.00023) and Mooncake weigh cached prefixes against load in a
+similar way, for larger systems.
+
 ## Layout
 
 | File | What it does |
@@ -385,6 +427,8 @@ the limit itself, so small errors decide everything.
 | `src/flux/engine.py` | The serving loop |
 | `src/flux/tools.py` | Tool calls, in OpenAI's API and in Qwen2.5's own format |
 | `src/flux/server.py` | OpenAI-compatible HTTP server with streaming |
+| `src/flux/router.py`, `routing.py` | One address in front of several servers, and which one gets a request |
+| `src/flux/cluster.py` | Several simulated engines behind the router |
 | `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |
 | `bench/` | Every number above, plus serving runs and a simulated ablation |
 
