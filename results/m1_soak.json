@@ -1,0 +1,20 @@
+{
+ "environment": {
+  "device": "cpu",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "seconds": 302.5056838989258,
+ "answered": 24414,
+ "nonsense": 2996,
+ "hung up": 2727,
+ "servers killed": 35,
+ "servers restarted": 19,
+ "servers frozen": 3,
+ "attempts_that_a_server_failed": 172,
+ "wrong": 0,
+ "examples": []
+}

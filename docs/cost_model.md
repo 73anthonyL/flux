@@ -54,8 +54,8 @@ All three were too optimistic, the largest batch by the most.
 
 ## Predicting capacity on real traffic
 
-The workloads in the [README](../README.md) are made up. Microsoft has published an hour of real chat traffic from Azure,
-with the time and the lengths of each request but not the text
+The workloads in the [README](../README.md) are made up. Microsoft has published an hour of real
+chat traffic from Azure, with the time and the lengths of each request but not the text
 ([dataset](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md),
 [Splitwise paper](https://arxiv.org/abs/2311.18677)). It is harder: the median prompt has 1,020
 tokens, against 300 in the light and heavy chat there. `--workload azure-chat` replays 300 requests
@@ -74,9 +74,9 @@ second:
 | Roofline cost model | 2.7 | 4.1 | 3.5 |
 | Three-parameter line | 2.6 | 3.7 | 3.5 |
 
-These numbers were [committed](../results/t4_capacity_prediction.json) before any run, with constants
-from before the joined weights. **The run on the T4** calibrated and predicted again, and then served
-the first two parts at seven rates each ([`t4_run4`](../results/t4_run4)):
+These numbers were [committed](../results/t4_capacity_prediction.json) before any run, with
+constants from before the joined weights. **The run on the T4** calibrated and predicted again, and
+then served the first two parts at seven rates each ([`t4_run4`](../results/t4_run4)):
 
 | | Requests 1 to 300 | 301 to 600 |
 |---|---|---|
@@ -87,8 +87,8 @@ the first two parts at seven rates each ([`t4_run4`](../results/t4_run4)):
 
 - **The prediction is good for one part and poor for the other:** 10% and 35% too high with the
   roofline model, 3% and 19% with the simpler line. As feared, both are too fast on busy steps.
-- **vLLM takes 1.6 times as many requests.** Prompts dominate this traffic, and that is where flux is
-  furthest behind. Its kernel covers only the decode part of a step.
+- **vLLM takes 1.6 times as many requests.** Prompts dominate this traffic, and that is where flux
+  is furthest behind. Its kernel covers only the decode part of a step.
 
 **What fails first, and a better order.** In the simulation it is always the first token. A burst
 arrives, a queue forms, and requests that are too late already hold up those that could still be in
@@ -107,9 +107,9 @@ case. These numbers are simulated as well, and were
 [committed](../results/t4_capacity_prediction_in_time.json) before any run on a T4.
 
 **On the T4 it did not raise the capacity that much, but helps a lot beyond it.** The lowest rates
-that were tried with this order already had more than 10% slow requests, so its capacity is below 2.5
-and 4.0, where 2.9 and 4.3 were predicted right before. Above the capacity it serves about twice as
-many in time:
+that were tried with this order already had more than 10% slow requests, so its capacity is below
+2.5 and 4.0, where 2.9 and 4.3 were predicted right before. Above the capacity it serves about twice
+as many in time:
 
 | Part served in time | 2.5 per second | 3 | 3.5 | 4 | 4.5 | 5 |
 |---|---|---|---|---|---|---|

@@ -1,0 +1,448 @@
+{
+ "environment": {
+  "device": "cpu",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "cores": 8,
+ "options": {
+  "streams": [
+   200,
+   400,
+   800,
+   1600
+  ],
+  "workers": 4,
+  "client_processes": 4,
+  "seconds": 6,
+  "tokens": 200,
+  "gap": 0.03,
+  "port": 9100
+ },
+ "note": "The router with threads is that of commit 730afc6.",
+ "rows": [
+  {
+   "router": "none",
+   "run": 1,
+   "streams": 200,
+   "way": "direct",
+   "answers": 200,
+   "failed": {},
+   "events_per_s": 3331.986273755375,
+   "first_event_ms": {
+    "p50": 3.4891664970200518,
+    "p99": 7.48586212634109
+   },
+   "event_ms": {
+    "p50": 0.28964600642211735,
+    "p99": 2.151915988069959
+   },
+   "router_cores": 0.002498989705316531,
+   "router_us_per_event": 0.75
+  },
+  {
+   "router": "threads",
+   "run": 1,
+   "streams": 200,
+   "way": "router",
+   "answers": 200,
+   "failed": {},
+   "events_per_s": 3362.1074042283512,
+   "first_event_ms": {
+    "p50": 6.724790988955648,
+    "p99": 12.808479272644036
+   },
+   "event_ms": {
+    "p50": 0.2442499971948564,
+    "p99": 3.3190226287115583
+   },
+   "router_cores": 0.2899817636146953,
+   "router_us_per_event": 86.25
+  },
+  {
+   "router": "none",
+   "run": 1,
+   "streams": 400,
+   "way": "direct",
+   "answers": 400,
+   "failed": {},
+   "events_per_s": 6690.433012684697,
+   "first_event_ms": {
+    "p50": 3.9191459934227177,
+    "p99": 7.7180894708726555
+   },
+   "event_ms": {
+    "p50": 0.33733301097527146,
+    "p99": 2.5207516457885495
+   },
+   "router_cores": 0.0016726082531711758,
+   "router_us_per_event": 0.2500000000000002
+  },
+  {
+   "router": "threads",
+   "run": 1,
+   "streams": 400,
+   "way": "router",
+   "answers": 400,
+   "failed": {},
+   "events_per_s": 6685.539712938489,
+   "first_event_ms": {
+    "p50": 6.993521003751085,
+    "p99": 19.6588556736242
+   },
+   "event_ms": {
+    "p50": 0.6797290116082877,
+    "p99": 8.091482173185783
+   },
+   "router_cores": 0.4805231668674539,
+   "router_us_per_event": 71.875
+  },
+  {
+   "router": "none",
+   "run": 1,
+   "streams": 800,
+   "way": "direct",
+   "answers": 800,
+   "failed": {},
+   "events_per_s": 13335.06179851153,
+   "first_event_ms": {
+    "p50": 4.680979006225244,
+    "p99": 9.746452580438929
+   },
+   "event_ms": {
+    "p50": 0.4402080085128546,
+    "p99": 2.668459378764965
+   },
+   "router_cores": 0.0016668827248139057,
+   "router_us_per_event": 0.12499999999999734
+  },
+  {
+   "router": "threads",
+   "run": 1,
+   "streams": 800,
+   "way": "router",
+   "answers": 800,
+   "failed": {},
+   "events_per_s": 11286.47457979724,
+   "first_event_ms": {
+    "p50": 11.526458982843907,
+    "p99": 2352.497028540238
+   },
+   "event_ms": {
+    "p50": 2.790166501654312,
+    "p99": 524.4682362314791
+   },
+   "router_cores": 1.3000607906603945,
+   "router_us_per_event": 115.1875
+  },
+  {
+   "router": "none",
+   "run": 1,
+   "streams": 1600,
+   "way": "direct",
+   "answers": 1600,
+   "failed": {},
+   "events_per_s": 26623.630863109876,
+   "first_event_ms": {
+    "p50": 3.23243753402494,
+    "p99": 6.332931338693016
+   },
+   "event_ms": {
+    "p50": 0.3065204946324229,
+    "p99": 1.619500402011909
+   },
+   "router_cores": 0.0008319884644720181,
+   "router_us_per_event": 0.031249999999993783
+  },
+  {
+   "router": "threads",
+   "run": 1,
+   "streams": 1600,
+   "way": "router",
+   "answers": 863,
+   "failed": {
+    "ConnectionResetError: [Errno 54] Connect call failed ('127.0.0.1', 9400)": 2494
+   },
+   "events_per_s": 11698.047239647494,
+   "first_event_ms": {
+    "p50": 6.7384590208530435,
+    "p99": 5803.185283977073
+   },
+   "event_ms": {
+    "p50": 229.52943696873263,
+    "p99": 1418.3694529946665
+   },
+   "router_cores": 1.9851437059633554,
+   "router_us_per_event": 169.6987253765933
+  },
+  {
+   "router": "none",
+   "run": 2,
+   "streams": 800,
+   "way": "direct",
+   "answers": 800,
+   "failed": {},
+   "events_per_s": 13209.34687228827,
+   "first_event_ms": {
+    "p50": 3.863021002616734,
+    "p99": 11.102959892014042
+   },
+   "event_ms": {
+    "p50": 0.38050004513934255,
+    "p99": 3.9098363707307757
+   },
+   "router_cores": 0.0016511683590360328,
+   "router_us_per_event": 0.12499999999999993
+  },
+  {
+   "router": "threads",
+   "run": 2,
+   "streams": 800,
+   "way": "router",
+   "answers": 793,
+   "failed": {},
+   "events_per_s": 11367.33047319821,
+   "first_event_ms": {
+    "p50": 10.984958002809437,
+    "p99": 2404.536948343739
+   },
+   "event_ms": {
+    "p50": 2.9621244757436216,
+    "p99": 462.9476746043659
+   },
+   "router_cores": 1.3367005884309369,
+   "router_us_per_event": 117.59142496847414
+  },
+  {
+   "router": "none",
+   "run": 3,
+   "streams": 800,
+   "way": "direct",
+   "answers": 800,
+   "failed": {},
+   "events_per_s": 13219.434411083555,
+   "first_event_ms": {
+    "p50": 4.527000505477191,
+    "p99": 8.662689043558203
+   },
+   "event_ms": {
+    "p50": 0.38145799771882594,
+    "p99": 2.0137504447484393
+   },
+   "router_cores": 0.0016524293013854437,
+   "router_us_per_event": 0.12499999999999993
+  },
+  {
+   "router": "threads",
+   "run": 3,
+   "streams": 800,
+   "way": "router",
+   "answers": 800,
+   "failed": {},
+   "events_per_s": 11322.693661749267,
+   "first_event_ms": {
+    "p50": 12.038416489958765,
+    "p99": 2640.6225955329137
+   },
+   "event_ms": {
+    "p50": 3.104479023022577,
+    "p99": 684.9331278930185
+   },
+   "router_cores": 1.4790268595659977,
+   "router_us_per_event": 130.625
+  },
+  {
+   "router": "none",
+   "run": 1,
+   "streams": 200,
+   "way": "direct",
+   "answers": 200,
+   "failed": {},
+   "events_per_s": 3334.1861787048333,
+   "first_event_ms": {
+    "p50": 2.533166493522004,
+    "p99": 5.007554668118242
+   },
+   "event_ms": {
+    "p50": 0.24516700068488717,
+    "p99": 1.7459238076117074
+   },
+   "router_cores": 0.001667093089352417,
+   "router_us_per_event": 0.5000000000000001
+  },
+  {
+   "router": "event loop",
+   "run": 1,
+   "streams": 200,
+   "way": "router",
+   "answers": 200,
+   "failed": {},
+   "events_per_s": 3364.1441041882194,
+   "first_event_ms": {
+    "p50": 6.922062980011106,
+    "p99": 9.969876608229242
+   },
+   "event_ms": {
+    "p50": 0.44250048813410103,
+    "p99": 2.7186674531549215
+   },
+   "router_cores": 0.14297612442799934,
+   "router_us_per_event": 42.50000000000001
+  },
+  {
+   "router": "none",
+   "run": 1,
+   "streams": 400,
+   "way": "direct",
+   "answers": 400,
+   "failed": {},
+   "events_per_s": 6690.775854873976,
+   "first_event_ms": {
+    "p50": 4.267541981535033,
+    "p99": 7.7514029189478615
+   },
+   "event_ms": {
+    "p50": 0.1945830008480698,
+    "p99": 2.83538127376232
+   },
+   "router_cores": 0.0008363469818592477,
+   "router_us_per_event": 0.1250000000000001
+  },
+  {
+   "router": "event loop",
+   "run": 1,
+   "streams": 400,
+   "way": "router",
+   "answers": 400,
+   "failed": {},
+   "events_per_s": 6689.395863055278,
+   "first_event_ms": {
+    "p50": 6.810000514378772,
+    "p99": 14.815144297317566
+   },
+   "event_ms": {
+    "p50": 1.8686249968595803,
+    "p99": 5.322834271355531
+   },
+   "router_cores": 0.25837791521051007,
+   "router_us_per_event": 38.625
+  },
+  {
+   "router": "none",
+   "run": 1,
+   "streams": 800,
+   "way": "direct",
+   "answers": 800,
+   "failed": {},
+   "events_per_s": 13335.447371794968,
+   "first_event_ms": {
+    "p50": 4.55766648403369,
+    "p99": 8.603995625162499
+   },
+   "event_ms": {
+    "p50": 0.35664549795910716,
+    "p99": 1.880714703584096
+   },
+   "router_cores": 0.0016669309214744094,
+   "router_us_per_event": 0.1250000000000029
+  },
+  {
+   "router": "event loop",
+   "run": 1,
+   "streams": 800,
+   "way": "router",
+   "answers": 800,
+   "failed": {},
+   "events_per_s": 13326.032564261492,
+   "first_event_ms": {
+    "p50": 6.843729001702742,
+    "p99": 20.759670746629126
+   },
+   "event_ms": {
+    "p50": 3.030625026440248,
+    "p99": 11.27120801131241
+   },
+   "router_cores": 0.373961788834588,
+   "router_us_per_event": 28.062499999999993
+  },
+  {
+   "router": "none",
+   "run": 1,
+   "streams": 1600,
+   "way": "direct",
+   "answers": 1600,
+   "failed": {},
+   "events_per_s": 26616.090179912517,
+   "first_event_ms": {
+    "p50": 3.2201459968928257,
+    "p99": 6.399970065103845
+   },
+   "event_ms": {
+    "p50": 0.26937498478218913,
+    "p99": 1.8414190702606013
+   },
+   "router_cores": 0.0008317528181222484,
+   "router_us_per_event": 0.031249999999999334
+  },
+  {
+   "router": "event loop",
+   "run": 1,
+   "streams": 1600,
+   "way": "router",
+   "answers": 1600,
+   "failed": {},
+   "events_per_s": 25778.54590455565,
+   "first_event_ms": {
+    "p50": 5.554270987631754,
+    "p99": 482.36210270144505
+   },
+   "event_ms": {
+    "p50": 21.218270529061556,
+    "p99": 111.4061354962178
+   },
+   "router_cores": 0.6339911133401657,
+   "router_us_per_event": 24.593750000000004
+  },
+  {
+   "router": "event loop",
+   "run": 2,
+   "streams": 800,
+   "way": "router",
+   "answers": 800,
+   "failed": {},
+   "events_per_s": 13331.283417436027,
+   "first_event_ms": {
+    "p50": 6.206062504788862,
+    "p99": 48.49859522364568
+   },
+   "event_ms": {
+    "p50": 3.859854012262076,
+    "p99": 17.704691579565427
+   },
+   "router_cores": 0.3849408086784653,
+   "router_us_per_event": 28.875
+  },
+  {
+   "router": "event loop",
+   "run": 3,
+   "streams": 800,
+   "way": "router",
+   "answers": 800,
+   "failed": {},
+   "events_per_s": 13316.280217497148,
+   "first_event_ms": {
+    "p50": 6.695207963930444,
+    "p99": 20.982351740822196
+   },
+   "event_ms": {
+    "p50": 3.1344379822257906,
+    "p99": 10.472255416098056
+   },
+   "router_cores": 0.37119131106273295,
+   "router_us_per_event": 27.875
+  }
+ ]
+}

@@ -13,8 +13,8 @@ python -m flux.router --workers 127.0.0.1:8001 127.0.0.1:8002
 Each GPU has a prefix cache of its own, so it matters where a request goes. The worker that has
 already read the start of a prompt has little left to do, but if all similar prompts go there, they
 queue. The router picks the worker with the least left to read, counting what waits there and what
-is new in this prompt ([`routing.py`](../src/flux/routing.py)). It learns that only from the requests
-and answers that pass by.
+is new in this prompt ([`routing.py`](../src/flux/routing.py)). It learns that only from the
+requests and answers that pass by.
 
 **In the simulator,** the traffic is that of Kimi's tool and agent service
 ([Mooncake traces](https://arxiv.org/abs/2407.00079)), which records when prompts shared their
@@ -42,9 +42,9 @@ served in time:
 | Fewest unfinished requests | 88, 89% | 55, 60% | 4.7, 4.7 s |
 | **Least left to read** | **90, 94%** | **64, 65%** | **3.3, 3.7 s** |
 
-The [prediction](../results/t4_routing_prediction.json), committed before the run, had the order right
-and said 74, 75 and 79% for the first column, and 58, 60 and 64% for the second. So it was too low at
-the lower rate and close at the higher one.
+The [prediction](../results/t4_routing_prediction.json), committed before the run, had the order
+right and said 74, 75 and 79% for the first column, and 58, 60 and 64% for the second. So it was too
+low at the lower rate and close at the higher one.
 
 - **Changed in the traces:** prompts are shrunk to an eighth to suit a T4, and the tokens are
   random. All recorded times are 3 seconds apart, with up to 47 requests at each, so every group is
@@ -54,8 +54,9 @@ the lower rate and close at the higher one.
   every event they stream. The router passes them on, and the next worker goes on after them, as it
   would with a request of its own that had to give up its memory for a while. A test kills one of
   three busy server processes, and all 90 answers are complete
-  ([`test_fleet.py`](../tests/test_fleet.py)). In another one the second worker has a different model,
-  and finishes text, JSON for a schema, and tool calls. A request may take down two workers at most.
+  ([`test_fleet.py`](../tests/test_fleet.py)). In another one the second worker has a different
+  model, and finishes text, JSON for a schema, and tool calls. A request may take down two workers
+  at most.
 - **Writing the answer again did not work.** That was the first version: the same seed gives the
   same output, so the router only had to leave out what the client had. It passed the test, which
   runs in float32 on a CPU. But in float16 the rounding depends on what else is in the batch, and
@@ -92,5 +93,5 @@ that a router notices and no GPU keeps its memory occupied.
 **Not measured on T4s yet.** The cost model expects 39 ms for a step of the 7B model on two T4s. One
 T4 would need 64 ms if it had the memory. It is not half, because each step still has to be launched
 (4.7 ms), the output matrix is not divided (4.6 ms), and the sums take time (2.9 ms, a guess). The
-[prediction](../results/t4_parallel_7b_prediction.json) is committed. On a CPU, Qwen2.5-0.5B gives the
-same 8 answers in two processes as in one.
+[prediction](../results/t4_parallel_7b_prediction.json) is committed. On a CPU, Qwen2.5-0.5B gives
+the same 8 answers in two processes as in one.

@@ -14,7 +14,13 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | [Guessing ahead](docs/guessing.md) | Code edits 3.8 times faster for one user, 1.7 times for eight |
 | [JSON schemas](docs/schemas.md) | 200 of 200 answers valid, against 154 without the rules; 82% of 2,855 real schemas supported |
 | [Cost model](docs/cost_model.md) | 6.6% median error on steps it was not fitted to, worse on served traffic |
-| [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat |
+| [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat, and takes 1.6 times the load on recorded traffic |
+
+| | Of the server and the router, on an M1 |
+|---|---|
+| [When servers die](docs/reliability.md) | 24,414 answers under 35 kills, 19 restarts and 3 freezes, 0 lost or different |
+| [One router, many streams](docs/reliability.md#one-router-for-many-servers) | 1,600 streams at once without a refused connection, with a quarter of the CPU time of the first version, which had a thread for each |
+| [Accuracy](docs/accuracy.md) | The same as Hugging Face within 0.1 points on 4,548 questions, asked by EleutherAI's lm-eval |
 
 ```mermaid
 flowchart LR
@@ -93,10 +99,9 @@ history once, with a softmax that is computed on the way. The first version was 
 for a single long request, because it used 2 of the T4's 40 processors. Splitting long histories
 made that case five times faster.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/attention_dark.svg">
-  <img alt="Bars for 11 batch shapes. The kernel takes 40 to 203 microseconds per layer, copying takes 168 to 896." src="docs/images/attention_light.svg">
-</picture>
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/images/attention_dark.svg"> <img
+alt="Bars for 11 batch shapes. The kernel takes 40 to 203 microseconds per layer, copying takes 168
+to 896." src="docs/images/attention_light.svg"> </picture>
 
 **[Guessing ahead](docs/guessing.md).** Text that repeats itself is guessed from the prompt, and one
 step checks up to 8 tokens. It makes code edits 3.8 times faster for one user and does nothing for
@@ -119,6 +124,12 @@ more requests of a recorded trace.
 read, given what each GPU has cached. When a server is killed, another one goes on with its
 half-sent answers: 36 of 36 were completed on an M1, where the first design managed 8. A model too
 large for one GPU can be divided over two.
+
+**[When servers die, freeze or restart](docs/reliability.md).** Clients do not notice. A test kills,
+freezes and restarts servers under a random mix of everything the API offers, and compares every
+answer with that of a server nobody disturbed. It runs on every push. The router is one thread with
+an event loop, turns requests away when all servers are full, and finishes what it has when it is
+replaced.
 
 **[Many versions of one model](docs/adapters.md).** LoRA adapters for different customers share the
 model and the batch. On an M1, sixteen requests for sixteen versions take 86 ms per step, and 569 ms
@@ -145,14 +156,14 @@ curl http://127.0.0.1:8000/v1/chat/completions -d '{"stream": true,
 `/metrics` has counters and latency histograms for Prometheus.
 
 The API follows OpenAI's chat and text completions, with streaming, `temperature`, `top_p`, `seed`,
-`stop`, `logprobs`, `response_format`, `tools` and `tool_choice`. As in vLLM, `structured_outputs` can limit an answer
-to a list of texts. Clients that arrive while others are running join the next step, and a client
-that disconnects gives its memory back. The random numbers of a request depend only on its `seed`
-and the position. In float16 the rounding still depends on who else is being served, and that is
-often enough to change a sampled answer. [`--batch-invariant`](docs/batch_invariance.md) prevents it
-at a price. The server listens on this machine only by default and has no authentication. Tested
-with a tiny model, and by hand with the full 1.5B weights on a T4 ([its
-answers](results/t4_run2/server_answers.json)).
+`stop`, `logprobs`, `response_format`, `tools` and `tool_choice`. As in vLLM, `structured_outputs`
+can limit an answer to a list of texts. Clients that arrive while others are running join the next
+step, and a client that disconnects gives its memory back. The random numbers of a request depend
+only on its `seed` and the position. In float16 the rounding still depends on who else is being
+served, and that is often enough to change a sampled answer.
+[`--batch-invariant`](docs/batch_invariance.md) prevents it at a price. The server listens on this
+machine only by default and has no authentication. Tested with a tiny model, and by hand with the
+full 1.5B weights on a T4 ([its answers](results/t4_run2/server_answers.json)).
 
 Messages are written in the chat format that comes with the model. `chat_template_kwargs` go to that
 format, such as `{"enable_thinking": false}` for Qwen3. Tools need a model that calls them the way
@@ -210,17 +221,18 @@ python bench/make_notebook.py                     # writes kaggle/flux_t4.ipynb 
 - Both kernels match a float32 reference on histories of awkward lengths. Without an NVIDIA GPU,
   the CUDA source runs on CPU threads under a small emulator and is compiled for the T4's
   architecture. That checks its logic. It does not check its speed or how it is launched.
-- The kernels for 4-bit weights match a float32 product. With rounding switched off, going through the
-  model layer by layer gives every matrix exactly the inputs that it has in the whole model.
+- The kernels for 4-bit weights match a float32 product. With rounding switched off, going through
+  the model layer by layer gives every matrix exactly the inputs that it has in the whole model.
 - Forty simultaneous HTTP clients get the same text as each would alone.
 - A model split over two processes gives the same tokens as a whole one, and if one dies both end.
 - With a second cache in main memory, every step finds the right entries in every block it reads.
+- Thousands of random requests get the right answer while their servers are killed, frozen and
+  restarted ([`soak.py`](bench/soak.py)).
 - Under random load, no block leaks, no two requests write the same slot, and nothing writes to
   a shared block.
 
 ## Limits
 
-- No other architectures and no mixtures of experts. The server has no stop strings or log
-  probabilities.
+- No other architectures and no mixtures of experts.
 - The kernels need float16 and heads whose width is a multiple of 32. Anything else copies.
 - Prompt chunks still copy their blocks. Hundreds of queries share that copy, so it matters less.

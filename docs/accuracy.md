@@ -15,12 +15,15 @@ Qwen2.5-0.5B-Instruct on an M1, in float16, with no examples in the prompt:
 | HellaSwag, the first 1,000 | 1,000 | 40.6% | 40.6% | 40.2% |
 | **The same answer as Hugging Face** | 4,548 | | **99.8%** | 88.7% |
 
-- **The other 0.2% are rounding.** The log probability of a whole answer differs by 0.016 in the median and by at
-  most 0.2. In 11 of 4,548 questions that is enough to make another answer the likeliest.
+- **The other 0.2% are rounding.** The log probability of a whole answer differs by 0.016 in the
+  median and by at most 0.2. In 11 of 4,548 questions that is enough to make another answer the
+  likeliest.
+- **lm-eval's second measure,** which allows for the length of the answers, differs by at most 0.13
+  points.
 - **Rounding to 4 bits costs up to two points** and changes one answer in nine, partly from wrong to
   right. The standard error is 1.0 to 1.6 points for each number, but all three went down.
-- **The numbers themselves are low** because this is a very small model. What counts here is that both
-  engines get the same ones.
+- **The numbers themselves are low** because this is a very small model. What counts here is that
+  both engines get the same ones.
 
 To repeat it, with a server on port 8000:
 
@@ -33,6 +36,6 @@ lm_eval --model hf --model_args pretrained=DIR,dtype=float16 --tasks arc_easy,ar
 python bench/compare_lm_eval.py --runs "Hugging Face=out/hf" "flux=out/flux" --out FILE
 ```
 
-lm-eval needs `echo` together with `logprobs`, the part of OpenAI's older API that reports how likely
-the tokens of the prompt were. Such a request reads its whole prompt even if the start is cached,
-because the cache holds no probabilities.
+lm-eval needs `echo` together with `logprobs`, the part of OpenAI's older API that reports how
+likely the tokens of the prompt were. Such a request reads its whole prompt even if the start is
+cached, because the cache holds no probabilities.

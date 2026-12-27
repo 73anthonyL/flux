@@ -38,10 +38,9 @@ starts several memory loads before it waits for the first. One layer of attentio
 | 16 x 2048 | 585 us | 261 us | 148 us |
 | 64 x 1024 | 896 us | 269 us | 203 us |
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/attention_dark.svg">
-  <img alt="Bars for 11 batch shapes. The kernel takes 40 to 203 microseconds per layer, copying takes 168 to 896." src="images/attention_light.svg">
-</picture>
+<picture> <source media="(prefers-color-scheme: dark)" srcset="images/attention_dark.svg"> <img
+alt="Bars for 11 batch shapes. The kernel takes 40 to 203 microseconds per layer, copying takes 168
+to 896." src="images/attention_light.svg"> </picture>
 
 "First kernel" comes from an earlier run than the other two columns. The kernel is now 3.4 to 5.7
 times faster than copying on all 11 shapes measured, and a whole decode step is 1.20 to 1.59
@@ -63,10 +62,10 @@ Shared-prompt chat is the exception: there both lines now do about equally well 
 The workload with the longest histories, simulated agents, gained the most: its median gap between
 tokens went from 48 to 29 ms.
 
-**What limited a step then** was the CPU, for small batches. With one request, it spent 16 of
-19 ms launching work, and the GPU needed only 2.5 ms more to finish
-([`step_parts.py`](../bench/step_parts.py)). So weights that multiply the same input were joined, and
-rotating queries and keys went from 14 operations to 3. A layer now takes 19 launches on the GPU
+**What limited a step then** was the CPU, for small batches. With one request, it spent 16 of 19 ms
+launching work, and the GPU needed only 2.5 ms more to finish
+([`step_parts.py`](../bench/step_parts.py)). So weights that multiply the same input were joined,
+and rotating queries and keys went from 14 operations to 3. A layer now takes 19 launches on the GPU
 and not 34. Both versions took turns on one T4, 60 rounds or more per shape:
 
 | Requests x longest history | Before | Joined | |
@@ -80,10 +79,10 @@ It does nothing for steps that carry part of a prompt, where the GPU is the limi
 changes, among them a CUDA kernel for the norm, gained about 1% at best and were dropped.
 
 **A second answer did not pay off.** `--overlap` plans and launches each step while the GPU still
-runs the one before, and new tokens go from one step to the next without passing through the CPU.
-On the T4, decode steps got 1.01 to 1.04 times faster ([`launching.py`](../bench/launching.py)). In
-served chat the median gap fell by about 3.5%, but the first token came 17 to 23% later, because a new
-request has to wait for the step that is already launched. It stays off by default.
+runs the one before, and new tokens go from one step to the next without passing through the CPU. On
+the T4, decode steps got 1.01 to 1.04 times faster ([`launching.py`](../bench/launching.py)). In
+served chat the median gap fell by about 3.5%, but the first token came 17 to 23% later, because a
+new request has to wait for the step that is already launched. It stays off by default.
 
 **Neither did a third, which shows that the limit had moved.** With `--graphs`, decode steps are
 recorded as CUDA graphs when the server starts, and then launched with a single call
@@ -99,8 +98,9 @@ nobody. If launching were still the limit, small batches would get much faster. 
 
 Served chat did not change either ([numbers](../results/t4_run4)). Since the weights are joined, one
 request takes 11 ms to launch, and then the CPU waits 8 ms more for the GPU. So the GPU is the limit
-even there. Its memory explains most of that: the weights are 3.1 GB, which takes at least 9.6 ms at the 320 GB/s of the data
-sheet. Only smaller weights can change that, or more tokens per step. `--graphs` stays off by default.
+even there. Its memory explains most of that: the weights are 3.1 GB, which takes at least 9.6 ms at
+the 320 GB/s of the data sheet. Only smaller weights can change that, or more tokens per step.
+`--graphs` stays off by default.
 
 ## Against Hugging Face, on the M1
 

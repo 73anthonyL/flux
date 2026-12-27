@@ -1,0 +1,52 @@
+{
+ "environment": {
+  "device": "mps",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "model": "Qwen2.5-0.5B-Instruct",
+ "options": {
+  "device": "mps",
+  "kv_gb": "0.5",
+  "prompt": "128",
+  "tokens": "48",
+  "most_each": "16",
+  "times": "2.0",
+  "seconds": "30.0",
+  "target": "2.0",
+  "port": "9300",
+  "seed": "0"
+ },
+ "capacity_per_s": 4.056825122155257,
+ "rows": [
+  {
+   "router": "no limit",
+   "requests": 218,
+   "served": 218,
+   "turned_away": 0,
+   "other_failures": 0,
+   "first_token_s": {
+    "p50": 11.43216889598989,
+    "p95": 20.73476930272591
+   },
+   "served_in_time": 29,
+   "refused_after_ms_p95": null
+  },
+  {
+   "router": "limit",
+   "requests": 218,
+   "served": 151,
+   "turned_away": 67,
+   "other_failures": 0,
+   "first_token_s": {
+    "p50": 0.0937207909883,
+    "p95": 0.12995235400740057
+   },
+   "served_in_time": 151,
+   "refused_after_ms_p95": 2.0426042086910443
+  }
+ ]
+}

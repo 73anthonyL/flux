@@ -3,8 +3,9 @@
 # Output that matches a schema
 
 `response_format` with a JSON schema makes the answer a program can rely on. The schema becomes an
-automaton over bytes ([`grammar.py`](../src/flux/grammar.py)), and before each token is chosen, every
-token that would leave it is ruled out on the GPU ([`constrain.py`](../src/flux/constrain.py)).
+automaton over bytes ([`grammar.py`](../src/flux/grammar.py)), and before each token is chosen,
+every token that would leave it is ruled out on the GPU
+([`constrain.py`](../src/flux/constrain.py)).
 
 **It supports 82% of real schemas**, 2,331 of the 2,855 in the test split of
 [JSONSchemaBench](https://arxiv.org/abs/2501.10868), which come from GitHub, Kubernetes and other
@@ -15,8 +16,8 @@ letters.
 Support ranges from 97% for simple function calls to 18% for the largest files from GitHub. Two in
 five refusals are schemas that would need more than 32,000 states.
 
-**On the T4 every answer was valid.** The model got 200 of the supported schemas, drawn at random from
-those that fit into a prompt of 1,024 tokens, and had to write a value for each
+**On the T4 every answer was valid.** The model got 200 of the supported schemas, drawn at random
+from those that fit into a prompt of 1,024 tokens, and had to write a value for each
 ([`structured.json`](../results/t4_run3/structured.json)):
 
 | | Valid answers | All 200, eight at once | The first 24, one at a time |
@@ -25,10 +26,10 @@ those that fit into a prompt of 1,024 tokens, and had to write a value for each
 | Enforced | 200 of 200 | 65 s | 48 s |
 | Enforced, and certain text guessed | 200 of 200 | 43 s | 25 s |
 
-Without the rules, 43 of the 154 were wrapped in a Markdown code fence, so only 111 could be parsed as
-they came. The times are for whole answers, because the enforced ones are shorter: 18,259 tokens and
-not 22,555. Per token, enforcing costs time, with 280 against 331 tokens/s at eight at once. Guessing
-brings that to 428.
+Without the rules, 43 of the 154 were wrapped in a Markdown code fence, so only 111 could be parsed
+as they came. The times are for whole answers, because the enforced ones are shorter: 18,259 tokens
+and not 22,555. Per token, enforcing costs time, with 280 against 331 tokens/s at eight at once.
+Guessing brings that to 428.
 
 - **Complete even at the length limit.** The automaton knows how many bytes are still missing from
   each state. A token that leaves too little room for the rest is ruled out as well, so
@@ -38,8 +39,8 @@ brings that to 428.
   only if flux can prove that no answer it writes fits two of the alternatives.
 - **It feeds the guessing.** Where the schema leaves no choice, such as in the name of a required
   property, the text is offered as a guess, and one step checks all of it.
-- **Compiled in a process of its own.** Python runs one thread at a time, so a schema that took 0.6 s
-  to compile inside the server stopped all other answers for 0.63 s, on the M1 with 16 requests.
+- **Compiled in a process of its own.** Python runs one thread at a time, so a schema that took 0.6
+  s to compile inside the server stopped all other answers for 0.63 s, on the M1 with 16 requests.
   From another process the longest step is 27 ms, against 23 ms with nothing to compile
   ([`stall.py`](../bench/stall.py)).
 - **What it does not do.** The answer has the right form, but its content is up to the model.
@@ -63,9 +64,9 @@ Berkeley Function Calling Leaderboard on the T4, judged by its official checker
 | With rules | 3,041 of 3,045 (99.9%) | 1,799 (70.5%) | 388 s |
 | With rules, and guessing | 3,088 of 3,092 (99.9%) | 1,825 (71.5%) | 323 s |
 
-Most mistakes are wrong values, which no schema can prevent. Guessing should not change what is right
-at all, except by rounding. 14 of its 26 extra tasks come from one category of 200, and the run
-stopped before it saved the answers, so that is unexplained until it is repeated. When no
+Most mistakes are wrong values, which no schema can prevent. Guessing should not change what is
+right at all, except by rounding. 14 of its 26 extra tasks come from one category of 200, and the
+run stopped before it saved the answers, so that is unexplained until it is repeated. When no
 function fits, the model calls one anyway in 35 to 37% of 240 tasks, with rules or without.
 
 The tests do the same with random schemas made of parts that are easy to combine wrongly. They also
