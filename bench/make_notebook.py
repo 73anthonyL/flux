@@ -95,6 +95,11 @@ HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 
 SPECULATE = """sh(f"python bench/speculate.py --model {MODEL} --rounds 2 "
    f"--out results/t4_speculation.json")"""
 
+OVERLAP = """sh(f"python bench/overlap.py --model {MODEL} --out results/t4_overlap.json")
+for workload in ["chat-light", "chat-shared-prompt"]:
+    sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} --overlap "
+       f"--attention {ATTENTION} --out results/t4_flux_overlap_{workload}.json")"""
+
 SERVER = """import json, time, urllib.request
 server = subprocess.Popen([sys.executable, "-m", "flux.server", "--model", MODEL])
 def ask(question):
@@ -201,7 +206,7 @@ def main() -> None:
         body = textwrap.indent(source, "    ")
         return f"import traceback\ntry:\n{body}\nexcept Exception:\n    traceback.print_exc()"
 
-    flux = [CALIBRATE, SERVER, SPECULATE, FLUX, ABLATION, HUGGING_FACE]
+    flux = [CALIBRATE, SERVER, SPECULATE, FLUX, OVERLAP, ABLATION, HUGGING_FACE]
     parts = {
         None: [TESTS, *map(survives, [*flux, VLLM, STOCK, PATCH]), COLLECT],
         "flux": [TESTS, *map(survives, flux), COLLECT],

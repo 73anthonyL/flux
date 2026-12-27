@@ -6,8 +6,8 @@ from flux.config import QWEN2_5_1_5B
 from flux.cost_model import T4_GUESS, CostModel
 from flux.engine import Engine
 from flux.executor import SimExecutor, rows
-from flux.kv_cache import KVCache
-from flux.scheduler import Policy, Request, Scheduler, SchedulerConfig
+from flux.kv_cache import KVCache, block_key
+from flux.scheduler import PENDING, Policy, Request, Scheduler, SchedulerConfig
 
 
 def make(num_blocks=64, block_size=4, prefix_caching=True, **config) -> Scheduler:
@@ -17,6 +17,7 @@ def make(num_blocks=64, block_size=4, prefix_caching=True, **config) -> Schedule
 
 def finish_step(scheduler: Scheduler, plan, token=7):
     sampled = {c.request.id: [token] * len(rows(c)) for c in plan if c.samples}
+    scheduler.begin(plan)
     return scheduler.complete(plan, sampled, now=0.0)
 
 
@@ -135,9 +136,10 @@ def test_only_right_guesses_are_kept():
     s = make(draft_tokens=3)
     r = Request(1, [1, 2, 3, 4, 5, 6, 1, 2], 10)
     s.add(r)
-    s.complete(s.schedule(), {1: [3]}, now=0.0)
+    finish_step(s, s.schedule(), token=3)
     (chunk,) = s.schedule()
     assert chunk.draft == (4, 5, 6)
+    s.begin([chunk])
     s.complete([chunk], {1: [4, 5, 9, 7]}, now=1.0)  # after 5 comes 9, so 7 answers a wrong 6
     assert r.output == [3, 4, 5, 9]
     assert r.num_computed == len(r.tokens) - 1
@@ -148,10 +150,87 @@ def test_output_ends_at_a_stop_token_inside_the_guesses():
     s = make(draft_tokens=3)
     r = Request(1, [1, 2, 3, 4, 5, 6, 1, 2], 10, stop_tokens=frozenset([5]))
     s.add(r)
-    s.complete(s.schedule(), {1: [3]}, now=0.0)
-    assert s.complete(s.schedule(), {1: [4, 5, 6, 1]}, now=1.0) == [r]
+    finish_step(s, s.schedule(), token=3)
+    plan = s.schedule()
+    s.begin(plan)
+    assert s.complete(plan, {1: [4, 5, 6, 1]}, now=1.0) == [r]
     assert r.output == [3, 4, 5]
     assert s.cache.allocator.num_free == s.cache.allocator.num_blocks
+
+
+def test_overlap_plans_the_next_step_before_the_tokens_are_known():
+    s = make(num_blocks=4, block_size=4, overlap=True)
+    stops, runs_out = Request(1, [1, 2, 3], 9, stop_tokens=frozenset([7])), Request(2, [4, 5], 2)
+    s.add(stops)
+    s.add(runs_out)
+    first = s.schedule()
+    s.begin(first)
+    assert stops.output == [] and stops.remaining == 1  # its next token exists but is not known
+    second = s.schedule()
+    assert [(c.request.id, c.start, c.count) for c in second] == [(1, 3, 1), (2, 2, 1)]
+
+    assert s.complete(first, {1: [7], 2: [7]}, now=1.0) == [stops]
+    s.begin(second)  # request 1 is part of it, but has already stopped
+    assert s.cache.allocator.num_free == 4  # request 2 is on its last token and needs no memory
+    assert s.schedule() == []
+    assert s.complete(second, {1: [8], 2: [8]}, now=2.0) == [runs_out]
+    assert (stops.output, runs_out.output) == ([7], [7, 8])
+
+
+def test_a_request_can_be_cancelled_while_its_step_runs():
+    s = make(overlap=True)
+    gone, stays = Request(1, [1, 2], 9), Request(2, [3, 4], 9)
+    s.add(gone)
+    s.add(stays)
+    first = s.schedule()
+    s.begin(first)
+    second = s.schedule()
+    s.complete(first, {1: [5], 2: [5]}, now=1.0)
+    s.begin(second)
+    s.cancel(gone)
+    assert [c.request.id for c in s.schedule()] == [2]
+    assert s.complete(second, {1: [6], 2: [6]}, now=2.0) == []
+    assert (gone.output, stays.output) == ([5], [5, 6])
+
+
+def test_overlap_and_guessing_exclude_each_other():
+    with pytest.raises(ValueError, match="guessing"):
+        make(overlap=True, draft_tokens=4)
+
+
+def test_simulated_steps_run_one_after_the_other():
+    s = make()
+    s.add(Request(1, [1, 2, 3], 9))
+    executor = SimExecutor(CostModel(QWEN2_5_1_5B, T4_GUESS))
+    plan = s.schedule()
+    first, second = (executor.launch(plan, s.cache) for _ in range(2))
+    first()
+    alone = executor.now()
+    second()
+    assert alone > 0 and executor.now() == pytest.approx(2 * alone)
+
+
+class SlowPlanner(SimExecutor):
+    """A clock on which launching a step keeps the CPU busy for 2 seconds and the GPU for 3."""
+
+    def __init__(self) -> None:
+        super().__init__(None)
+
+    def launch(self, plan, cache):
+        self.clock += 2
+        ready = self.busy_until = max(self.busy_until, self.clock) + 3
+        tokens = {c.request.id: [5] for c in plan if c.samples}
+        return lambda: self.wait_until(ready) or tokens
+
+
+@pytest.mark.parametrize(("overlap", "gap"), [(False, 5), (True, 3)])
+def test_overlap_hides_the_time_spent_launching(overlap, gap):
+    engine = Engine(SlowPlanner(), KVCache(20, 4), SchedulerConfig(overlap=overlap))
+    run = engine.run([Request(0, [1, 2, 3], 10)])
+    times = run.requests[0].token_times
+    assert [b - a for a, b in zip(times[1:], times[2:], strict=False)] == [gap] * 8
+    assert [s.duration for s in run.steps][2:] == [gap] * 8
+    assert not engine.has_work
 
 
 class ScriptedExecutor(SimExecutor):
@@ -161,20 +240,28 @@ class ScriptedExecutor(SimExecutor):
         super().__init__(CostModel(QWEN2_5_1_5B, T4_GUESS))
         self.scripts = scripts
 
-    def run(self, plan, cache):
-        super().run(plan, cache)
-        return {
+    def launch(self, plan, cache):
+        wait = super().launch(plan, cache)
+        tokens = {
             c.request.id: [self.scripts[c.request.id][n - len(c.request.prompt)] for n in rows(c)]
             for c in plan
             if c.samples
         }
+        return lambda: wait() and tokens
 
 
-@pytest.mark.parametrize("draft_tokens", [0, 5])
+@pytest.mark.parametrize(("draft_tokens", "overlap"), [(0, False), (5, False), (0, True)])
 @pytest.mark.parametrize("policy", list(Policy))
 @pytest.mark.parametrize("prefix_caching", [False, True])
 @pytest.mark.parametrize("seed", range(6))
-def test_random_load_finishes_and_leaks_nothing(policy, prefix_caching, seed, draft_tokens):
+def test_random_load_finishes_and_leaks_nothing(
+    policy, prefix_caching, seed, draft_tokens, overlap, monkeypatch
+):
+    def checked_key(parent, tokens):
+        assert PENDING not in tokens, "hashed a token before it was known"
+        return block_key(parent, tokens)
+
+    monkeypatch.setattr("flux.kv_cache.block_key", checked_key)
     rng = random.Random(seed)
     cache = KVCache(num_blocks=rng.randint(24, 60), block_size=4, prefix_caching=prefix_caching)
     config = SchedulerConfig(
@@ -182,6 +269,7 @@ def test_random_load_finishes_and_leaks_nothing(policy, prefix_caching, seed, dr
         max_step_tokens=rng.randint(12, 64),
         policy=policy,
         draft_tokens=draft_tokens,
+        overlap=overlap,
     )
     prefixes = [[rng.randrange(50) for _ in range(rng.randint(0, 30))] for _ in range(3)]
     requests = [
@@ -190,6 +278,7 @@ def test_random_load_finishes_and_leaks_nothing(policy, prefix_caching, seed, dr
             prompt=rng.choice(prefixes) + [rng.randrange(50) for _ in range(rng.randint(1, 30))],
             max_new_tokens=rng.randint(1, 30),
             arrival=rng.random() * 3,
+            stop_tokens=frozenset(rng.sample(range(50), rng.choice([0, 3]))),
         )
         for i in range(60)
     ]
@@ -225,7 +314,10 @@ def test_random_load_finishes_and_leaks_nothing(policy, prefix_caching, seed, dr
     engine.scheduler.schedule = checked_schedule
     run = engine.run(requests)
     assert sorted(r.id for r in run.requests) == list(range(60))
-    assert all(r.output == scripts[r.id][: r.max_new_tokens] for r in run.requests)
+    for r in run.requests:
+        expected = scripts[r.id][: r.max_new_tokens]
+        stop = next((i + 1 for i, t in enumerate(expected) if t in r.stop_tokens), None)
+        assert r.output == expected[:stop]
     accepted = sum(r.accepted_tokens for r in run.requests)
     assert 0 < accepted < sum(r.guessed_tokens for r in run.requests) or not draft_tokens
     assert all(r.token_times == sorted(r.token_times) for r in run.requests)

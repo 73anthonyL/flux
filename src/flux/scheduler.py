@@ -9,6 +9,10 @@ recomputation after a preemption are the same thing with different gap sizes:
 
 A decode may also carry guesses for the tokens after the new one, which the same step checks. See
 `speculation.py`.
+
+Recording a step takes two calls. `begin` needs only the plan, and `complete` needs the tokens it
+produced. In between, a request ends in a placeholder, which is enough to plan the step after: how
+many tokens it gets does not depend on what they are.
 """
 
 from __future__ import annotations
@@ -19,6 +23,9 @@ from enum import StrEnum
 
 from .kv_cache import KVCache
 from .speculation import guess
+
+PENDING = -1
+"""Stands for a token that a launched step will produce."""
 
 
 class Policy(StrEnum):
@@ -57,6 +64,8 @@ class Request:
     seen: dict[tuple[int, ...], int] = field(default_factory=dict, init=False, repr=False)
     indexed: int = field(default=0, init=False)
     """These two belong to `speculation.guess`."""
+    closed: bool = field(default=False, init=False)
+    """Finished or cancelled. Steps that are still running may contain it; ignore them."""
 
     def __post_init__(self) -> None:
         if not self.prompt or self.max_new_tokens < 1:
@@ -65,7 +74,8 @@ class Request:
 
     @property
     def output(self) -> list[int]:
-        return self.tokens[len(self.prompt) :]
+        end = len(self.tokens) - (self.tokens[-1] == PENDING)
+        return self.tokens[len(self.prompt) : end]
 
     @property
     def remaining(self) -> int:
@@ -81,14 +91,15 @@ class Chunk:
     count: int
     draft: tuple[int, ...] = ()
     """Guesses for the tokens at `end` and after. Only a decode has any."""
+    samples: bool = field(init=False)
+    """Whether it reaches the request's last token, so that a new one comes out."""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "samples", self.end == len(self.request.tokens))
 
     @property
     def end(self) -> int:
         return self.start + self.count
-
-    @property
-    def samples(self) -> bool:
-        return self.end == len(self.request.tokens)
 
 
 @dataclass(frozen=True)
@@ -104,12 +115,17 @@ class SchedulerConfig:
     draft_rows: int = 32
     """Decodes plus guesses a step may hold before guessing stops. A GPU runs a few dozen for
     almost the price of one. Beyond that, wrong guesses would slow everyone down."""
+    overlap: bool = False
+    """Launch each step before the tokens of the step before are known. The GPU then never waits
+    for the next plan, but a stop token is noticed one step late."""
 
 
 class Scheduler:
     def __init__(self, config: SchedulerConfig, cache: KVCache) -> None:
         if config.max_step_tokens < config.max_running:
             raise ValueError("max_step_tokens must cover one decode token per running request")
+        if config.overlap and config.draft_tokens:
+            raise ValueError("guessing needs the last token, which overlapping does not wait for")
         self.config = config
         self.cache = cache
         self.waiting: deque[Request] = deque()
@@ -131,11 +147,16 @@ class Scheduler:
         self.waiting.append(request)
 
     def cancel(self, request: Request) -> None:
-        """Forget a request between steps, for example because its client went away."""
+        """Forget a request between steps, for example because its client went away.
+
+        A launched step may still use its blocks. They can be given away all the same, because
+        the GPU runs steps in order and is done with them before it starts the next.
+        """
+        request.closed = True
         if request in self.running:
             self.running.remove(request)
             self.cache.release(request.id)
-        else:
+        elif request in self.waiting:
             self.waiting.remove(request)
             self.cache.forget(request.id)
 
@@ -239,32 +260,49 @@ class Scheduler:
         self.preemptions += 1
         self.waiting.appendleft(request)
 
+    def begin(self, plan: list[Chunk]) -> None:
+        """Record a launched step. The step before it must be complete, so that every token that
+        went into this one is known and its full blocks can be published."""
+        for chunk in plan:
+            request = chunk.request
+            if request.closed:
+                continue
+            request.num_computed = chunk.end
+            self.cache.commit(request.id, request.tokens, chunk.end)
+            if chunk.samples:
+                request.tokens.append(PENDING)
+                if len(request.tokens) == len(request.prompt) + request.max_new_tokens:
+                    # Whatever the last token is, nothing comes after it.
+                    self.running.remove(request)
+                    self.cache.release(request.id)
+
     def complete(
         self, plan: list[Chunk], sampled: dict[int, list[int]], now: float
     ) -> list[Request]:
-        """Record a finished step. `sampled` maps a request's id to the token that follows its
-        last one, and the token that follows each guess if the guesses before it are right."""
+        """Record the tokens of a step. `sampled` maps a request's id to the token that follows
+        its last one, and the token that follows each guess if the guesses before it are right."""
         finished = []
         for chunk in plan:
             request = chunk.request
-            request.num_computed = chunk.end
-            done = False
-            if chunk.samples:
-                for token, guessed in zip(sampled[request.id], [*chunk.draft, None], strict=True):
-                    request.tokens.append(token)
-                    request.token_times.append(now)
-                    enough = len(request.output) >= request.max_new_tokens
-                    done = enough or token in request.stop_tokens
-                    if done or token != guessed:
-                        break
+            if request.closed or not chunk.samples:
+                continue
+            request.tokens.pop()  # the placeholder
+            for token, guessed in zip(sampled[request.id], [*chunk.draft, None], strict=True):
+                request.tokens.append(token)
+                request.token_times.append(now)
+                enough = len(request.output) >= request.max_new_tokens
+                done = enough or token in request.stop_tokens
+                if done or token != guessed:
+                    break
+            if chunk.draft:
                 # KV entries of wrong guesses stay behind and are overwritten by the next step.
-                request.num_computed = len(request.tokens) - 1
+                accepted = len(request.tokens) - 1 - chunk.end
                 request.guessed_tokens += len(chunk.draft)
-                request.accepted_tokens += request.num_computed - chunk.end
-            self.cache.commit(request.id, request.tokens, request.num_computed)
+                request.accepted_tokens += accepted
+                request.num_computed += accepted
+                self.cache.commit(request.id, request.tokens, request.num_computed)
             if done:
                 request.finished_at = now
-                self.running.remove(request)
-                self.cache.release(request.id)
+                self.cancel(request)
                 finished.append(request)
         return finished

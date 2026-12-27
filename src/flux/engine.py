@@ -1,28 +1,44 @@
-"""The serving loop: take arrivals, plan a step, run it, record what happened."""
+"""The serving loop: take arrivals, plan a step, run it, record what happened.
+
+With `overlap`, the next step is planned and launched while the GPU still runs the one before:
+
+    in turn       plan 1, launch 1, wait 1, plan 2, launch 2, wait 2, ...
+    overlapped    plan 1, launch 1, plan 2, launch 2, wait 1, plan 3, launch 3, wait 2, ...
+"""
 
 from __future__ import annotations
 
 import heapq
 import itertools
 import time
+from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from .cost_model import StepShape
-from .executor import Executor, step_shape
+from .executor import Executor, Wait, step_shape
 from .kv_cache import KVCache
-from .scheduler import Request, Scheduler, SchedulerConfig
+from .scheduler import Chunk, Request, Scheduler, SchedulerConfig
 
 
 @dataclass(frozen=True)
 class StepRecord:
     shape: StepShape
     start: float
-    duration: float  # executor time
+    duration: float  # until its tokens arrived, not counting time spent on the step before
     planning: float  # wall-clock time spent in Python deciding and bookkeeping
     running: int
     waiting: int
     free_blocks: int
+
+
+@dataclass(frozen=True)
+class Launched:
+    plan: list[Chunk]
+    shape: StepShape
+    start: float
+    planning: float
+    wait: Wait
 
 
 @dataclass
@@ -39,28 +55,50 @@ class Engine:
         self.executor = executor
         self.cache = cache
         self.scheduler = Scheduler(config, cache)
+        self._launched: deque[Launched] = deque()  # at most two, oldest first
+        self._last_end = 0.0
 
-    def step(self) -> tuple[StepRecord, list[Request]]:
-        """Plan and run one model step. Returns what happened and which requests finished."""
-        planning = time.perf_counter()
+    @property
+    def has_work(self) -> bool:
+        return self.scheduler.has_work or bool(self._launched)
+
+    def step(self) -> tuple[StepRecord | None, list[Request]]:
+        """Launch one model step, and wait for it or, if steps overlap, for the one before.
+
+        Returns what happened in the step it waited for and which requests that one finished.
+        """
+        clock = time.perf_counter()
         plan = self.scheduler.schedule()
-        planning = time.perf_counter() - planning
-        if not plan:
+        planning = time.perf_counter() - clock
+        if plan:
+            shape, start = step_shape(plan, self.cache.block_size), self.executor.now()
+            wait = self.executor.launch(plan, self.cache)
+            self._launched.append(Launched(plan, shape, start, planning, wait))
+        elif not self._launched:
             raise RuntimeError("scheduler planned nothing")
 
-        start = self.executor.now()
-        sampled = self.executor.run(plan, self.cache)
-        end = self.executor.now()
+        result: tuple[StepRecord | None, list[Request]] = (None, [])
+        if len(self._launched) > 1 or not plan:
+            result = self._finish_oldest()
+        if plan:
+            self.scheduler.begin(plan)
+            if not self.scheduler.config.overlap:
+                result = self._finish_oldest()
+        return result
 
-        bookkeeping = time.perf_counter()
-        shape = step_shape(plan, self.cache.block_size)
-        finished = self.scheduler.complete(plan, sampled, end)
-        planning += time.perf_counter() - bookkeeping
+    def _finish_oldest(self) -> tuple[StepRecord, list[Request]]:
+        step = self._launched.popleft()
+        sampled = step.wait()
+        end = self.executor.now()
+        clock = time.perf_counter()
+        finished = self.scheduler.complete(step.plan, sampled, end)
+        start = max(step.start, self._last_end)
+        self._last_end = end
         record = StepRecord(
-            shape=shape,
+            shape=step.shape,
             start=start,
             duration=end - start,
-            planning=planning,
+            planning=step.planning + time.perf_counter() - clock,
             running=len(self.scheduler.running),
             waiting=len(self.scheduler.waiting),
             free_blocks=self.cache.allocator.num_free,
@@ -77,14 +115,15 @@ class Engine:
         arrivals = [(r.arrival, next(order), r) for r in requests]
         heapq.heapify(arrivals)
         result = Run()
-        while arrivals or self.scheduler.has_work:
-            if not self.scheduler.has_work:
+        while arrivals or self.has_work:
+            if not self.has_work:
                 self.executor.wait_until(arrivals[0][0])
             while arrivals and arrivals[0][0] <= self.executor.now():
                 self.scheduler.add(heapq.heappop(arrivals)[2])
 
             record, finished = self.step()
-            result.steps.append(record)
+            if record is not None:
+                result.steps.append(record)
             for request in finished:
                 result.requests.append(request)
                 follow_up = on_finish(request)

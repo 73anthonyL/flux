@@ -204,6 +204,53 @@ def test_guessing_ahead_never_changes_the_output(tiny, num_blocks, match, monkey
         assert runs[1].preemptions > 0
 
 
+DEVICES = (
+    ["cpu"] + ["mps"] * torch.backends.mps.is_available() + ["cuda"] * torch.cuda.is_available()
+)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("num_blocks", [400, 40])
+def test_overlapping_steps_never_changes_the_output(tiny, num_blocks, device):
+    """The tokens of a launched step go into the next one without passing through the CPU."""
+    model = Qwen2(TINY, {k: v.to(device) for k, v in tiny[1].w.items()})
+    settings = [
+        {},
+        {"temperature": 0.6, "seed": 5},
+        {"temperature": 1.0, "top_p": 0.4},
+        {"stop_tokens": frozenset(range(12))},
+    ]
+    runs = []
+    for overlap in (False, True):
+        config = {"overlap": overlap, "max_step_tokens": 64, "admission_reserve": 0}
+        requests = [Request(i, t, 40, **settings[i % 4]) for i, t in enumerate(prompts(12))]
+        runs.append(engine(model, num_blocks, **config).run(requests))
+    plain, overlapped = ({r.id: r.output for r in run.requests} for run in runs)
+    assert overlapped == plain
+    assert any(len(output) < 40 for output in plain.values()), "nothing stopped early"
+    if num_blocks == 40:
+        assert runs[1].preemptions > 0
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs an NVIDIA GPU")
+def test_launching_a_step_never_waits_for_the_gpu(tiny):
+    model = Qwen2(TINY, {k: v.to("cuda", torch.float16) for k, v in tiny[1].w.items()})
+    e = engine(model, overlap=True)
+    launch = e.executor.launch
+
+    def strict_launch(plan, cache):
+        torch.cuda.set_sync_debug_mode("error")
+        try:
+            return launch(plan, cache)
+        finally:
+            torch.cuda.set_sync_debug_mode("default")
+
+    e.executor.launch = strict_launch
+    settings = [{}, {"temperature": 0.8, "top_p": 0.9}]
+    run = e.run([Request(i, t, 16, **settings[i % 2]) for i, t in enumerate(prompts(12))])
+    assert len(run.requests) == 12
+
+
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs Metal")
 def test_in_place_kernel_does_not_change_the_output():
     config = replace(TINY, hidden_size=192)  # the kernel needs 32 channels per head

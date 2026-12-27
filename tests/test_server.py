@@ -33,17 +33,17 @@ def byte_tokenizer():
     return tokenizer
 
 
-def make_engine() -> Engine:
+def make_engine(overlap: bool = False) -> Engine:
     config = replace(TINY, vocab_size=259)
     model = Qwen2(config, dict(hf_model(config).state_dict()))
-    settings = SchedulerConfig(max_running=16, max_step_tokens=64)
+    settings = SchedulerConfig(max_running=16, max_step_tokens=64, overlap=overlap)
     return Engine(TorchExecutor(model, BLOCKS, 4), KVCache(BLOCKS, 4), settings)
 
 
-@pytest.fixture
-def server():
+@pytest.fixture(params=[False, True], ids=["in turn", "overlapped"])
+def server(request):
     text = Text(byte_tokenizer())
-    serving = Serving(make_engine())
+    serving = Serving(make_engine(request.param))
     handler = make_handler(serving, text, "tiny")
     http_server = HttpServer(("127.0.0.1", 0), handler)
     threading.Thread(target=http_server.serve_forever, daemon=True).start()
@@ -69,7 +69,7 @@ def streamed(body: str) -> list[dict]:
 
 def wait_until_idle(serving: Serving) -> None:
     deadline = time.time() + 10
-    while serving.engine.scheduler.has_work:
+    while serving.engine.has_work:
         assert time.time() < deadline, "the engine never became idle"
         time.sleep(0.01)
 
@@ -168,7 +168,7 @@ def test_an_engine_failure_reaches_the_client(server):
     def broken(*args):
         raise MemoryError("out of memory")
 
-    server.serving.engine.executor.run = broken
+    server.serving.engine.executor.launch = broken
     for _ in range(2):  # the request that hit it, and one that comes later
         status, reply = post(server, {"prompt": "x"})
         assert status == 500 and "engine" in json.loads(reply)["error"]["message"]

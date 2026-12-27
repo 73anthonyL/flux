@@ -36,7 +36,10 @@ def serve_flux(args: argparse.Namespace) -> tuple[Run, dict]:
     model = load(args.model, args.device, getattr(torch, args.dtype))
     blocks = TorchExecutor.blocks_that_fit(model.config, BLOCK, int(args.kv_gb * 1e9), 2)
     settings = SchedulerConfig(
-        max_running=args.max_running, max_step_tokens=args.step_tokens, policy=Policy(args.policy)
+        max_running=args.max_running,
+        max_step_tokens=args.step_tokens,
+        policy=Policy(args.policy),
+        overlap=args.overlap,
     )
     attention = GatherAttention(BLOCK) if args.attention == "gather" else None
     executor = TorchExecutor(model, blocks, BLOCK, attention)
@@ -134,6 +137,7 @@ def main() -> None:
     flux.add_argument("--policy", choices=[p.value for p in Policy], default="chunked")
     flux.add_argument("--step-tokens", type=int, default=512)
     flux.add_argument("--max-running", type=int, default=64)
+    flux.add_argument("--overlap", action="store_true")
     other = parser.add_argument_group("vllm only")
     other.add_argument("--attention-backend")
     other.add_argument("--vllm-step-tokens", type=int, help="vLLM chooses if left out")

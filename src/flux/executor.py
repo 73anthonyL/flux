@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import random
 import time
+from collections.abc import Callable
 from itertools import chain, islice
-from typing import Protocol
 
 import torch
 
@@ -14,7 +14,11 @@ from .cost_model import CostModel, StepShape
 from .kv_cache import KVCache
 from .model import Batch, DecodeGroup, KVPool, PromptChunk, Qwen2
 from .paged_attention import DecodeAttention, best_attention
-from .scheduler import Chunk, Request
+from .scheduler import PENDING, Chunk, Request
+
+Wait = Callable[[], dict[int, list[int]]]
+"""Waits for a launched step. For each request that reached its last token, returns the token chosen
+after that one and after each of its guesses."""
 
 
 def split(plan: list[Chunk]) -> tuple[list[Chunk], list[Chunk]]:
@@ -45,39 +49,60 @@ def step_shape(plan: list[Chunk], block_size: int) -> StepShape:
     )
 
 
-class Executor(Protocol):
+class Executor:
+    def launch(self, plan: list[Chunk], cache: KVCache) -> Wait:
+        """Start a step. A request may end in a token that the step launched before this one is
+        still computing, as long as nothing else was launched in between."""
+        raise NotImplementedError
+
     def run(self, plan: list[Chunk], cache: KVCache) -> dict[int, list[int]]:
-        """Run the step. For each request that reached its last token, return the token chosen
-        after that one and after each of its guesses."""
-        ...
+        return self.launch(plan, cache)()
 
-    def now(self) -> float: ...
+    def now(self) -> float:
+        raise NotImplementedError
 
-    def wait_until(self, when: float) -> None: ...
+    def wait_until(self, when: float) -> None:
+        raise NotImplementedError
 
 
-class SimExecutor:
+class SimExecutor(Executor):
     """Advances a virtual clock by the predicted step time. Token values are meaningless."""
 
     def __init__(self, cost: CostModel) -> None:
         self.cost = cost
         self.clock = 0.0
+        self.busy_until = 0.0
 
-    def run(self, plan: list[Chunk], cache: KVCache) -> dict[int, list[int]]:
-        self.clock += self.cost.step_time(step_shape(plan, cache.block_size))
+    def launch(self, plan: list[Chunk], cache: KVCache) -> Wait:
+        duration = self.cost.step_time(step_shape(plan, cache.block_size))
+        ready = self.busy_until = max(self.busy_until, self.clock) + duration
         # A distinct token per position keeps outputs from matching each other in the cache. It
         # also means that nothing repeats, so there is never anything to guess.
-        return {
+        tokens = {
             c.request.id: [-(c.request.id * 1_000_003 + n) - 1 for n in rows(c)]
             for c in plan
             if c.samples
         }
+
+        def wait() -> dict[int, list[int]]:
+            self.wait_until(ready)
+            return tokens
+
+        return wait
 
     def now(self) -> float:
         return self.clock
 
     def wait_until(self, when: float) -> None:
         self.clock = max(self.clock, when)
+
+
+def upload(values: list, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
+    """Copy to the device. An ordinary copy to an NVIDIA GPU first waits for all earlier work, which
+    would undo overlapping. One from pinned memory takes its place in the queue instead."""
+    if device.type == "cuda":
+        return torch.tensor(values, dtype=dtype, pin_memory=True).to(device, non_blocking=True)
+    return torch.tensor(values, dtype=dtype, device=device)
 
 
 def choose(
@@ -95,7 +120,7 @@ def choose(
         return greedy
 
     def column(values: list[float]) -> torch.Tensor:
-        return torch.tensor(values, dtype=torch.float32, device=logits.device)[:, None]
+        return upload(values, torch.float32, logits.device)[:, None]
 
     temperature = column([r.temperature for r in requests])
     scaled = logits.float() / torch.where(temperature > 0, temperature, 1.0)
@@ -114,7 +139,7 @@ def choose(
     return torch.where(temperature > 0, drawn, greedy[:, None])[:, 0]
 
 
-class TorchExecutor:
+class TorchExecutor(Executor):
     def __init__(
         self,
         model: Qwen2,
@@ -128,6 +153,8 @@ class TorchExecutor:
         )
         self.pool = KVPool(model.config, num_blocks, block_size, model.dtype, model.device)
         self.block_size = block_size
+        self._latest: dict[int, int] = {}  # request -> its row in `_chosen`
+        self._chosen: torch.Tensor | None = None  # tokens of the latest step, on the device
         self.restart_clock()
 
     @staticmethod
@@ -138,12 +165,16 @@ class TorchExecutor:
         size, device = self.block_size, self.model.device
         singles, chunks = split(plan)
         tokens, positions, slots, sample = [], [], [], []
+        pending, source = [], []  # where in this step, and from which row of the latest one
         for c in singles + chunks:
             table = cache.table(c.request.id)
             end = c.end + len(c.draft)
             if c.samples:
                 sample += range(len(tokens) + c.count - 1, len(tokens) + end - c.start)
             tokens += [*c.request.tokens[c.start : c.end], *c.draft]
+            if tokens[-1] == PENDING:
+                pending.append(len(tokens) - 1)
+                source.append(self._latest[c.request.id])
             positions += range(c.start, end)
             slots += [table[p // size] * size + p % size for p in range(c.start, end)]
 
@@ -158,11 +189,12 @@ class TorchExecutor:
         num_decodes = len(lengths)
 
         # A transfer to the GPU costs about the same whatever its size, so make only one.
-        lists = [tokens, positions, slots, sample, [*chain(*tables)], lengths, *chunk_blocks]
-        packed = torch.tensor([*chain(*lists)], dtype=torch.int32).to(device)
-        tokens, positions, slots, sample, tables, lengths, *chunk_blocks = packed.split(
-            [len(x) for x in lists]
-        )
+        lists = [tokens, positions, slots, sample, pending, source, [*chain(*tables)], lengths]
+        lists += chunk_blocks
+        packed = upload([*chain(*lists)], torch.int32, device).split([len(x) for x in lists])
+        tokens, positions, slots, sample, pending, source, tables, lengths, *chunk_blocks = packed
+        if len(pending):
+            tokens[pending] = self._chosen[source]
 
         prompt_chunks, begin = [], num_decodes
         for c, table in zip(chunks, chunk_blocks, strict=True):
@@ -187,24 +219,36 @@ class TorchExecutor:
             chunks=prompt_chunks,
         )
 
-    def run(self, plan: list[Chunk], cache: KVCache) -> dict[int, list[int]]:
+    def launch(self, plan: list[Chunk], cache: KVCache) -> Wait:
         logits = self.model.forward(self.build(plan, cache), self.pool, self.decode_attention)
         singles, chunks = split(plan)
         sampling = [c for c in singles + chunks if c.samples]
+        self._latest = {}
         if not sampling:
-            self.sync()
-            return {}
-        requests = [c.request for c in sampling for _ in rows(c)]
-        # .tolist() waits for the device, so the step's time includes all of its work.
-        chosen = choose(logits, requests, [n for c in sampling for n in rows(c)]).tolist()
-        following = iter(chosen)
-        return {c.request.id: list(islice(following, len(rows(c)))) for c in sampling}
+            reached = self._mark()
+            return lambda: reached() or {}
+        histories = [(c.request, n) for c in sampling for n in rows(c)]
+        chosen = choose(logits, [r for r, _ in histories], [n for _, n in histories]).int()
+        self._chosen = chosen
+        self._latest = {request.id: i for i, (request, _) in enumerate(histories)}
+        on_host = chosen.to("cpu", non_blocking=True)
+        reached = self._mark()
 
-    def sync(self) -> None:
-        if self.model.device.type == "cuda":
-            torch.cuda.synchronize()
-        elif self.model.device.type == "mps":
-            torch.mps.synchronize()
+        def wait() -> dict[int, list[int]]:
+            reached()
+            following = iter(on_host.tolist())
+            return {c.request.id: list(islice(following, len(rows(c)))) for c in sampling}
+
+        return wait
+
+    def _mark(self) -> Callable[[], None]:
+        """Mark this point in the device's queue. Calling the result waits until it gets there."""
+        if self.model.device.type == "cpu":
+            return lambda: None
+        cuda = self.model.device.type == "cuda"
+        event = torch.cuda.Event() if cuda else torch.mps.event.Event()
+        event.record()
+        return event.synchronize
 
     def restart_clock(self) -> None:
         self._start = time.perf_counter()

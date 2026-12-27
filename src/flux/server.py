@@ -76,10 +76,9 @@ class Serving:
         self._thread.join()
 
     def _loop(self) -> None:
-        scheduler = self.engine.scheduler
         while True:
             # Sleep only when there is nothing to run. Otherwise take what has arrived and go on.
-            while not scheduler.has_work or not self._inbox.empty():
+            while not self.engine.has_work or not self._inbox.empty():
                 action, stream = self._inbox.get()
                 if action == "close":
                     return
@@ -94,7 +93,7 @@ class Serving:
                 return
             for stream in self._streams.values():
                 request = stream.request
-                for token in request.tokens[len(request.prompt) + stream.sent :]:
+                for token in request.output[stream.sent :]:
                     stream.events.put(token)
                     stream.sent += 1
             for request in finished:
@@ -319,6 +318,9 @@ def main() -> None:
     parser.add_argument(
         "--draft-tokens", type=int, default=0, help="guess this many tokens ahead; 0 is off"
     )
+    parser.add_argument(
+        "--overlap", action="store_true", help="launch a step while the one before still runs"
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
@@ -339,7 +341,9 @@ def main() -> None:
     engine = Engine(
         TorchExecutor(model, blocks, block),
         KVCache(blocks, block),
-        SchedulerConfig(max_running=args.max_running, draft_tokens=args.draft_tokens),
+        SchedulerConfig(
+            max_running=args.max_running, draft_tokens=args.draft_tokens, overlap=args.overlap
+        ),
     )
     text = Text(Tokenizer.from_file(str(args.model / "tokenizer.json")))
     handler = make_handler(Serving(engine), text, args.model.name)

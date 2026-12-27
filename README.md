@@ -68,8 +68,12 @@ tokens went from 48 to 29 ms.
 
 **What limits a step now** is the CPU, for small batches. With one request, the CPU spends 16 of
 19 ms launching work, and the GPU needs only 2.5 ms more to finish
-([`step_parts.py`](bench/step_parts.py)). Launching fewer and larger operations has since been
-added, and is not measured on the T4 yet.
+([`step_parts.py`](bench/step_parts.py)). Two answers to that have since been added, and are not
+measured on the T4 yet: launching fewer and larger operations, and `--overlap`, which plans and
+launches each step while the GPU still runs the one before. The new tokens then go from one step
+to the next without passing through the CPU. The price is that a request's last step is wasted
+when it ends at a stop token, and that new requests wait a little longer to start. On the M1
+([`overlap.py`](bench/overlap.py)) it made no clear difference, 1.01 to 1.12 times faster.
 
 Raw numbers: [first run](results/t4_run1), [tuning](results/t4_tuning),
 [second run](results/t4_run2).
