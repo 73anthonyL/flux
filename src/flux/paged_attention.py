@@ -67,6 +67,10 @@ GROUPS = 4
 """Threads per (request, KV head), in units of 32. More helps one long history and hurts many
 short ones. On an M1, 4 was best or close to it everywhere from 1 to 64 requests."""
 
+CUDA_GROUPS, CUDA_AHEAD, CUDA_TARGET_BLOCKS = 8, 8, 640
+"""The best of 30 settings on a T4 (`bench/tune_cuda.py`). `ahead` is how many loads each warp
+starts before it waits for the first. The last one is explained in `CudaAttention`."""
+
 
 def kernel_defines(config: ModelConfig, block_size: int, groups: int = GROUPS) -> list[str]:
     if config.head_dim % 32:
@@ -77,6 +81,12 @@ def kernel_defines(config: ModelConfig, block_size: int, groups: int = GROUPS) -
         f"-DBLOCK={block_size}",
         f"-DGROUPS={groups}",
     ]
+
+
+def cuda_defines(
+    config: ModelConfig, block_size: int, groups: int = CUDA_GROUPS, ahead: int = CUDA_AHEAD
+) -> list[str]:
+    return [*kernel_defines(config, block_size, groups), f"-DAHEAD={ahead}"]
 
 
 class MetalAttention:
@@ -118,9 +128,9 @@ class CudaAttention:
         self,
         config: ModelConfig,
         block_size: int,
-        groups: int = GROUPS,
-        ahead: int = 8,
-        target_blocks: int = 320,
+        groups: int = CUDA_GROUPS,
+        ahead: int = CUDA_AHEAD,
+        target_blocks: int = CUDA_TARGET_BLOCKS,
     ) -> None:
         self.target_blocks = target_blocks
         self.split_tokens = groups * 32  # one chunk per warp, the least worth its own block
@@ -128,8 +138,7 @@ class CudaAttention:
         source = HERE / "paged_attention.cu"
         flags = ["-O3", "-use_fast_math", "-shared", "-Xcompiler", "-fPIC", "-std=c++17"]
         major, minor = torch.cuda.get_device_capability()
-        flags += [f"-arch=sm_{major}{minor}", f"-DAHEAD={ahead}"]
-        flags += kernel_defines(config, block_size, groups)
+        flags += [f"-arch=sm_{major}{minor}", *cuda_defines(config, block_size, groups, ahead)]
         version = hashlib.sha256(source.read_bytes() + " ".join(flags).encode()).hexdigest()[:16]
         library = Path(tempfile.gettempdir()) / f"flux_paged_attention_{version}.so"
         if not library.exists():

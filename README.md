@@ -28,12 +28,29 @@ same engine with one thing changed:
 - **Against vLLM:** no fair result yet. Released vLLM 0.36.0 falls back to a slow attention path
   on this GPU ([issue #60821](https://github.com/vllm-project/vllm/issues/60821)), so beating it
   would prove nothing. A run with the unmerged fix is in progress.
-- **A weakness these runs exposed:** the kernel gave each request one thread block, so every step
-  waited for the longest history in the batch. With one request of 2048 tokens it was slower
-  than copying, 443 against 369 us. Long histories are now split between blocks. That version
-  passes its tests under emulation and has not been timed yet.
 
-Raw numbers are in [`results/t4_run1`](results/t4_run1).
+### A weakness these runs exposed, and the fix
+
+The table above was measured with a kernel that gave each request one thread block per KV head.
+A single request then used 2 of the GPU's 40 processors, and every step waited for the longest
+history in the batch. Long histories are now split between thread blocks, whose partial softmax
+results are merged by the same online rule. One layer of attention on the T4:
+
+| Requests x longest history | Copying | Before the fix | After |
+|---|---|---|---|
+| 1 x 2048 | 311 us | 443 us | 52 us |
+| 4 x 2048 | 393 us | 379 us | 86 us |
+| 16 x 2048 | 618 us | 261 us | 179 us |
+| 64 x 1024 | 894 us | 269 us | 219 us |
+
+"Before" comes from an earlier run than the other two columns. The kernel is now 3.0 to 6.0
+times faster than copying on all 11 shapes measured, and a whole decode step is 1.20 to 1.57
+times faster. [`tune_cuda.py`](bench/tune_cuda.py) then compared 30 settings; the best is now
+the default and averages about 5% faster than the one in this table. The serving table has not
+been measured again yet.
+
+Raw numbers are in [`results/t4_run1`](results/t4_run1) and
+[`results/t4_tuning`](results/t4_tuning).
 
 ## The kernel
 

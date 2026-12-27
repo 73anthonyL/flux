@@ -69,6 +69,7 @@ print("DECODE ATTENTION:", ATTENTION)"""
 CALIBRATE = """if ATTENTION == "auto":
     sh(f"python bench/attention.py --model {MODEL} --out results/t4_attention.json", check=False)
 sh(f"python bench/first_use.py --model {MODEL} --out results/t4_first_use.json", check=False)
+sh(f"python bench/step_parts.py --model {MODEL} --out results/t4_step_parts.json", check=False)
 sh(f"python bench/calibrate.py --model {MODEL} --attention {ATTENTION} "
    f"--out results/t4_hardware.json")"""
 
@@ -153,7 +154,8 @@ TUNE = """sh("pip install -q pytest")
 sh("python -m pytest -q -rs tests/test_paged_attention.py -k test_cuda_kernel_matches")
 sh("python bench/tune_cuda.py --out results/t4_tuning.json")
 sh(f"python bench/attention.py --model {MODEL} --out results/t4_attention.json")
-sh(f"python bench/first_use.py --model {MODEL} --out results/t4_first_use.json")"""
+sh(f"python bench/first_use.py --model {MODEL} --out results/t4_first_use.json")
+sh(f"python bench/step_parts.py --model {MODEL} --out results/t4_step_parts.json")"""
 
 COLLECT = """import json, shutil
 rows = []
