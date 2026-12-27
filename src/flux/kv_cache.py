@@ -241,20 +241,26 @@ class KVCache:
         return matched
 
     def admit(
-        self, request_id: int, tokens: Sequence[int], reserve: int = 0, version: str = ""
+        self,
+        request_id: int,
+        tokens: Sequence[int],
+        reserve: int = 0,
+        version: str = "",
+        reuse: bool = True,
     ) -> int | None:
         """Start a request if all of `tokens` fits with `reserve` blocks left over.
 
         Returns how many tokens were already cached, or None if it does not fit. Blocks for
         the uncached part are not taken yet; `grow` does that chunk by chunk. Blocks for what
         comes from main memory are taken, and their contents will be there when the step runs.
-        Requests only share entries if the same `version` of the model computes them.
+        Requests only share entries if the same `version` of the model computes them. Without
+        `reuse`, it counts as if nothing was cached.
         """
         if request_id in self._tables:
             raise ValueError(f"request {request_id} already admitted")
         if version:
             self._first_parent[request_id] = version_key(version)
-        matched = self._match(request_id, tokens)
+        matched = self._match(request_id, tokens) if reuse else []
         here = [block for _, block in matched if block is not None]
         # Matched blocks nobody is using sit in the free pool, so taking them uses it up too.
         revived = sum(self.allocator._ref[b] == 0 for b in here)

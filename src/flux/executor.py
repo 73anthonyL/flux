@@ -54,7 +54,7 @@ def step_shape(plan: list[Chunk], block_size: int, copied: int = 0) -> StepShape
         decode_context=max(map(padded, histories), default=0),
         decode_entries=sum(histories),
         chunks=tuple((c.count, padded(c.end)) for c in chunks),
-        samples=sum(1 + len(c.draft) for c in plan if c.samples),
+        samples=sum(c.samples + len(c.draft) + len(c.echoed) for c in plan),
         copied=copied,
     )
 
@@ -232,7 +232,7 @@ class TorchExecutor(Executor):
     ) -> Layout:
         size = self.block_size
         singles, chunks = split(plan)
-        tokens, positions, slots, sample = [], [], [], []
+        tokens, positions, slots, sample, echoed = [], [], [], [], []
         pending, source, adapters = [], [], []
         names = [c.request.adapter for c in plan if c.request.adapter]
         places = self.worker.bank.bring(names) if names else {}
@@ -241,6 +241,7 @@ class TorchExecutor(Executor):
             end = c.end + len(c.draft)
             if c.samples:
                 sample += range(len(tokens) + c.count - 1, len(tokens) + end - c.start)
+            echoed += [len(tokens) + at - 1 - c.start for at in c.echoed]
             tokens += [*c.request.tokens[c.start : c.end], *c.draft]
             if tokens[-1] == PENDING:
                 pending.append(len(tokens) - 1)
@@ -260,7 +261,7 @@ class TorchExecutor(Executor):
             tokens=tokens,
             positions=positions,
             slots=slots,
-            sample=sample,
+            sample=sample + echoed,
             pending=pending,
             source=source,
             tables=[*chain(*(t + [0] * (width - len(t)) for t in tables))],
@@ -316,9 +317,12 @@ class TorchExecutor(Executor):
         singles, chunks = split(plan)
         sampling = [c for c in singles + chunks if c.samples]
         self._latest = {}
+        echoed = [(c.request, at) for c in singles + chunks for at in c.echoed]
+        logits, of_prompts = logits.split([len(logits) - len(echoed), len(echoed)])
+        report_prompts = self._logprobs(of_prompts, [r.tokens[at] for r, at in echoed], echoed)
         if not sampling:
             reached = self._mark()
-            return lambda: reached() or {}
+            return lambda: reached() or report_prompts() or {}
         free, logits = logits, constrain(logits, sampling)
         histories = [(c.request, n) for c in sampling for n in rows(c)]
         choose_ = choose_invariantly if self.worker.invariant else choose
@@ -331,6 +335,7 @@ class TorchExecutor(Executor):
 
         def wait() -> dict[int, list[int]]:
             reached()
+            report_prompts()
             report()
             following = iter(on_host.tolist())
             return {c.request.id: list(islice(following, len(rows(c)))) for c in sampling}
@@ -338,21 +343,29 @@ class TorchExecutor(Executor):
         return wait
 
     def _logprobs(
-        self, logits: torch.Tensor, chosen: torch.Tensor, histories: list[tuple[Request, int]]
+        self,
+        logits: torch.Tensor,
+        chosen: torch.Tensor | list[int],
+        places: list[tuple[Request, int]],
     ) -> Callable[[], None]:
-        """Work out the logarithms of the probabilities for those who asked. Calling the result
-        after the step has ended hands them over."""
-        asked = [(i, r, n) for i, (r, n) in enumerate(histories) if r.alternatives is not None]
+        """Work out the logarithms of the probabilities for those who asked: a row of logits, the
+        token that came next and its place for each. Calling the result after the step has ended
+        hands them over."""
+        asked = [(i, r, n) for i, (r, n) in enumerate(places) if r.alternatives is not None]
         if not asked:
             return lambda: None
-        where = self._upload([i for i, _, _ in asked])
-        logits, chosen = logits[where].float(), chosen[where].long()
-        # Row by row if the rounding may not depend on their number.
-        parts = logits.split(1) if self.worker.invariant else [logits]
-        logprobs = torch.cat([part.log_softmax(-1) for part in parts])
-        own = logprobs.gather(-1, chosen[:, None])[:, 0]
-        values, tokens = logprobs.topk(max(1, *(r.alternatives for _, r, _ in asked)))
-        results = [x.to("cpu", non_blocking=True) for x in (own, values, tokens)]
+        chosen = self._upload(chosen) if isinstance(chosen, list) else chosen
+        count = max(1, *(r.alternatives for _, r, _ in asked))
+        # Row by row if the rounding may not depend on their number, and never very many, because
+        # a row of float32 takes 0.6 MB.
+        at_once, parts = 1 if self.worker.invariant else 64, []
+        for where in self._upload([i for i, _, _ in asked]).split(at_once):
+            logprobs = logits[where].float().log_softmax(-1)
+            own = logprobs.gather(-1, chosen[where].long()[:, None])
+            # On an M1, `topk` takes as long for a prompt as the output matrix, and `max` no time.
+            best = logprobs.max(-1, keepdim=True) if count == 1 else logprobs.topk(count)
+            parts.append((own[:, 0], *best))
+        results = [torch.cat(x).to("cpu", non_blocking=True) for x in zip(*parts, strict=True)]
 
         def report() -> None:
             rows = zip(asked, *(x.tolist() for x in results), strict=True)

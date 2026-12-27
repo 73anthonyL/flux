@@ -223,7 +223,7 @@ class Formats:
         return Guide(rules, prompt_tokens, trigger)
 
 
-UNSUPPORTED = {"n": 1, "echo": None}
+UNSUPPORTED = {"n": 1}
 
 
 def make_handler(
@@ -263,13 +263,17 @@ def make_handler(
                     if chat
                     else text.prompt(body.get("prompt"))
                 )
-                limit = body.get("max_completion_tokens") or body.get("max_tokens") or 256
-                if not isinstance(limit, int) or limit < 1:
+                given = [body.get(name) for name in ("max_completion_tokens", "max_tokens")]
+                limit = next((n for n in given if n is not None), 256)
+                if type(limit) is not int or limit < 1:
                     raise BadRequest("max_tokens must be a positive integer")
                 options = self.sampling(body) | {"adapter": self.wanted_adapter(body)}
                 options["alternatives"] = self.wanted_logprobs(body, chat)
                 if usable and options["alternatives"] is not None:
                     raise BadRequest("logprobs cannot be used with tools")
+                options["echo"] = bool(body.get("echo"))
+                if options["echo"] and (chat or body.get("stream")):
+                    raise BadRequest("echo is only for texts in one piece")
                 ends = self.wanted_ends(body)
                 if body.get("answer_so_far"):
                     options["begun"] = tuple(text.known(body["answer_so_far"]))
@@ -387,7 +391,8 @@ def make_handler(
             }
 
         def logprobs(self, chat: bool, stream: Stream, first: int, end: int) -> dict:
-            """What the model thought of the tokens from `first` to `end` of the output."""
+            """What the model thought of the tokens from `first` to `end` of the output. Those of
+            the prompt come before 0."""
             request = stream.request
             if request.alternatives is None:
                 return {}
@@ -403,7 +408,7 @@ def make_handler(
             entries = []
             for i in range(first, end):
                 at = len(request.prompt) + i
-                likely = request.likely.get(at)  # another server may have chosen this token
+                likely = request.likely.get(at)  # not the first one, nor what another server chose
                 entry = describe(request.tokens[at], likely and likely.logprob)
                 entry["top_logprobs"] = [describe(*pair) for pair in likely.top] if likely else []
                 entries.append(entry)
@@ -436,13 +441,17 @@ def make_handler(
         def send_whole(self, chat: bool, stream: Stream, pieces: Until) -> None:
             parts = list(pieces)
             calls = parts.pop() if parts and isinstance(parts[-1], list) else []
-            text = "".join(parts)
-            message: dict = {"role": "assistant", "content": text}
+            said = "".join(parts)
+            message: dict = {"role": "assistant", "content": said}
             if calls:
-                message |= {"content": text.rstrip() or None, "tool_calls": calls}
-            choice = {"message": message} if chat else {"text": text}
+                message |= {"content": said.rstrip() or None, "tool_calls": calls}
+            request = stream.request
+            if request.echo:
+                said = text.tokenizer.decode(request.prompt, skip_special_tokens=False) + said
+            choice = {"message": message} if chat else {"text": said}
             choice |= self.why_finished(stream, pieces, bool(calls))
-            choice |= self.logprobs(chat, stream, 0, stream.read)
+            first = -len(request.prompt) if request.echo else 0
+            choice |= self.logprobs(chat, stream, first, stream.read)
             usage = {"usage": self.usage(stream)}
             self.reply(200, self.envelope(chat, stream, choice, chunk=False) | usage)
 

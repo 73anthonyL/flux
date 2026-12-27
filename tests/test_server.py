@@ -222,7 +222,10 @@ def test_disconnecting_frees_the_memory(server):
         {"prompt": "x", "temperature": -1},
         {"prompt": "x", "top_p": "high"},
         {"prompt": "x", "n": 2},
-        {"prompt": "x", "echo": True},
+        {"prompt": "x", "echo": True, "stream": True},
+        {"prompt": ["x", "y"]},
+        {"prompt": [["x"]]},
+        {"prompt": "x", "max_tokens": 0},
         {"prompt": "x", "stop": 5},
         {"prompt": "x", "stop": ["end", ""]},
         {"prompt": "x", "stop": ["x"] * 17},
@@ -774,6 +777,38 @@ def test_logprobs_are_those_of_the_model(server):
         assert a["token"] == b["token"] and a["logprob"] == pytest.approx(b["logprob"], abs=1e-4)
     none = json.loads(post(server, chat | {"top_logprobs": 0}, path)[1])["choices"][0]["logprobs"]
     assert all(e["top_logprobs"] == [] for e in none["content"])
+
+
+def test_a_prompt_can_be_judged(server):
+    """What the usual programs for benchmarks do: which of these texts is the likeliest?"""
+    prompt = [random.Random(1).randrange(256) for _ in range(200)]  # several steps of 64
+    body = {"prompt": prompt, "max_tokens": 1, "logprobs": 2}
+    post(server, body)  # so that most of it is cached
+    replies = [
+        json.loads(post(server, body | {"echo": True, "prompt": p})[1]) for p in (prompt, [prompt])
+    ]
+    first, second = (reply["choices"][0] for reply in replies)
+    assert first == second
+    assert replies[1]["usage"]["prompt_tokens_details"]["cached_tokens"] == 0
+    assert replies[1]["usage"]["completion_tokens"] == 1
+    found = first["logprobs"]
+    assert first["text"].startswith(server.text.tokenizer.decode(prompt))
+    assert len(found["tokens"]) == len(found["token_logprobs"]) == 201
+    assert found["token_logprobs"][0] is None and found["top_logprobs"][0] == {}
+    with torch.inference_mode():
+        logits = hf_model(replace(TINY, vocab_size=VOCAB))(torch.tensor([prompt])).logits[0]
+    expected = logits.log_softmax(-1)
+    own = expected[:-1].gather(-1, torch.tensor(prompt[1:])[:, None])[:, 0]
+    assert found["token_logprobs"][1:-1] == pytest.approx(own.tolist(), abs=1e-4)
+    for row, values in zip(found["top_logprobs"][1:], expected.topk(2).values, strict=True):
+        assert max(row.values()) == pytest.approx(values[0].item(), abs=1e-4)
+    # Without probabilities it is only the text, and the cache is used again afterwards.
+    reply = json.loads(post(server, body | {"echo": True, "logprobs": None})[1])
+    assert reply["usage"]["prompt_tokens_details"]["cached_tokens"] == 196
+    plain = reply["choices"][0]
+    assert plain["text"] == first["text"] and "logprobs" not in plain
+    again = json.loads(post(server, body)[1])
+    assert again["usage"]["prompt_tokens_details"]["cached_tokens"] == 196
 
 
 def test_a_value_on_a_bound_belongs_to_that_bucket():

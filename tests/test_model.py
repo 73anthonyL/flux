@@ -1,4 +1,4 @@
-"""Numerical tests against Hugging Face's Model, and of the engine against itself."""
+"""Numerical tests against Hugging Face's models, and of the engine against itself."""
 
 import json
 import os
@@ -9,9 +9,11 @@ from pathlib import Path
 import pytest
 import torch
 
+from flux import scheduler
 from flux.config import ModelConfig, RopeScaling
 from flux.engine import Engine
 from flux.executor import TorchExecutor, choose
+from flux.invariant import Invariant
 from flux.kv_cache import KVCache
 from flux.model import Model
 from flux.paged_attention import GatherAttention, MetalAttention
@@ -82,6 +84,44 @@ def prompts(count: int, shared: int = 0) -> list[list[int]]:
     prefix = torch.randint(97, (shared,), generator=g).tolist()
     lengths = torch.randint(1, 40, (count,), generator=g).tolist()
     return [prefix + torch.randint(97, (n,), generator=g).tolist() for n in lengths]
+
+
+@pytest.mark.parametrize("way", ["plain", "guessing", "overlapped", "invariant"])
+def test_reported_probabilities_are_those_of_the_model(way, monkeypatch):
+    """Also of prompts that are cut in pieces, preempted, or already cached by others."""
+    reference = hf_model(TINY)
+    model = Model(TINY, dict(reference.state_dict()))
+    if way == "invariant":
+        model.product = Invariant()
+    guess = scheduler.guess  # which is seldom wrong here, so add some nonsense
+    monkeypatch.setattr(scheduler, "guess", lambda r, count: guess(r, count) or (5, 6, 7)[:count])
+    options = {"guessing": {"draft_tokens": 3}, "overlapped": {"overlap": True}}.get(way, {})
+    asked = [Request(i, p * 2, 12, temperature=i % 2) for i, p in enumerate(prompts(16, shared=9))]
+    for request in asked:
+        request.alternatives = [None, 0, 2, 5][request.id % 4]
+        request.echo = request.id % 3 > 0
+    run = engine(model, num_blocks=70, **options).run(asked)
+    assert run.preemptions and sum(r.cached_tokens for r in asked)
+    if way == "guessing":
+        assert sum(r.accepted_tokens for r in asked) and any(
+            r.accepted_tokens < r.guessed_tokens for r in asked
+        )
+    for r in asked:
+        if r.alternatives is None:
+            assert not r.likely
+            continue
+        with torch.inference_mode():
+            logits = reference(torch.tensor([r.tokens])).logits[0]
+        expected = logits.log_softmax(-1)
+        first = 1 if r.judged else len(r.prompt)
+        assert {*range(first, len(r.tokens))} <= r.likely.keys()
+        assert min(r.likely) == first
+        for at in range(first, len(r.tokens)):
+            logprob, top = r.likely[at]
+            assert logprob == pytest.approx(expected[at - 1, r.tokens[at]].item(), abs=1e-4)
+            values, tokens = expected[at - 1].topk(r.alternatives)
+            assert [t for t, _ in top] == tokens.tolist()
+            assert [v for _, v in top] == pytest.approx(values.tolist(), abs=1e-4)
 
 
 def logits_through_engine(model: Model, tokens: list[int], step_tokens: int) -> torch.Tensor:

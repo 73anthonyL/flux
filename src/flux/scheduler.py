@@ -69,6 +69,8 @@ class Request:
     """The beginning of the output, if another server wrote it before it failed."""
     alternatives: int | None = None
     """How many of the likeliest tokens to report for each place. None reports nothing at all."""
+    echo: bool = False
+    """Whether the client wants its prompt back, and to know the same about its tokens."""
 
     tokens: list[int] = field(init=False)
     num_computed: int = field(default=0, init=False)
@@ -101,6 +103,11 @@ class Request:
         return self.tokens[len(self.prompt) : end]
 
     @property
+    def judged(self) -> bool:
+        """Whether every token of the prompt has to be predicted, so that none can be skipped."""
+        return self.echo and self.alternatives is not None
+
+    @property
     def remaining(self) -> int:
         return len(self.tokens) - self.num_computed
 
@@ -123,6 +130,12 @@ class Chunk:
     @property
     def end(self) -> int:
         return self.start + self.count
+
+    @property
+    def echoed(self) -> range:
+        """The places of the prompt whose tokens this chunk has to predict."""
+        last = min(self.end, len(self.request.prompt) - 1)
+        return range(self.start + 1, last + 1) if self.request.judged else range(0)
 
 
 @dataclass(frozen=True)
@@ -285,6 +298,7 @@ class Scheduler:
                 request.tokens,
                 reserve if self.running else 0,
                 version=request.adapter or "",
+                reuse=not request.judged,
             )
             if cached is None:
                 return False

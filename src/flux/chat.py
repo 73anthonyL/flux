@@ -175,7 +175,12 @@ class Text:
 
     def prompt(self, text: object) -> list[int]:
         """The tokens of a text to continue, with the token that begins every text if the model
-        has one. As in OpenAI's API, a prompt may also be a list of tokens."""
+        has one. As in OpenAI's API, a prompt may also be a list of tokens, or a list of prompts,
+        but of only one."""
+        if isinstance(text, list) and text and isinstance(text[0], list | str):
+            if len(text) > 1:
+                raise BadRequest("send one request for each prompt")
+            text = text[0]
         if isinstance(text, list):
             return self.known(text)
         return self.encode(text, begin=True)
