@@ -523,6 +523,7 @@ def test_the_compiler_answers_from_its_own_process():
         with pytest.raises(Unsupported, match="multipleOf"):
             compiler("schema", {"multipleOf": 3})
         compiler.process.kill()
+        compiler.process.wait()  # so that already the writing fails
         with pytest.raises(RuntimeError, match="died"):
             compiler("schema", schema)
         assert compiler("schema", schema).accepting.any()  # a new process took its place

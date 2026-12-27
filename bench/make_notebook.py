@@ -135,6 +135,29 @@ for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
         sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} {flags} "
            f"--attention {ATTENTION} --out results/t4_flux_{name}_{workload}.json")"""
 
+FOURBIT = """sh("python -m pytest -q -rs tests/test_quantized.py", check=False)
+sh("python bench/calibration_text.py --out /kaggle/temp/c4.txt")
+def rounded(model, name):
+    out = f"/kaggle/temp/{name}"
+    sh(f"python -m flux.gptq --model {model} --text /kaggle/temp/c4.txt --out {out}")
+    return out
+SMALL4 = rounded(MODEL, "qwen2.5-1.5b-gptq")
+sh(f"python bench/fourbit.py --models {MODEL} {SMALL4} --out results/t4_fourbit.json")
+sh(f"python bench/quality.py --model {MODEL} --rounded {SMALL4} --out results/t4_quality.json")"""
+
+FOURBIT_CALLS = """sh("pip install -q jsonschema")
+for name, model in {"float16": MODEL, "gptq": SMALL4}.items():
+    sh(f"python bench/calls.py --model {model} --modes held --out results/t4_calls_{name}.json")"""
+
+# In float16 its weights take 15 GB, which leaves no room on a T4 for anything else.
+SEVEN = """BIG = next(p.parent for p in Path("/kaggle/input").rglob("config.json")
+           if "7b-instruct" in str(p).lower())
+BIG4 = rounded(BIG, "qwen2.5-7b-gptq")
+sh(f"python bench/fourbit.py --models {BIG4} --counts 1 4 8 16 32 "
+   "--out results/t4_fourbit_7b.json")
+sh(f"python bench/quality.py --model {BIG4} --only-this --out results/t4_quality_7b.json")
+sh(f"python bench/calls.py --model {BIG4} --modes held --out results/t4_calls_7b.json")"""
+
 SERVER = """import json, time, urllib.request
 server = subprocess.Popen([sys.executable, "-m", "flux.server", "--model", MODEL])
 def ask(question):
@@ -238,6 +261,7 @@ def main() -> None:
             "order",
             "launching",
             "routing",
+            "fourbit",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -287,6 +311,7 @@ def main() -> None:
         "structured": [STRUCTURED],
         "calls": [CALLS],
         "routing": [ROUTING],
+        "fourbit": [FOURBIT, FOURBIT_CALLS, SEVEN],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]

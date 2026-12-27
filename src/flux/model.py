@@ -16,6 +16,7 @@ from torch import Tensor
 
 from .config import ModelConfig
 from .paged_attention import DecodeAttention, gather
+from .quantized import FourBit, best_product, quantize
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,7 @@ def rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
 
 
 class Qwen2:
-    def __init__(self, config: ModelConfig, weights: dict[str, Tensor]) -> None:
+    def __init__(self, config: ModelConfig, weights: dict[str, Tensor | FourBit]) -> None:
         self.config = config
         self.w = weights
         self.embed = weights["model.embed_tokens.weight"]
@@ -99,15 +100,18 @@ class Qwen2:
         self.qkv = [self.stack(p, ("q_proj", "k_proj", "v_proj"), ".weight") for p in attention]
         self.qkv_bias = [self.stack(p, ("q_proj", "k_proj", "v_proj"), ".bias") for p in attention]
         self.gate_up = [self.stack(p, ("gate_proj", "up_proj"), ".weight") for p in mlp]
+        if any(isinstance(w, FourBit) for w in weights.values()):
+            self.four_bit_product = best_product(self.device)
 
-    def stack(self, prefix: str, parts: tuple[str, ...], suffix: str) -> Tensor:
+    def stack(self, prefix: str, parts: tuple[str, ...], suffix: str) -> Tensor | FourBit:
         """Weights that multiply the same input, joined so that one product does them all.
 
         Every launch costs time however little it computes, which matters for small batches. The
         original weights become views of the joined one, so nothing is stored twice.
         """
         names = [prefix + part + suffix for part in parts]
-        joined = torch.cat([self.w[name] for name in names])
+        separate = [self.w[name] for name in names]
+        joined = (FourBit if isinstance(separate[0], FourBit) else torch).cat(separate)
         views = joined.split([len(self.w[name]) for name in names])
         self.w.update(zip(names, views, strict=True))
         return joined
@@ -121,7 +125,8 @@ class Qwen2:
         return self.embed.dtype
 
     @classmethod
-    def load(cls, path: str | Path, device: str, dtype: torch.dtype) -> Qwen2:
+    def load(cls, path: str | Path, device: str, dtype: torch.dtype, bits: int = 16) -> Qwen2:
+        """With 4 bits the matrices are rounded one by one, so all of them never need to fit."""
         from safetensors import safe_open
 
         config = ModelConfig.from_hf(path)
@@ -130,8 +135,15 @@ class Qwen2:
             with safe_open(file, framework="pt", device="cpu") as f:
                 for name in f.keys():  # noqa: SIM118 (safe_open is not a dict)
                     layer = name.split(".")[2] if name.startswith("model.layers.") else "0"
-                    if int(layer) < config.num_layers:
-                        weights[name] = f.get_tensor(name).to(device=device, dtype=dtype)
+                    if int(layer) >= config.num_layers or name.endswith(".lines"):
+                        continue
+                    if name.endswith(".words"):  # from gptq.py
+                        name = name.removesuffix(".words")
+                        packed = FourBit(*(f.get_tensor(name + x) for x in (".words", ".lines")))
+                        weights[name] = packed.to(device)
+                        continue
+                    w = f.get_tensor(name).to(device=device, dtype=dtype)
+                    weights[name] = quantize(w) if bits == 4 and w.ndim == 2 else w
         return cls(config, weights)
 
     def norm(self, x: Tensor, name: str) -> Tensor:
@@ -139,20 +151,38 @@ class Qwen2:
         # would overflow when squared.
         return F.rms_norm(x, (self.config.hidden_size,), self.w[name], self.config.rms_norm_eps)
 
+    def linear(self, x: Tensor, weight: Tensor | FourBit, bias: Tensor | None = None) -> Tensor:
+        if isinstance(weight, Tensor):
+            return F.linear(x, weight, bias)
+        y = self.four_bit_product(x, weight)
+        return y if bias is None else y + bias
+
     @torch.inference_mode()
     def forward(self, batch: Batch, pool: KVPool, decode_attention: DecodeAttention) -> Tensor:
         """Logits for the sampled positions, [samples, vocab]."""
         x = self.embed[batch.tokens]
         cos, sin = rope(self.config, batch.positions, self.dtype)
         for i in range(self.config.num_layers):
-            p = f"model.layers.{i}."
-            h = self.norm(x, p + "input_layernorm.weight")
-            x = x + self.attention(i, h, cos, sin, batch, pool, decode_attention)
-            h = self.norm(x, p + "post_attention_layernorm.weight")
-            gate, up = F.linear(h, self.gate_up[i]).chunk(2, dim=-1)
-            x = x + F.linear(F.silu(gate) * up, self.w[p + "mlp.down_proj.weight"])
+            x = self.layer(i, x, cos, sin, batch, pool, decode_attention)
         x = x if batch.sample is None else x[batch.sample]
-        return F.linear(self.norm(x, "model.norm.weight"), self.head)
+        return self.linear(self.norm(x, "model.norm.weight"), self.head)
+
+    def layer(
+        self,
+        i: int,
+        x: Tensor,
+        cos: Tensor,
+        sin: Tensor,
+        batch: Batch,
+        pool: KVPool,
+        decode_attention: DecodeAttention,
+    ) -> Tensor:
+        p = f"model.layers.{i}."
+        h = self.norm(x, p + "input_layernorm.weight")
+        x = x + self.attention(i, h, cos, sin, batch, pool, decode_attention)
+        h = self.norm(x, p + "post_attention_layernorm.weight")
+        gate, up = self.linear(h, self.gate_up[i]).chunk(2, dim=-1)
+        return x + self.linear(F.silu(gate) * up, self.w[p + "mlp.down_proj.weight"])
 
     def attention(
         self,
@@ -166,7 +196,7 @@ class Qwen2:
     ) -> Tensor:
         c = self.config
         n = x.shape[0]
-        heads = F.linear(x, self.qkv[layer], self.qkv_bias[layer]).view(n, -1, c.head_dim)
+        heads = self.linear(x, self.qkv[layer], self.qkv_bias[layer]).view(n, -1, c.head_dim)
         rotated = rotate(heads[:, : -c.num_kv_heads], cos, sin)
         q, k = rotated.split([c.num_heads, c.num_kv_heads], dim=1)
         # Write first, then read, so every token sees itself and the rest of its chunk.
@@ -195,7 +225,7 @@ class Qwen2:
                 attn_mask=chunk.mask,
             )
             out.append(y.permute(2, 0, 1, 3).reshape(size, c.hidden_size))
-        return F.linear(
+        return self.linear(
             torch.cat(out) if len(out) > 1 else out[0],
             self.w[f"model.layers.{layer}.self_attn.o_proj.weight"],
         )

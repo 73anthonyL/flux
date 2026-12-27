@@ -1,0 +1,39 @@
+{
+ "environment": {
+  "device": "mps",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "model": "Qwen2.5-0.5B-Instruct",
+ "window": 2048,
+ "windows": 20,
+ "rows": [
+  {
+   "weights": "float16",
+   "gigabytes": 0.988065536,
+   "perplexity": 13.818746609652251,
+   "times_the_first": 1.0,
+   "standard_error": 0.0,
+   "same_likeliest_token": 1.0
+  },
+  {
+   "weights": "nearest",
+   "gigabytes": 0.308868864,
+   "perplexity": 15.50832095267445,
+   "times_the_first": 1.1222668299311036,
+   "standard_error": 0.0033153042238248387,
+   "same_likeliest_token": 0.8003419638495359
+  },
+  {
+   "weights": "gptq",
+   "gigabytes": 0.308868864,
+   "perplexity": 14.448970311680512,
+   "times_the_first": 1.0456064301663757,
+   "standard_error": 0.0024009827397721596,
+   "same_likeliest_token": 0.8783097215437226
+  }
+ ]
+}

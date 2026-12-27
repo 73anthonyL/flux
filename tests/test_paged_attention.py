@@ -1,15 +1,14 @@
 """Every attention kernel against the portable version, on histories of awkward lengths."""
 
-import ctypes
 import re
 import shutil
-import subprocess
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 import pytest
 import torch
+from emulator import emulate, machine_code, needs_clang
 
 from flux.config import QWEN2_5_1_5B
 from flux.paged_attention import CudaAttention, GatherAttention, MetalAttention, cuda_defines
@@ -89,24 +88,10 @@ def test_cuda_kernel_matches_reference(shape, name, target_blocks):
 def emulated(tmp_path_factory):
     """The CUDA kernel compiled for the CPU, one library per shape."""
     out = tmp_path_factory.mktemp("emulator")
-    probe = out / "probe.cpp"
-    probe.write_text("float f(_Float16 x) { return x; }")
-    for compiler in filter(None, map(shutil.which, ("clang++", "g++"))):
-        command = [compiler, "-c", str(probe), "-o", str(out / "probe.o")]
-        if subprocess.run(command, capture_output=True).returncode == 0:
-            break
-    else:
-        pytest.skip("needs a C++ compiler with _Float16, such as g++ 13")
-    source = HERE.parent / "src/flux/paged_attention.cu"
-    libraries = {}
-    for shape, config in SHAPES.items():
-        library = out / f"{shape}.so"
-        flags = ["-std=c++17", "-O2", "-w", "-shared", "-fPIC", f'-DKERNEL_FILE="{source}"']
-        defines = cuda_defines(config, BLOCK)
-        emulator = str(HERE / "cuda_emulator/emulate.cpp")
-        subprocess.run([compiler, *flags, *defines, emulator, "-o", str(library)], check=True)
-        libraries[shape] = ctypes.CDLL(str(library))
-    return libraries
+    return {
+        shape: emulate("paged_attention", cuda_defines(config, BLOCK), out / f"{shape}.so")
+        for shape, config in SHAPES.items()
+    }
 
 
 @pytest.mark.parametrize("splits", [1, 3, 7])  # with 7, some splits have no tokens at all
@@ -117,28 +102,9 @@ def test_emulated_cuda_kernel_matches_reference(emulated, shape, name, splits):
     check(kernel, SHAPES[shape], name, "cpu")
 
 
-def find_clang() -> str | None:
-    for path in ("/opt/homebrew/opt/llvm/bin/clang", shutil.which("clang")):
-        if path and Path(path).exists():
-            targets = subprocess.run([path, "--print-targets"], capture_output=True, text=True)
-            if "nvptx64" in targets.stdout:
-                return path
-    return None
-
-
-@pytest.mark.skipif(find_clang() is None, reason="needs a clang that can target NVIDIA GPUs")
+@needs_clang
 def test_cuda_kernel_compiles_for_a_t4(tmp_path):
-    out = tmp_path / "kernel.ptx"
-    flags = "-x cuda --cuda-device-only -nocudainc -nocudalib -fdeclspec -std=c++17 -O3 -S"
-    target = ["--cuda-gpu-arch=sm_75", "--cuda-feature=+ptx63"]
-    header = ["-include", str(HERE / "cuda_emulator/device_stub.h")]
-    source = str(HERE.parent / "src/flux/paged_attention.cu")
-    defines = cuda_defines(QWEN2_5_1_5B, BLOCK)
-    subprocess.run(
-        [find_clang(), *flags.split(), *target, *header, *defines, source, "-o", str(out)],
-        check=True,
-    )
-    ptx = out.read_text()
+    ptx = machine_code("paged_attention", cuda_defines(QWEN2_5_1_5B, BLOCK), tmp_path / "k.ptx")
     assert ".target sm_75" in ptx
     # Spilling the accumulators to memory would undo the point of keeping them in registers.
     assert "st.local" not in ptx

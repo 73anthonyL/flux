@@ -311,7 +311,7 @@ def test_prompts_that_start_alike_go_to_the_same_worker(front, workers):
     first = front.ask({"messages": messages}, "/v1/chat/completions")[2]
     messages[1]["content"] = "bye"
     assert front.ask({"messages": messages}, "/v1/chat/completions")[2] == first
-    assert busy(front) == 0
+    wait_for(lambda: busy(front) == 0)
 
 
 def test_prompt_sizes_are_estimated_in_tokens():
@@ -337,7 +337,7 @@ def test_another_worker_takes_over(front, workers, mood):
     workers[0].mood = "fine"
     front.fleet.check()
     assert all(worker["up"] for worker in front.fleet.state())
-    assert busy(front) == 0
+    wait_for(lambda: busy(front) == 0)
 
 
 def test_a_worker_that_is_gone_is_skipped(front, workers):
@@ -386,7 +386,7 @@ def test_another_worker_goes_on_with_a_stream(front, workers):
     assert words_of(text) == ["a", "b", "c", "d", "[DONE]"]
     (first,), (second,) = [worker.seen for worker in workers if worker.seen]
     assert first == second and isinstance(first["seed"], int)  # both write the same
-    assert busy(front) == 0
+    wait_for(lambda: busy(front) == 0)
 
 
 @pytest.mark.parametrize("mood", ["streams else", "streams less"])

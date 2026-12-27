@@ -6,6 +6,7 @@ seconds, the thread that launches the model's steps hardly gets a turn, and all 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pickle
@@ -62,7 +63,8 @@ class Compiler:
     def close(self) -> None:
         self.process.kill()
         self.process.wait()
-        self.process.stdin.close()
+        with contextlib.suppress(OSError):  # it sends what is left to a process that is gone
+            self.process.stdin.close()
         self.process.stdout.close()
 
 

@@ -9,6 +9,7 @@
 #include <ucontext.h>
 
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <vector>
 
@@ -22,6 +23,11 @@
 using __half = _Float16;
 static float __half2float(__half x) { return x; }
 static __half __float2half(float x) { return (__half)x; }
+static float __uint_as_float(unsigned bits) {
+  float x;
+  std::memcpy(&x, &bits, 4);
+  return x;
+}
 
 struct Index { int x; };
 static Index threadIdx, blockIdx;

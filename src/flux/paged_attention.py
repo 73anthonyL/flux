@@ -11,11 +11,7 @@ Every implementation takes the same arguments and returns the same result:
 from __future__ import annotations
 
 import ctypes
-import hashlib
-import os
 import shutil
-import subprocess
-import tempfile
 from pathlib import Path
 from string import Template
 from typing import Protocol
@@ -25,6 +21,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from .config import ModelConfig
+from .nvcc import build, pointer
 
 HERE = Path(__file__).parent
 
@@ -135,17 +132,8 @@ class CudaAttention:
         self.target_blocks = target_blocks
         self.split_tokens = groups * 32  # one chunk per warp, the least worth its own block
         self.block_size = block_size
-        source = HERE / "paged_attention.cu"
-        flags = ["-O3", "-use_fast_math", "-shared", "-Xcompiler", "-fPIC", "-std=c++17"]
-        major, minor = torch.cuda.get_device_capability()
-        flags += [f"-arch=sm_{major}{minor}", *cuda_defines(config, block_size, groups, ahead)]
-        version = hashlib.sha256(source.read_bytes() + " ".join(flags).encode()).hexdigest()[:16]
-        library = Path(tempfile.gettempdir()) / f"flux_paged_attention_{version}.so"
-        if not library.exists():
-            built = library.with_suffix(f".{os.getpid()}.tmp.so")
-            subprocess.run(["nvcc", *flags, str(source), "-o", str(built)], check=True)
-            built.rename(library)
-        self.library = ctypes.CDLL(str(library))
+        defines = cuda_defines(config, block_size, groups, ahead)
+        self.library = build("paged_attention", defines)
 
     def splits(self, requests: int, kv_heads: int, longest: int) -> int:
         wanted = self.target_blocks // (requests * kv_heads)
@@ -177,7 +165,7 @@ class CudaAttention:
         size = requests * kv_heads * splits * library.partial_bytes() if splits > 1 else 0
         partials = torch.empty(size, dtype=torch.uint8, device=q.device)
         tensors = (q, keys, values, blocks, lengths, out, partials)
-        pointers = [ctypes.c_void_p(t.data_ptr()) for t in tensors]
+        pointers = [pointer(t) for t in tensors]
         sizes = [ctypes.c_int(n) for n in (requests, blocks.shape[1], kv_heads, splits)]
         error = library.paged_decode(*pointers, *sizes, ctypes.c_void_p(stream))
         if error:

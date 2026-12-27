@@ -17,7 +17,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-flux = ["*.metal", "*.cu"]
+flux = ["*.metal", "*.cu", "*.cuh"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

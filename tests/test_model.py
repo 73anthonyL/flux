@@ -32,7 +32,7 @@ TINY = ModelConfig(
 
 def hf_model(config: ModelConfig):
     torch.manual_seed(0)
-    return transformers.Qwen2ForCausalLM(
+    model = transformers.Qwen2ForCausalLM(
         transformers.Qwen2Config(
             vocab_size=config.vocab_size,
             hidden_size=config.hidden_size,
@@ -44,7 +44,11 @@ def hf_model(config: ModelConfig):
             rms_norm_eps=config.rms_norm_eps,
             tie_word_embeddings=config.tie_word_embeddings,
         )
-    ).eval()
+    )
+    for name, w in model.named_parameters():
+        if name.endswith(".bias"):  # they start as zeros, which would hide a missing one
+            torch.nn.init.normal_(w, std=0.2)
+    return model.eval()
 
 
 @pytest.fixture(scope="module")

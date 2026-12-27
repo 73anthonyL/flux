@@ -19,6 +19,7 @@ __device__ inline __half __float2half(float x) {
   asm("cvt.rn.f16.f32 %0, %1;" : "=h"(y.bits) : "f"(x));
   return y;
 }
+__device__ inline float __uint_as_float(unsigned bits) { return __builtin_bit_cast(float, bits); }
 __device__ inline float fmaxf(float a, float b) { return a > b ? a : b; }
 __device__ inline float sqrtf(float x) { return __nvvm_sqrt_rn_f(x); }
 __device__ float expf(float x);

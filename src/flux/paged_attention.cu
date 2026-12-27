@@ -15,32 +15,11 @@
 // The small loops are unrolled explicitly. Without that, the running sums are arrays indexed at
 // run time, which the compiler has to keep in memory and not in registers.
 //
-// Compiled with -DQUERIES -DDIM -DBLOCK -DGROUPS -DAHEAD. It takes raw pointers and is loaded through
-// ctypes, so it needs nvcc but none of PyTorch's C++ headers.
+// Compiled with -DQUERIES -DDIM -DBLOCK -DGROUPS -DAHEAD.
 
-#ifndef FLUX_EMULATE
-#include <cuda_fp16.h>
-#include <cuda_runtime.h>
-#define LAUNCH(kernel, blocks, ...) \
-  kernel<<<blocks, GROUPS * 32, 0, (cudaStream_t)stream>>>(__VA_ARGS__)
-#endif
+#include "kernels.cuh"
 
 constexpr int WIDTH = DIM / 32;  // channels per lane
-constexpr unsigned ALL = 0xffffffffu;
-
-// Neighbouring float16 values, read with one load instead of N. The declared alignment is what
-// lets the compiler do that. It holds because PyTorch aligns every allocation to at least 64
-// bytes and every offset below is a multiple of the size loaded.
-template <int N>
-struct alignas(2 * (N & -N)) Halves {
-  __half at[N];
-};
-
-__device__ __forceinline__ float warp_sum(float x) {
-  #pragma unroll
-  for (int step = 16; step > 0; step /= 2) x += __shfl_xor_sync(ALL, x, step);
-  return x;
-}
 
 __device__ __forceinline__ float warp_max(float x) {
   #pragma unroll
