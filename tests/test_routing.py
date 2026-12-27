@@ -1,6 +1,7 @@
 """Routing between several workers: the choice itself, in simulation, and over HTTP."""
 
 import asyncio
+import contextlib
 import errno
 import http.client
 import json
@@ -571,6 +572,11 @@ def test_a_client_that_does_not_read_is_given_up(front, workers):
     connection.sendall(b'{"prompt": "0"}')
     wait_for(lambda: workers[0].seen)
     wait_for(lambda: not front.gateway.open)
+    got = 0  # what was already on its way, and not the rest, which the router no longer keeps
+    with contextlib.suppress(ConnectionResetError):
+        while data := connection.recv(2**20):
+            got += len(data)
+    assert got < 20_000_000
     connection.close()
 
 
@@ -631,6 +637,13 @@ def test_a_long_prompt_is_passed_on_without_growing(front, workers):
     status, reply = front.do(raw_request(front.address, body))
     assert status == 200 and reply.endswith(b"[DONE]\n\n")
     assert workers[0].seen == [{"prompt": prompt, "stream": True, "answer_so_far": []}]
+
+
+def test_a_router_can_stand_behind_another_one(front, workers):
+    """Which passes on what the client already has, if this one takes over from another."""
+    workers[0].mood = "writes"
+    front.ask({"prompt": "0", "stream": True, "answer_so_far": [0, 1, 2]})
+    assert workers[0].seen[-1]["answer_so_far"] == [0, 1, 2]
 
 
 def test_a_worker_may_have_an_address_of_the_newer_kind():

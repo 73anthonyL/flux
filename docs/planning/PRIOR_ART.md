@@ -28,6 +28,11 @@ requests that would miss theirs back under overload. flux does the second for on
 prefixes against load, and [Mooncake](https://arxiv.org/abs/2407.00079) does so for separate prefill
 and decode clusters. flux's router is a small version of that idea, with an estimate of the caches.
 
+The router's other parts are standard practice in web services: an event loop instead of a thread per
+connection ([the C10K problem](http://www.kegel.com/c10k.html)), turning requests away under overload,
+and breaking servers on purpose, as Netflix's
+[Chaos Monkey](https://github.com/Netflix/chaosmonkey) does.
+
 Schema output uses known ideas too: [Outlines](https://arxiv.org/abs/2307.09702) turned patterns
 into token masks through an automaton, SGLang jumps ahead where only one text is possible, and
 [XGrammar](https://arxiv.org/abs/2411.15100) and

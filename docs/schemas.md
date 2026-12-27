@@ -64,10 +64,13 @@ Berkeley Function Calling Leaderboard on the T4, judged by its official checker
 | With rules | 3,041 of 3,045 (99.9%) | 1,799 (70.5%) | 388 s |
 | With rules, and guessing | 3,088 of 3,092 (99.9%) | 1,825 (71.5%) | 323 s |
 
-Most mistakes are wrong values, which no schema can prevent. Guessing should not change what is
-right at all, except by rounding. 14 of its 26 extra tasks come from one category of 200, and the
-run stopped before it saved the answers, so that is unexplained until it is repeated. When no
-function fits, the model calls one anyway in 35 to 37% of 240 tasks, with rules or without.
+Most mistakes are wrong values, which no schema can prevent. When no function fits, the model calls
+one anyway in 35 to 37% of 240 tasks, with rules or without.
+
+**Not explained yet:** guessing should not change what is right, except by rounding, but 14 of its
+26 extra tasks come from one category of 200. On an M1 with the 0.5B model, 40 tasks of that
+category in float16 and 24 in float32 had the same answers with guessing and without, token for
+token. The T4 run stopped before it saved its answers, so it has to be repeated to compare them.
 
 The tests do the same with random schemas made of parts that are easy to combine wrongly. They also
 let an untrained model write at a high temperature, where every answer has to be valid. The idea is

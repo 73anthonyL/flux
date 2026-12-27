@@ -250,6 +250,39 @@ def test_the_answer_about_an_unknown_path_arrives_after_a_long_body(server):
         assert post(server, json.dumps({"input": "x" * 7_000_000}), "/v1/embeddings")[0] == 404
 
 
+def test_a_server_that_is_leaving_says_so_and_then_takes_nothing_new(server):
+    def health() -> int:
+        connection = http.client.HTTPConnection(*server.server_address, timeout=30)
+        connection.request("GET", "/health")
+        return connection.getresponse().status
+
+    ask = {"prompt": "x", "max_tokens": 1}
+    assert health() == 200
+    server.leaving = True  # routers may not know it yet, so requests are still welcome
+    assert health() == 503 and post(server, ask)[0] == 200
+    server.refusing = True
+    assert health() == 503 and post(server, ask)[0] == 503
+
+
+def test_the_first_event_of_a_chat_claims_no_tokens(server):
+    """It only says who speaks. If it claimed the first token and the server died right after, the
+    next one would leave the text of that token out."""
+    chat = {"messages": [{"role": "user", "content": "x"}], "max_tokens": 5, "ignore_eos": True}
+    body = post(server, chat | {"stream": True, "answer_so_far": []}, "/v1/chat/completions")[1]
+    reports = [event.split("\n")[0] for event in body.split("\n\n") if event.startswith(": ")]
+    assert reports[0] == ": []"
+    assert len([token for report in reports for token in json.loads(report[2:])]) == 5
+
+
+def test_probabilities_are_those_of_the_model_and_not_of_the_rules(server):
+    """With a single text allowed, the rules leave every token a probability of 1."""
+    if server.serving.engine.scheduler.config.overlap:
+        pytest.skip("overlapping steps cannot follow a schema")
+    ask = {"prompt": "x", "structured_outputs": {"choice": ["yes"]}, "logprobs": 0}
+    choice = json.loads(post(server, ask)[1])["choices"][0]
+    assert choice["text"] == "yes" and max(choice["logprobs"]["token_logprobs"]) < -0.5
+
+
 LEAVING = """
 import time
 from flux import web
