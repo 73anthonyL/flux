@@ -92,13 +92,13 @@ ABLATION = """for name, flags in {
 
 CAPACITY = """RATES = {0: "1 1.5 2 2.5 3 3.5 4", 1: "2 2.5 3 3.5 4 4.5 5"}  # by window of the trace
 sh("python bench/capacity.py predict --hardware results/t4_hardware.json "
-   "--seeds 0 1 --out results/t4_capacity_prediction.json")  # before anything is served
+   "--seeds 0 1 --out results/t4_capacity_prediction.json", check=False)  # before serving
 for window, rates in RATES.items():
     sh(f"python bench/serve.py flux --model {MODEL} --workload azure-chat --seed {window} "
        f"--rates {rates} --attention {ATTENTION} "
        f"--out results/t4_flux_azure-chat_{window}.json")
 sh("python bench/capacity.py compare --prediction results/t4_capacity_prediction.json "
-   "--runs results/t4_flux_azure-chat_*_at_*.json")"""
+   "--runs results/t4_flux_azure-chat_*_at_*.json", check=False)"""
 
 HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 --new-tokens 128 "
    f"--kv-tokens 65536 --out results/t4_vs_hf.json", check=False)"""

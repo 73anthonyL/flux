@@ -1,4 +1,6 @@
+import hashlib
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -64,3 +66,24 @@ def test_rounded_arrival_times_are_spread_out():
     assert np.allclose(np.array(arrival_times(recorded, 1.0)), 2 * np.array(times))
     seconds = np.array(times) / times[-1] * 11.9
     assert seconds[4] < 3 < seconds[8] < 9 < seconds[13]
+
+
+def test_many_can_fetch_the_same_file_at_once(tmp_path, monkeypatch):
+    import fetch
+
+    monkeypatch.setattr(fetch, "CACHE", tmp_path / "cache")
+    source = tmp_path / "source"
+    source.write_bytes(b"trace" * 500_000)
+    sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    def read(_) -> bytes:
+        return fetch.fetch(source.as_uri(), "a/b.csv", sha256).read_bytes()
+
+    with ThreadPoolExecutor(8) as pool:
+        assert set(pool.map(read, range(40))) == {source.read_bytes()}
+    assert [p.name for p in (tmp_path / "cache/a").iterdir()] == ["b.csv"]
+    with pytest.raises(ValueError, match="not the file"):
+        fetch.fetch(source.as_uri(), "c.csv", "0" * 64)
+    (tmp_path / "cache/a/b.csv").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="not the file"):
+        read(0)

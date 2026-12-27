@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
-import urllib.request
-from pathlib import Path
+from fetch import fetch
 
 from flux.metrics import Target
 from flux.scheduler import Request
@@ -57,15 +55,7 @@ TRACE_REQUESTS = 300
 
 def trace(name: str) -> list[Recorded]:
     file, expected = TRACES[name]
-    path = Path.home() / ".cache" / "flux" / f"azure_2023_{file}.csv"
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(AZURE.format(file), timeout=60) as reply:
-            path.write_bytes(reply.read())
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-        path.unlink()
-        raise RuntimeError(f"{name}: the downloaded trace is not the one the results came from")
-    return read_azure_trace(path)
+    return read_azure_trace(fetch(AZURE.format(file), f"azure_2023_{file}.csv", expected))
 
 
 def make(

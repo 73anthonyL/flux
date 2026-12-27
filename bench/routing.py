@@ -19,7 +19,6 @@ trace. The tool-agent trace is for checking.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import http.client
 import json
 import os
@@ -27,12 +26,12 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
 from capacity import TARGET, step_models
+from fetch import fetch
 
 from flux.cluster import simulate
 from flux.engine import Engine, Run
@@ -58,15 +57,8 @@ SHOWN = ["met_target_fraction", "ttft_p50", "ttft_p95", "gap_p99", "cached_promp
 
 
 def recorded(name: str) -> list[dict]:
-    path = Path.home() / f".cache/flux/mooncake/{name}_trace.jsonl"
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(SOURCE.format(name), timeout=60) as reply:
-            path.write_bytes(reply.read())
-    data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != TRACES[name]:
-        raise ValueError(f"{path} is not the trace that the results came from")
-    return [json.loads(line) for line in data.splitlines()]
+    path = fetch(SOURCE.format(name), f"mooncake/{name}_trace.jsonl", TRACES[name])
+    return [json.loads(line) for line in path.read_bytes().splitlines()]
 
 
 def arrival_times(recorded_ms: list[int], rate: float) -> list[float]:

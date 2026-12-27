@@ -16,13 +16,11 @@ With greedy decoding, and the tools in the format that Qwen2.5 was trained on:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
 import time
 import types
-import urllib.request
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -30,6 +28,7 @@ from pathlib import Path
 import jsonschema
 import torch
 from common import environment
+from fetch import CACHE, fetch
 from tokenizers import Tokenizer
 
 from flux.engine import Engine
@@ -45,7 +44,7 @@ PACKAGE = (
     "bfcl_eval-2026.3.23-py3-none-any.whl"
 )
 SHA256 = "3bb6dfa5f0c68ad403c9ec50b00db2bb3b4cc9b38ab1ff33f48fe30d853d3a0a"
-FOLDER = Path.home() / ".cache/flux/bfcl"
+FOLDER = CACHE / "bfcl"
 CATEGORIES = ["simple_python", "multiple", "parallel", "parallel_multiple", "irrelevance"]
 LIVE = ["live_simple", "live_multiple", "live_irrelevance"]
 MODES = {"free": 0, "held": 0, "guessing": 8}  # the most guesses at a time
@@ -55,14 +54,9 @@ BLOCK = 16
 
 def benchmark() -> Path:
     """The official package, without the libraries that only its other parts need."""
-    if not FOLDER.exists():
-        with urllib.request.urlopen(PACKAGE, timeout=60) as response:
-            data = response.read()
-        if hashlib.sha256(data).hexdigest() != SHA256:
-            raise ValueError("the benchmark is not the file that was expected")
-        FOLDER.mkdir(parents=True)
-        (FOLDER / "package.whl").write_bytes(data)
-        zipfile.ZipFile(FOLDER / "package.whl").extractall(FOLDER)
+    package = fetch(PACKAGE, "bfcl/package.whl", SHA256)
+    if not (FOLDER / "bfcl_eval").exists():
+        zipfile.ZipFile(package).extractall(FOLDER)
     sys.path.append(str(FOLDER))
     # The checker looks up whether a model replaces dots in names. The list of models imports the
     # libraries of every provider.
