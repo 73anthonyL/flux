@@ -5,6 +5,23 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: server
+            files: tests/test_server.py tests/test_model.py
+          - part: kernels
+            files: >-
+              tests/test_paged_attention.py tests/test_quantized.py tests/test_gptq.py
+              tests/test_adapters.py
+          # All that the others do not name, so that a new file cannot be forgotten.
+          - part: rest
+            files: >-
+              tests --ignore tests/test_server.py --ignore tests/test_model.py
+              --ignore tests/test_paged_attention.py --ignore tests/test_quantized.py
+              --ignore tests/test_gptq.py --ignore tests/test_adapters.py
+    name: test (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -16,7 +33,7 @@ jobs:
       - run: pip install -e . pytest ruff transformers==5.20.0 'jsonschema[format]'
       - run: ruff check . && ruff format --check .
       # Runs the CUDA kernel's logic on the CPU, and compiles it for a T4 if clang can.
-      - run: python -m pytest -q -rs
+      - run: python -m pytest -q -rs ${{ matrix.files }}
 
   # Kills, freezes and restarts servers under load, and checks every answer.
   chaos:

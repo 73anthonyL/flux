@@ -6,8 +6,9 @@ requires-python = ">=3.11"
 dependencies = ["torch>=2.4", "numpy", "safetensors"]
 
 [project.optional-dependencies]
-server = ["huggingface_hub", "jinja2", "tokenizers"]
-dev = ["jsonschema[format]", "pytest", "ruff", "transformers", "jinja2", "tokenizers"]
+# Version 1 of tokenizers has another interface, and transformers 5 needs the old one as well.
+server = ["huggingface_hub", "jinja2", "tokenizers<1"]
+dev = ["jsonschema[format]", "pytest", "ruff", "transformers", "jinja2", "tokenizers<1"]
 
 [build-system]
 requires = ["setuptools>=68"]
