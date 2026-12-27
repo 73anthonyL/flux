@@ -40,6 +40,21 @@ The kernel reaches at most about half of the M1's 68 GB/s, so it is not at the m
 continuous batching 135, and **all 32 outputs were identical**. Treat the ratio loosely: this is
 a small random model on a laptop GPU that Hugging Face's engine is not tuned for.
 
+## Serve a model
+
+```bash
+pip install -e ".[server]"
+python -m flux.server --model /path/to/Qwen2.5-1.5B-Instruct
+curl http://127.0.0.1:8000/v1/chat/completions -d '{"stream": true,
+  "messages": [{"role": "user", "content": "Why is the sky blue?"}]}'
+```
+
+The API follows OpenAI's chat and text completions, with streaming, `temperature`, `top_p` and
+`seed`. Clients that arrive while others are running join the next step, and a client that
+disconnects gives its memory back. A seeded output does not depend on who else is being served.
+It listens on this machine only by default and has no authentication. Tested so far with a tiny
+model and the real tokenizer, not yet with the full 1.5B weights.
+
 ## Predictions for the T4, written before running on one
 
 Time for one decode step of Qwen2.5-1.5B, from guessed hardware constants (`T4_GUESS`):
@@ -73,6 +88,7 @@ other jobs, and its own speed varied more than the effect being measured.
 | `src/flux/executor.py` | Runs a step on a real model or on a virtual clock |
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |
 | `src/flux/engine.py` | The serving loop |
+| `src/flux/server.py` | OpenAI-compatible HTTP server with streaming |
 | `bench/` | Every number above, plus serving runs and a simulated ablation |
 
 ## Run
@@ -94,11 +110,12 @@ python bench/make_notebook.py                     # writes kaggle/flux_t4.ipynb 
 - Both kernels match a float32 reference on histories of awkward lengths. Without an NVIDIA GPU,
   the CUDA source runs on CPU threads under a small emulator and is compiled for the T4's
   architecture. That checks its logic. It does not check its speed or how it is launched.
+- Forty simultaneous HTTP clients get the same text as each would alone.
 - Under random load, no block leaks, no two requests write the same slot, and nothing writes to
   a shared block.
 
 ## Limits
 
-- Greedy sampling, Qwen2 architecture, one GPU, no HTTP server.
+- Qwen2 architecture, one GPU. The server has no tools, stop strings or log probabilities.
 - The kernels need float16 and heads whose width is a multiple of 32. Anything else copies.
 - Prompt chunks still copy their blocks. Hundreds of queries share that copy, so it matters less.

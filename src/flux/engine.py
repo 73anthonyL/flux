@@ -40,6 +40,33 @@ class Engine:
         self.cache = cache
         self.scheduler = Scheduler(config, cache)
 
+    def step(self) -> tuple[StepRecord, list[Request]]:
+        """Plan and run one model step. Returns what happened and which requests finished."""
+        planning = time.perf_counter()
+        plan = self.scheduler.schedule()
+        planning = time.perf_counter() - planning
+        if not plan:
+            raise RuntimeError("scheduler planned nothing")
+
+        start = self.executor.now()
+        sampled = self.executor.run(plan, self.cache)
+        end = self.executor.now()
+
+        bookkeeping = time.perf_counter()
+        shape = step_shape(plan, self.cache.block_size)
+        finished = self.scheduler.complete(plan, sampled, end)
+        planning += time.perf_counter() - bookkeeping
+        record = StepRecord(
+            shape=shape,
+            start=start,
+            duration=end - start,
+            planning=planning,
+            running=len(self.scheduler.running),
+            waiting=len(self.scheduler.waiting),
+            free_blocks=self.cache.allocator.num_free,
+        )
+        return record, finished
+
     def run(
         self,
         requests: Iterable[Request],
@@ -56,33 +83,8 @@ class Engine:
             while arrivals and arrivals[0][0] <= self.executor.now():
                 self.scheduler.add(heapq.heappop(arrivals)[2])
 
-            planning = time.perf_counter()
-            plan = self.scheduler.schedule()
-            planning = time.perf_counter() - planning
-            if not plan:
-                if self.scheduler.has_work:
-                    raise RuntimeError("scheduler has work but planned nothing")
-                continue
-
-            start = self.executor.now()
-            sampled = self.executor.run(plan, self.cache)
-            end = self.executor.now()
-
-            bookkeeping = time.perf_counter()
-            shape = step_shape(plan, self.cache.block_size)
-            finished = self.scheduler.complete(plan, sampled, end)
-            planning += time.perf_counter() - bookkeeping
-            result.steps.append(
-                StepRecord(
-                    shape=shape,
-                    start=start,
-                    duration=end - start,
-                    planning=planning,
-                    running=len(self.scheduler.running),
-                    waiting=len(self.scheduler.waiting),
-                    free_blocks=self.cache.allocator.num_free,
-                )
-            )
+            record, finished = self.step()
+            result.steps.append(record)
             for request in finished:
                 result.requests.append(request)
                 follow_up = on_finish(request)

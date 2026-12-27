@@ -1,0 +1,353 @@
+"""An OpenAI-compatible HTTP server, using only the standard library for HTTP.
+
+    python -m flux.server --model /path/to/Qwen2.5-1.5B-Instruct
+
+One thread owns the engine and runs steps for as long as there is work. Each HTTP connection has
+a thread of its own, which submits a request and then waits for that request's tokens. Requests
+that arrive while others are running join the next step, so concurrent clients are batched
+together without knowing about each other.
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import queue
+import secrets
+import threading
+import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import torch
+from tokenizers import Tokenizer
+from tokenizers.decoders import DecodeStream
+
+from .engine import Engine
+from .executor import TorchExecutor
+from .kv_cache import KVCache
+from .model import Qwen2
+from .scheduler import Request, SchedulerConfig
+
+DEFAULT_SYSTEM = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."
+MAX_BODY_BYTES = 8 * 2**20
+
+
+class Stream:
+    """The tokens of one request, as they are produced."""
+
+    def __init__(self, request: Request) -> None:
+        self.request = request
+        self.sent = 0
+        self.events: queue.SimpleQueue[int | Exception | None] = queue.SimpleQueue()
+
+    def __iter__(self) -> Iterator[int]:
+        while (event := self.events.get()) is not None:
+            if isinstance(event, Exception):
+                raise event
+            yield event
+
+
+class Serving:
+    """Runs the engine on its own thread. The other methods may be called from any thread."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self.failure: Exception | None = None
+        self._ids = itertools.count()
+        self._inbox: queue.SimpleQueue[tuple[str, Stream | None]] = queue.SimpleQueue()
+        self._streams: dict[int, Stream] = {}
+        self._thread = threading.Thread(target=self._loop, name="engine", daemon=True)
+        self._thread.start()
+
+    def submit(self, prompt: list[int], max_new_tokens: int, **options: object) -> Stream:
+        request = Request(next(self._ids), prompt, max_new_tokens, **options)
+        stream = Stream(request)
+        self._inbox.put(("submit", stream))
+        return stream
+
+    def cancel(self, stream: Stream) -> None:
+        self._inbox.put(("cancel", stream))
+
+    def close(self) -> None:
+        self._inbox.put(("close", None))
+        self._thread.join()
+
+    def _loop(self) -> None:
+        scheduler = self.engine.scheduler
+        while True:
+            # Sleep only when there is nothing to run. Otherwise take what has arrived and go on.
+            while not scheduler.has_work or not self._inbox.empty():
+                action, stream = self._inbox.get()
+                if action == "close":
+                    return
+                self._handle(action, stream)
+            try:
+                _, finished = self.engine.step()
+            except Exception as error:  # the KV cache can no longer be trusted
+                self.failure = error
+                for stream in self._streams.values():
+                    stream.events.put(RuntimeError(f"the engine failed: {error}"))
+                self._refuse_everything()
+                return
+            for stream in self._streams.values():
+                request = stream.request
+                for token in request.tokens[len(request.prompt) + stream.sent :]:
+                    stream.events.put(token)
+                    stream.sent += 1
+            for request in finished:
+                self._streams.pop(request.id).events.put(None)
+
+    def _handle(self, action: str, stream: Stream) -> None:
+        request = stream.request
+        if action == "submit":
+            try:
+                self.engine.scheduler.add(request)
+                self._streams[request.id] = stream
+            except ValueError as error:
+                stream.events.put(error)
+        elif self._streams.pop(request.id, None):  # it may have finished in the meantime
+            self.engine.scheduler.cancel(request)
+
+    def _refuse_everything(self) -> None:
+        while True:
+            action, stream = self._inbox.get()
+            if action == "close":
+                return
+            if action == "submit":
+                stream.events.put(RuntimeError("the engine has stopped"))
+
+
+class HttpServer(ThreadingHTTPServer):
+    request_queue_size = 256  # the default of 5 refuses clients that arrive in a burst
+    daemon_threads = True
+
+
+class BadRequest(ValueError):
+    pass
+
+
+class Text:
+    """Turns chat messages into tokens and tokens back into text."""
+
+    def __init__(self, tokenizer: Tokenizer) -> None:
+        self.tokenizer = tokenizer
+        ends = map(tokenizer.token_to_id, ("<|im_end|>", "<|endoftext|>"))
+        self.stop_tokens = frozenset(t for t in ends if t is not None)
+
+    def chat_prompt(self, messages: object) -> list[int]:
+        """The ChatML format Qwen2.5 was trained on."""
+        if not isinstance(messages, list) or not messages:
+            raise BadRequest("messages must be a non-empty list")
+        for m in messages:
+            if not isinstance(m, dict) or m.get("role") not in ("system", "user", "assistant"):
+                raise BadRequest("each message needs a role: system, user or assistant")
+            if not isinstance(m.get("content"), str):
+                raise BadRequest("only text content is supported")
+        if messages[0]["role"] != "system":
+            messages = [{"role": "system", "content": DEFAULT_SYSTEM}, *messages]
+        turns = (f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in messages)
+        return self.encode("".join(turns) + "<|im_start|>assistant\n")
+
+    def encode(self, text: object) -> list[int]:
+        if not isinstance(text, str) or not text:
+            raise BadRequest("the prompt must be a non-empty string")
+        return self.tokenizer.encode(text, add_special_tokens=False).ids
+
+    def pieces(self, stream: Stream) -> Iterator[str]:
+        """Printable text as soon as it is complete. A character can span several tokens."""
+        decoder = DecodeStream(skip_special_tokens=True)
+        for token in stream:
+            if piece := decoder.step(self.tokenizer, token):
+                yield piece
+
+
+UNSUPPORTED = {"n": 1, "tools": None, "stop": None, "logprobs": None, "response_format": None}
+
+
+def make_handler(serving: Serving, text: Text, model_name: str) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        streaming = False
+
+        def do_GET(self) -> None:
+            if self.path == "/health":
+                ok = serving.failure is None
+                self.reply(200 if ok else 500, {"status": "ok" if ok else str(serving.failure)})
+            elif self.path == "/v1/models":
+                self.reply(200, {"object": "list", "data": [{"id": model_name, "object": "model"}]})
+            else:
+                self.fail(404, "not found")
+
+        def do_POST(self) -> None:
+            chat = self.path == "/v1/chat/completions"
+            if not chat and self.path != "/v1/completions":
+                return self.fail(404, "not found")
+            try:
+                body = self.read_body()
+                prompt = (
+                    text.chat_prompt(body.get("messages"))
+                    if chat
+                    else text.encode(body.get("prompt"))
+                )
+                limit = body.get("max_completion_tokens") or body.get("max_tokens") or 256
+                if not isinstance(limit, int) or limit < 1:
+                    raise BadRequest("max_tokens must be a positive integer")
+                sampling = self.sampling(body)
+            except BadRequest as error:
+                return self.fail(400, str(error))
+
+            stream = serving.submit(prompt, limit, stop_tokens=text.stop_tokens, **sampling)
+            pieces = text.pieces(stream)
+            try:
+                # Wait for the first piece before answering, so that errors get a proper status.
+                first = next(pieces, "")
+                pieces = itertools.chain([first], pieces)
+                if body.get("stream"):
+                    self.send_events(chat, stream, pieces)
+                else:
+                    self.send_whole(chat, stream, "".join(pieces))
+            except ConnectionError:
+                serving.cancel(stream)
+            except ValueError as error:
+                self.fail(400, str(error))
+            except RuntimeError as error:
+                if not self.streaming:  # otherwise the missing [DONE] tells the client
+                    self.fail(500, str(error))
+
+        def read_body(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 < length <= MAX_BODY_BYTES:
+                raise BadRequest("missing or oversized body")
+            try:
+                body = json.loads(self.rfile.read(length))
+            except ValueError as error:
+                raise BadRequest("the body is not valid JSON") from error
+            if not isinstance(body, dict):
+                raise BadRequest("the body must be a JSON object")
+            for name, allowed in UNSUPPORTED.items():
+                if body.get(name) not in (None, False, allowed):
+                    raise BadRequest(f"{name} is not supported")
+            return body
+
+        def sampling(self, body: dict) -> dict:
+            """Greedy unless a temperature is given, unlike OpenAI, whose default is 1."""
+
+            def number(name: str, default: float, low: float, high: float) -> float:
+                value = default if body.get(name) is None else body[name]
+                if not isinstance(value, int | float) or not low <= value <= high:
+                    raise BadRequest(f"{name} must be between {low} and {high}")
+                return value
+
+            seed = body.get("seed")
+            return {
+                "temperature": number("temperature", 0.0, 0, 2),
+                "top_p": number("top_p", 1.0, 0, 1),
+                "seed": secrets.randbits(32) if seed is None else seed,
+            }
+
+        def envelope(self, chat: bool, stream: Stream, choice: dict, chunk: bool) -> dict:
+            kind = "chat.completion" if chat else "text_completion"
+            return {
+                "id": f"flux-{stream.request.id}",
+                "object": kind + (".chunk" if chat and chunk else ""),
+                "created": int(time.time()),
+                "model": model_name,
+                "choices": [{"index": 0, "finish_reason": None} | choice],
+            }
+
+        def why_finished(self, stream: Stream) -> dict:
+            request = stream.request
+            stopped = request.tokens[-1] in request.stop_tokens
+            return {"finish_reason": "stop" if stopped else "length"}
+
+        def send_whole(self, chat: bool, stream: Stream, content: str) -> None:
+            message = {"message": {"role": "assistant", "content": content}}
+            choice = (message if chat else {"text": content}) | self.why_finished(stream)
+            request = stream.request
+            made = len(request.output)
+            usage = {
+                "prompt_tokens": len(request.prompt),
+                "completion_tokens": made,
+                "total_tokens": len(request.prompt) + made,
+                "prompt_tokens_details": {"cached_tokens": request.cached_tokens},
+            }
+            self.reply(200, self.envelope(chat, stream, choice, chunk=False) | {"usage": usage})
+
+        def send_events(self, chat: bool, stream: Stream, pieces: Iterator[str]) -> None:
+            self.streaming = True
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+
+            def send(choice: dict) -> None:
+                event = self.envelope(chat, stream, choice, chunk=True)
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+
+            if chat:
+                send({"delta": {"role": "assistant", "content": ""}})
+            for piece in pieces:
+                send({"delta": {"content": piece}} if chat else {"text": piece})
+            send(({"delta": {}} if chat else {"text": ""}) | self.why_finished(stream))
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def reply(self, status: int, body: dict) -> None:
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def fail(self, status: int, message: str) -> None:
+            self.reply(status, {"error": {"message": message, "type": "invalid_request_error"}})
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    return Handler
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--model", type=Path, required=True, help="a Qwen2.5 snapshot directory")
+    parser.add_argument("--device", default=None, help="cuda, mps or cpu; found if left out")
+    parser.add_argument("--kv-gb", type=float, default=2.0)
+    parser.add_argument("--max-running", type=int, default=64)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+
+    device = args.device or (
+        "cuda"
+        if torch.cuda.is_available()
+        else "mps"
+        if torch.backends.mps.is_available()
+        else "cpu"
+    )
+    dtype = torch.float32 if device == "cpu" else torch.float16
+    model = Qwen2.load(args.model, device, dtype)
+    block = 16
+    blocks = TorchExecutor.blocks_that_fit(
+        model.config, block, int(args.kv_gb * 1e9), dtype.itemsize
+    )
+    engine = Engine(
+        TorchExecutor(model, blocks, block),
+        KVCache(blocks, block),
+        SchedulerConfig(max_running=args.max_running),
+    )
+    text = Text(Tokenizer.from_file(str(args.model / "tokenizer.json")))
+    handler = make_handler(Serving(engine), text, args.model.name)
+    server = HttpServer((args.host, args.port), handler)
+    attention = type(engine.executor.decode_attention).__name__
+    print(f"http://{args.host}:{args.port}/v1 on {device}, {attention}, {blocks * block} KV tokens")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

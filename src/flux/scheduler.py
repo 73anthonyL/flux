@@ -33,7 +33,10 @@ class Request:
     prompt: list[int]
     max_new_tokens: int
     arrival: float = 0.0
-    stop_token: int | None = None
+    stop_tokens: frozenset[int] = frozenset()
+    temperature: float = 0.0
+    top_p: float = 1.0
+    seed: int = 0
     session: int | None = None
 
     tokens: list[int] = field(init=False)
@@ -110,6 +113,15 @@ class Scheduler:
         if self.cache.blocks_for(longest) > self.cache.allocator.num_blocks:
             raise ValueError(f"request {request.id} can never fit in the KV cache")
         self.waiting.append(request)
+
+    def cancel(self, request: Request) -> None:
+        """Forget a request between steps, for example because its client went away."""
+        if request in self.running:
+            self.running.remove(request)
+            self.cache.release(request.id)
+        else:
+            self.waiting.remove(request)
+            self.cache.forget(request.id)
 
     def schedule(self) -> list[Chunk]:
         if self.config.policy is Policy.CHUNKED:
@@ -205,7 +217,7 @@ class Scheduler:
             token = sampled[request.id]
             request.tokens.append(token)
             request.token_times.append(now)
-            if len(request.output) >= request.max_new_tokens or token == request.stop_token:
+            if len(request.output) >= request.max_new_tokens or token in request.stop_tokens:
                 request.finished_at = now
                 self.running.remove(request)
                 self.cache.release(request.id)

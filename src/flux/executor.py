@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import time
 from typing import Protocol
 
@@ -12,7 +13,7 @@ from .cost_model import CostModel, StepShape
 from .kv_cache import KVCache
 from .model import Batch, DecodeGroup, KVPool, PromptChunk, Qwen2
 from .paged_attention import DecodeAttention, best_attention
-from .scheduler import Chunk
+from .scheduler import Chunk, Request
 
 
 def split(plan: list[Chunk]) -> tuple[list[Chunk], list[Chunk]]:
@@ -60,6 +61,31 @@ class SimExecutor:
 
     def wait_until(self, when: float) -> None:
         self.clock = max(self.clock, when)
+
+
+def choose(logits: torch.Tensor, requests: list[Request]) -> torch.Tensor:
+    """The next token of each request, one row of logits each.
+
+    Temperature 0 takes the likeliest token. Otherwise the token is drawn from the smallest set
+    of likeliest tokens whose probability reaches top_p. The random number depends only on the
+    request's seed and the position, so neither batching nor preemption changes an output.
+    """
+    greedy = logits.argmax(-1)
+    if not any(r.temperature for r in requests):
+        return greedy
+
+    def column(values: list[float]) -> torch.Tensor:
+        return torch.tensor(values, dtype=torch.float32, device=logits.device)[:, None]
+
+    temperature = column([r.temperature for r in requests])
+    scaled = logits.float() / torch.where(temperature > 0, temperature, 1.0)
+    p, tokens = scaled.softmax(-1).sort(-1, descending=True)
+    before = p.cumsum(-1) - p  # probability of everything likelier
+    kept = p * (before < column([r.top_p for r in requests]))
+    draws = column([random.Random(f"{r.seed}:{len(r.tokens)}").random() for r in requests])
+    reached = kept.cumsum(-1) > draws * kept.sum(-1, keepdim=True)
+    drawn = tokens.gather(-1, reached.int().argmax(-1, keepdim=True))
+    return torch.where(temperature > 0, drawn, greedy[:, None])[:, 0]
 
 
 class TorchExecutor:
@@ -134,13 +160,14 @@ class TorchExecutor:
 
     def run(self, plan: list[Chunk], cache: KVCache) -> dict[int, int]:
         logits = self.model.forward(self.build(plan, cache), self.pool, self.decode_attention)
-        # .tolist() waits for the device, so the step's time includes all of its work.
-        chosen = logits.argmax(-1).tolist()
         singles, chunks = split(plan)
-        sampled = [c.request.id for c in singles + chunks if c.samples]
+        sampled = [c.request for c in singles + chunks if c.samples]
         if not sampled:
             self.sync()
-        return dict(zip(sampled, chosen, strict=True))
+            return {}
+        # .tolist() waits for the device, so the step's time includes all of its work.
+        chosen = choose(logits, sampled).tolist()
+        return {r.id: token for r, token in zip(sampled, chosen, strict=True)}
 
     def sync(self) -> None:
         if self.model.device.type == "cuda":

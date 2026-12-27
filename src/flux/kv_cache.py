@@ -199,4 +199,8 @@ class KVCache:
             self.allocator.release(block)
         del self._published[request_id]
         if forget:
-            self._keys.pop(request_id, None)
+            self.forget(request_id)
+
+    def forget(self, request_id: int) -> None:
+        """Drop the hashes of a request that holds no blocks and will not come back."""
+        self._keys.pop(request_id, None)

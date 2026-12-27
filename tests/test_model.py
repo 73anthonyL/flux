@@ -9,7 +9,7 @@ import torch
 
 from flux.config import ModelConfig
 from flux.engine import Engine
-from flux.executor import TorchExecutor
+from flux.executor import TorchExecutor, choose
 from flux.kv_cache import KVCache
 from flux.model import Qwen2
 from flux.paged_attention import GatherAttention, MetalAttention
@@ -121,6 +121,34 @@ def test_batched_output_equals_one_at_a_time(tiny, policy, num_blocks, prefix_ca
         assert run.preemptions > 0, "this case is meant to exercise preemption"
     if prefix_caching and policy is Policy.CHUNKED:
         assert sum(r.cached_tokens for r in run.requests) > 0
+
+
+def test_sampling_follows_the_requested_distribution():
+    logits = torch.tensor([2.0, 1.0, 0.0, -1.0, 0.5])
+    draws = 20_000
+    for temperature, top_p in ((1.0, 1.0), (0.5, 1.0), (1.0, 0.8), (2.0, 0.0)):
+        requests = [
+            Request(i, [0], 1, temperature=temperature, top_p=top_p, seed=i) for i in range(draws)
+        ]
+        counts = choose(logits.expand(draws, -1), requests).bincount(minlength=5) / draws
+        p = (logits / temperature).softmax(-1)
+        likelier = (p[None] * (p[None] > p[:, None])).sum(-1)
+        expected = p * ((likelier < top_p) | (likelier == 0))  # the likeliest is always kept
+        torch.testing.assert_close(counts, expected / expected.sum(), atol=0.015, rtol=0)
+
+
+def test_sampled_outputs_do_not_depend_on_batching_or_preemption(tiny):
+    def requests():
+        settings = [{}, {"temperature": 1.0, "seed": 3}, {"temperature": 0.7, "top_p": 0.5}]
+        return [Request(i, t, 16, **settings[i % 3]) for i, t in enumerate(prompts(12))]
+
+    alone = {}
+    for r in requests():
+        alone |= {r.id: engine(tiny[1]).run([r]).requests[0].output}
+    crowded = engine(tiny[1], num_blocks=40, prefix_caching=False, admission_reserve=0.0)
+    run = crowded.run(requests())
+    assert run.preemptions > 0
+    assert {r.id: r.output for r in run.requests} == alone
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs Metal")

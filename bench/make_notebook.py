@@ -87,6 +87,28 @@ ABLATION = """for name, flags in {
 HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 --new-tokens 128 "
    f"--kv-tokens 65536 --out results/t4_vs_hf.json", check=False)"""
 
+SERVER = """import json, time, urllib.request
+server = subprocess.Popen([sys.executable, "-m", "flux.server", "--model", MODEL])
+def ask(question):
+    body = {"messages": [{"role": "user", "content": question}], "max_tokens": 120}
+    url = "http://127.0.0.1:8000/v1/chat/completions"
+    reply = json.load(urllib.request.urlopen(url, json.dumps(body).encode(), timeout=120))
+    return {"question": question, "answer": reply["choices"][0]["message"]["content"]}
+try:
+    for _ in range(120):
+        try:
+            urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5)
+            break
+        except OSError:
+            time.sleep(1)
+    answers = [ask(q) for q in ("Why is the sky blue?", "Write a haiku about GPUs.",
+                                "What is 17 * 23? Think step by step.")]
+    print(json.dumps(answers, indent=1, ensure_ascii=False))
+    Path("results/t4_server_answers.json").write_text(json.dumps(answers, indent=1))
+finally:
+    server.terminate()
+    server.wait()"""
+
 VLLM = """sh("pip install -q uv && uv venv -q /kaggle/temp/vllm --python 3.12")
 sh("uv pip install -q -p /kaggle/temp/vllm vllm==0.36.0 --torch-backend=auto")
 VPY = "/kaggle/temp/vllm/bin/python"
@@ -146,7 +168,7 @@ def main() -> None:
         body = textwrap.indent(source, "    ")
         return f"import traceback\ntry:\n{body}\nexcept Exception:\n    traceback.print_exc()"
 
-    measurements = [CALIBRATE, FLUX, ABLATION, HUGGING_FACE, VLLM, PATCH]
+    measurements = [CALIBRATE, SERVER, FLUX, ABLATION, HUGGING_FACE, VLLM, PATCH]
     code = [SETUP, MODEL, TESTS, *map(survives, measurements), COLLECT]
     notebook = {
         "nbformat": 4,
