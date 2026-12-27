@@ -25,11 +25,13 @@ import torch
 from tokenizers import Tokenizer
 from tokenizers.decoders import DecodeStream
 
+from .constrain import Guide, Rules, Vocabulary, token_bytes
 from .engine import Engine
 from .executor import TorchExecutor
-from .grammar import Grammar, Guide, Rules, Unsupported, Vocabulary, token_bytes
+from .grammar import Grammar
 from .kv_cache import KVCache
 from .model import Qwen2
+from .patterns import Unsupported
 from .scheduler import Request, SchedulerConfig
 
 DEFAULT_SYSTEM = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."
@@ -167,7 +169,7 @@ class Text:
 class Formats:
     """Compiles the schemas that clients ask for and keeps the latest ones."""
 
-    KEEP = 8  # with at most 60 MB of GPU memory each for Qwen2.5
+    KEEP = 8  # with at most 70 MB of GPU memory each for Qwen2.5
 
     def __init__(self, text: Text, vocab_size: int, device: torch.device) -> None:
         tokens = token_bytes(text.tokenizer, vocab_size)

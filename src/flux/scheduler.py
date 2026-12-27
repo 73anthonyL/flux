@@ -26,7 +26,7 @@ from .kv_cache import KVCache
 from .speculation import guess
 
 if TYPE_CHECKING:
-    from .grammar import Guide
+    from .constrain import Guide
 
 PENDING = -1
 """Stands for a token that a launched step will produce."""

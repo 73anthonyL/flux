@@ -19,42 +19,46 @@ from __future__ import annotations
 import json
 import random
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
-from itertools import accumulate
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 import numpy as np
-import torch
-from torch import Tensor
 
 from . import patterns
 from .patterns import Unsupported
+from .schemas import (
+    KEYWORDS,
+    RESTRICTING,
+    count,
+    exclusive,
+    has_type,
+    implied_types,
+    limits,
+    merged,
+    target,
+)
 
 if TYPE_CHECKING:
-    from tokenizers import Tokenizer
+    pass
 
-RESTRICTING = {
-    "$dynamicRef", "$recursiveRef", "$ref", "additionalItems", "additionalProperties", "allOf",
-    "anyOf", "const", "contains", "dependencies", "dependentRequired", "dependentSchemas",
-    "else", "enum", "exclusiveMaximum", "exclusiveMinimum", "format", "if", "items",
-    "maxContains", "maximum", "maxItems", "maxLength", "maxProperties", "minContains",
-    "minimum", "minItems", "minLength", "minProperties", "multipleOf", "not", "oneOf",
-    "pattern", "patternProperties", "prefixItems", "properties", "propertyNames", "required",
-    "then", "type", "unevaluatedItems", "unevaluatedProperties", "uniqueItems",
-}  # fmt: skip
-"""The keywords that JSON Schema uses to restrict values. All others are notes for people."""
-
-MAX_STATES = 20_000
+MAX_STATES = 32_000
 ANY_DEPTH = 2
 """Where a schema allows any value, nesting stops here. Without a limit it would take a stack."""
 REF_DEPTH = 3
 """How often a schema that contains itself may be opened inside itself."""
 
 
-AT_ONCE = 32
-"""States worked out together. Each takes a few MB on the way for Qwen2.5."""
 DEAD = 32_767
 """The distance to the end from where no end can be reached. It fits 16 bits."""
+
+
+LENGTHS = (None, 1000, 250)
+"""If a schema with a large `maxLength` needs too many states, strings with a limit are written with
+at most this many characters. They are still valid."""
+
+
+class TooLarge(Unsupported):
+    """The automaton would need more than MAX_STATES."""
 
 
 class TooDeep(Unsupported):
@@ -86,7 +90,8 @@ class Builder:
     Each method starts at a state, adds what may be read from there, and returns the state after it.
     """
 
-    def __init__(self, root: object) -> None:
+    def __init__(self, root: object, longest: int | None = None) -> None:
+        self.longest = longest  # characters in a string that has a limit
         self.root = root
         self.edges: list[list[tuple[int, int]]] = []  # state -> (bytes, next state)
         self.jumps: list[list[int]] = []  # state -> states reached without reading anything
@@ -94,7 +99,7 @@ class Builder:
 
     def state(self) -> int:
         if len(self.edges) >= MAX_STATES:
-            raise Unsupported("the schema is too large")
+            raise TooLarge("the schema is too large")
         self.edges.append([])
         self.jumps.append([])
         return len(self.edges) - 1
@@ -163,7 +168,7 @@ class Builder:
     def characters(self, at: int, allowed: Iterable[int], all_wide: bool) -> int:
         """One character of a set, or if `all_wide` also any character beyond ASCII."""
         after = self.state()
-        quoted = [c for c in allowed if c in b'"\\']
+        quoted = [c for c in allowed if chr(c) in '"\\']
         wide = [] if all_wide else [c for c in allowed if c >= 0x80 and not 0xD800 <= c < 0xE000]
         plain = one_of(c for c in allowed if 0x20 <= c < 0x80 and c not in quoted)
         if not (plain or quoted or wide or all_wide):
@@ -264,8 +269,10 @@ class Builder:
         if "allOf" in rest:
             return self.value(at, merged([*rest.pop("allOf"), rest]))
         if "oneOf" in rest:
-            check_exclusive(rest["oneOf"])
-            rest["anyOf"] = rest.pop("oneOf")
+            ways = rest.pop("oneOf")
+            if "anyOf" in rest:
+                raise Unsupported("anyOf next to oneOf")
+            return self.any_value(at, exclusive([merged([w, rest]) for w in ways], self.root))
         if "enum" in rest or "const" in rest:
             return self.choices(at, rest)
         if "anyOf" in rest:
@@ -308,19 +315,12 @@ class Builder:
 
     def reference(self, at: int, schema: dict) -> int:
         name = schema.pop("$ref")
-        if not isinstance(name, str) or not name.startswith("#"):
-            raise Unsupported("$ref to another document")
         if self.open_refs.count(name) >= REF_DEPTH:
             raise TooDeep("a schema that always contains itself")
-        target = self.root
-        for part in name.removeprefix("#").split("/")[1:]:
-            part = part.replace("~1", "/").replace("~0", "~")
-            if not isinstance(target, dict) or part not in target:
-                raise Unsupported(f"$ref to {name}, which does not exist")
-            target = target[part]
+        found = target(name, self.root)
         self.open_refs.append(name)
         try:
-            return self.value(at, merged([target, schema]) if schema else target)
+            return self.value(at, merged([found, schema]) if schema else found)
         finally:
             self.open_refs.pop()
 
@@ -343,16 +343,52 @@ class Builder:
 
     def string_schema(self, at: int, schema: dict) -> int:
         low, high = count(schema, "minLength") or 0, count(schema, "maxLength")
+        if high is not None and self.longest is not None:
+            high = min(high, max(low, self.longest))
         pattern, name = schema.get("pattern"), schema.get("format")
         if name in patterns.REFUSED_FORMATS or (pattern is not None and name in patterns.FORMATS):
             raise Unsupported(f"format {name}")
         pattern = patterns.FORMATS.get(name, pattern)
         if pattern is None:
             return self.string(at, low, high)
+        at, inside = self.text(at, '"'), lambda b, at: patterns.matching(b, at, pattern)
         shortest, longest = patterns.lengths(pattern)
         if shortest < low or (high is not None and (longest is None or longest > high)):
-            raise Unsupported("a pattern that does not respect the length next to it")
-        return self.text(patterns.matching(self, self.text(at, '"'), pattern), '"')
+            return self.text(self.counted(at, inside, low, high), '"')
+        return self.text(inside(self, at), '"')
+
+    def counted(
+        self, at: int, inside: Callable[[Builder, int], int], low: int, high: int | None
+    ) -> int:
+        """The inside of a string, limited to a number of characters.
+
+        Its own automaton runs next to a counter, so a state here is a pair of the two.
+        """
+        part = Builder(self.root)
+        start = part.state()
+        table, distance = determinize(part, start, inside(part, start))
+        most = low if high is None else high  # from there on, counting makes no difference
+        after = self.state()
+        places = {(1, 0, False): at}  # state, characters, whether the last byte was a backslash
+        todo = list(places)
+        while todo:
+            state, characters, escaped = place = todo.pop()
+            if distance[state] == 0 and characters >= low:
+                self.jumps[places[place]].append(after)
+            steps: dict[tuple[int, int, bool], int] = {}
+            for byte in np.nonzero(table[state])[0].tolist():
+                begins = not escaped and not 0x80 <= byte < 0xC0
+                if begins and characters == most and high is not None:
+                    continue
+                count = min(characters + begins, most)
+                step = int(table[state, byte]), count, not escaped and byte == ord("\\")
+                steps[step] = steps.get(step, 0) | 1 << byte
+            for step, allowed in steps.items():
+                if step not in places:
+                    places[step] = self.state()
+                    todo.append(step)
+                self.edges[places[place]].append((allowed, places[step]))
+        return after
 
     def integer_schema(self, at: int, schema: dict) -> int:
         low, high = limits(schema)
@@ -430,114 +466,26 @@ class Builder:
         return self.fields(at, fields)
 
 
-KEYWORDS = {
-    "string": {"minLength", "maxLength", "pattern", "format"},
-    "array": {"items", "minItems", "maxItems", "additionalItems"},
-    "object": {
-        "properties",
-        "required",
-        "additionalProperties",
-        "patternProperties",
-        "minProperties",
-        "maxProperties",
-    },
-    "number": {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"},
-}
-
-
 def json_text(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
-
-
-def count(schema: dict, name: str) -> int | None:
-    value = schema.get(name)
-    if value is not None and (value != int(value) or value < 0):
-        raise Unsupported(f"{name} {value}")
-    return None if value is None else int(value)
-
-
-def limits(schema: dict) -> tuple[int | None, int | None]:
-    """The smallest and the largest integer allowed."""
-    found = {}
-    for name in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
-        value = schema.get(name)
-        if value is not None and (isinstance(value, bool) or value != int(value)):
-            raise Unsupported(f"{name} {value}")
-        found[name] = value if value is None else int(value)
-    lows = [found["minimum"], None if (x := found["exclusiveMinimum"]) is None else x + 1]
-    highs = [found["maximum"], None if (x := found["exclusiveMaximum"]) is None else x - 1]
-    low = max((x for x in lows if x is not None), default=None)
-    high = min((x for x in highs if x is not None), default=None)
-    if low is not None and high is not None and low > high:
-        raise Unsupported("a minimum is above its maximum")
-    return low, high
-
-
-def merged(schemas: list[object]) -> dict:
-    """One schema for all of `allOf`, if its parts do not interfere with each other."""
-    result: dict = {}
-    for schema in schemas:
-        if schema is True:
-            continue
-        if not isinstance(schema, dict):
-            raise Unsupported("a part of the schema allows nothing")
-        for word, value in schema.items():
-            if word not in RESTRICTING or result.get(word) == value:
-                continue
-            if word not in result:
-                result[word] = value
-            elif word == "required":
-                result[word] = [*result[word], *value]
-            elif word == "properties" and not set(value) & set(result[word]):
-                result[word] = result[word] | value
-            else:
-                raise Unsupported(f"allOf with {word} twice")
-    # It speaks about the properties next to it, so it must not see those of another part.
-    owners = [s for s in schemas if s is not True and "additionalProperties" in s]
-    if any(result.get("properties") != s.get("properties") for s in owners):
-        raise Unsupported("additionalProperties in one part of a schema")
-    return result
-
-
-def check_exclusive(ways: list[object]) -> None:
-    """oneOf forbids values that fit two of its parts. Parts of different types share none."""
-    seen: set[str] = set()
-    for way in ways:
-        kinds = way.get("type") if isinstance(way, dict) else None
-        if kinds is None and len(ways) > 1:
-            raise Unsupported("oneOf with parts that may overlap")
-        kinds = {kinds} if isinstance(kinds, str) else set(kinds or [])
-        kinds = {"number" if kind == "integer" else kind for kind in kinds}
-        if kinds & seen:
-            raise Unsupported("oneOf with parts that may overlap")
-        seen |= kinds
-
-
-def implied_types(schema: dict) -> list[str]:
-    """`properties` without `type: object` only restricts objects. Writing one is always valid."""
-    kinds = [kind for kind, words in KEYWORDS.items() if words & set(schema)]
-    if not kinds:
-        raise Unsupported(", ".join(sorted(schema)) or "an empty schema")
-    return kinds[:1]
-
-
-def has_type(value: object, kind: str) -> bool:
-    if kind == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if kind == "number":
-        return isinstance(value, int | float) and not isinstance(value, bool)
-    python = {"string": str, "boolean": bool, "null": type(None), "object": dict, "array": list}
-    return kind in python and isinstance(value, python[kind])
 
 
 class Grammar:
     """An automaton that is in exactly one state. State 0 is the dead end, and 1 is the start."""
 
     def __init__(self, schema: object) -> None:
-        builder = Builder(schema)
-        start = builder.state()
-        final = builder.value(start, schema)
-        self.table, self.distance = determinize(builder, start, final)
+        for longest in LENGTHS:
+            try:
+                builder = Builder(schema, longest)
+                start = builder.state()
+                final = builder.value(start, schema)
+                self.table, self.distance = determinize(builder, start, final)
+                break
+            except RecursionError as error:
+                raise Unsupported("a schema that nests too deeply") from error
+            except TooLarge:
+                if longest == LENGTHS[-1] or '"maxLength"' not in json.dumps(schema):
+                    raise
         self.accepting = self.distance == 0
 
     def walk(self, state: int, data: bytes) -> int:
@@ -611,7 +559,7 @@ def determinize(builder: Builder, start: int, final: int) -> tuple[np.ndarray, n
                 reached = closure(targets)
                 if reached not in ids:
                     if len(ids) >= MAX_STATES:
-                        raise Unsupported("the schema is too large")
+                        raise TooLarge("the schema is too large")
                     ids[reached] = len(ids)
                     rows.append(row)
                     before.append([])
@@ -633,172 +581,3 @@ def determinize(builder: Builder, start: int, final: int) -> tuple[np.ndarray, n
         raise Unsupported("a schema that no value fits")
     table = np.stack(rows)
     return np.where(distance[table] < DEAD, table, 0), distance
-
-
-class Vocabulary:
-    """The bytes of every token, laid out so that a GPU can test all tokens at once."""
-
-    LONGEST = 32
-    """Longer tokens are never allowed. In Qwen2.5 these are mostly long runs of spaces."""
-
-    def __init__(
-        self,
-        tokens: Sequence[bytes | None],
-        stop_tokens: Iterable[int],
-        encode: Callable[[str], list[int]],
-        device: torch.device,
-    ) -> None:
-        self.tokens, self.encode, self.device = tokens, encode, device
-        self.stop_tokens = torch.tensor(sorted(stop_tokens), device=device)
-        usable = [i for i, t in enumerate(tokens) if t and len(t) <= self.LONGEST]
-        usable.sort(key=lambda i: -len(tokens[i]))
-        lengths = np.array([len(tokens[i]) for i in usable])
-        self.order = torch.tensor(usable, device=device)
-        self.nothing = torch.zeros(len(tokens), dtype=torch.int16, device=device)
-        # columns[c] holds byte c of every token that has one. Those come first in the order.
-        self.columns = [
-            torch.tensor([tokens[i][c] for i in usable[:n]], device=device)
-            for c in range(self.LONGEST)
-            if (n := int((lengths > c).sum()))
-        ]
-
-    def after(self, places: Sequence[tuple[Rules, int]]) -> Tensor:
-        """For each state and each token, the fewest bytes that are still missing after it, or
-        DEAD. All states are worked out together, also those of different grammars."""
-        tables = {rules: rules.on_device() for rules, _ in places}
-        ends = accumulate(len(table) for table, _ in tables.values())
-        starts = dict(zip(tables, [0, *ends], strict=False))
-        table, distance = (torch.cat(parts) for parts in zip(*tables.values(), strict=True))
-        start = torch.tensor([[starts[rules]] for rules, _ in places], device=self.device)
-        states = torch.tensor([[state] for _, state in places], device=self.device)
-        ended = distance[start + states] == 0
-        states = states.repeat(1, len(self.order))
-        for column in self.columns:
-            n = len(column)
-            states[:, :n] = table[start + states[:, :n], column].long()
-        shape = len(places), len(self.tokens)
-        missing = torch.full(shape, DEAD, dtype=torch.int16, device=self.device)
-        missing[:, self.order] = distance[start + states]
-        missing[:, self.stop_tokens] = torch.where(ended, 0, DEAD).short()
-        return missing
-
-
-def token_bytes(tokenizer: Tokenizer, size: int) -> list[bytes | None]:
-    """The bytes of each token of a GPT-2 style tokenizer, and None for special ones.
-
-    Such a tokenizer writes every byte as one printable character: itself if it is one, or else
-    the next unused character from 256 on.
-    """
-    printable = [*range(0x21, 0x7F), *range(0xA1, 0xAD), *range(0xAE, 0x100)]
-    others = [b for b in range(256) if b not in printable]
-    byte = {chr(b): b for b in printable} | {chr(256 + i): b for i, b in enumerate(others)}
-    result: list[bytes | None] = [None] * size
-    special = {i for i, token in tokenizer.get_added_tokens_decoder().items() if token.special}
-    for text, i in tokenizer.get_vocab(with_added_tokens=False).items():
-        if i not in special:
-            result[i] = bytes(byte[c] for c in text)
-    return result
-
-
-class Rules:
-    """A grammar for one vocabulary, with what was worked out for the states visited so far."""
-
-    KEEP = 128  # states, of 300 kB each for Qwen2.5
-
-    def __init__(self, grammar: Grammar, vocabulary: Vocabulary) -> None:
-        self.grammar, self.vocabulary = grammar, vocabulary
-        self.tables: tuple[Tensor, Tensor] | None = None
-        self.missing: dict[int, Tensor] = {}
-        self.proposals: dict[int, tuple[int, ...]] = {}
-
-    def on_device(self) -> tuple[Tensor, Tensor]:
-        """The automaton. Only the thread that runs the model may call this."""
-        if self.tables is None:
-            device = self.vocabulary.device
-            distance = torch.tensor(self.grammar.distance, dtype=torch.int16, device=device)
-            self.tables = torch.tensor(self.grammar.table, device=device), distance
-        return self.tables
-
-    def advance(self, state: int, token: int) -> int:
-        """The next state, or 0 if the token may not follow. Nothing follows a stop token."""
-        data = self.vocabulary.tokens[token]
-        return self.grammar.walk(state, data) if data else 0
-
-    def keep(self, state: int, missing: Tensor) -> None:
-        if len(self.missing) >= self.KEEP:
-            self.missing.pop(next(iter(self.missing)))
-        self.missing[state] = missing
-
-    def propose(self, state: int) -> tuple[int, ...]:
-        """The tokens of the text that must come next, cut as the tokenizer would cut them. The
-        model may prefer to cut it differently, which is why these are only guesses."""
-        if state not in self.proposals:
-            forced = self.grammar.forced(state).decode(errors="ignore")
-            self.proposals[state] = tuple(self.vocabulary.encode(forced)) if forced else ()
-        return self.proposals[state]
-
-
-Place = tuple[Rules, int, int]
-"""The rules of an output, its state, and for how many tokens it still has room."""
-
-
-def allowed(places: Sequence[Place | None]) -> Tensor:
-    """Which tokens may come next at each place, [places, vocabulary]. None allows everything.
-
-    After an allowed token the rest still fits, because every byte is also a token by itself. The
-    output is therefore complete even where it reaches its limit. If the limit was too low for
-    that from the start, it is ignored here.
-    """
-    guided = [(rules, state) for rules, state, _ in filter(None, places)]
-    vocabulary = guided[0][0].vocabulary
-    found = {(rules, state): rules.missing.get(state) for rules, state in guided}
-    new = [place for place, missing in found.items() if missing is None]
-    for i in range(0, len(new), AT_ONCE):
-        part = new[i : i + AT_ONCE]
-        for (rules, state), missing in zip(part, vocabulary.after(part), strict=True):
-            found[rules, state] = missing.clone()  # else it would hold on to the whole part
-            rules.keep(state, found[rules, state])
-    rows, limits = [], []
-    for place in places:
-        if place is None:
-            rows.append(vocabulary.nothing)
-            limits.append(DEAD)
-        else:
-            rules, state, room = place
-            rows.append(found[rules, state])
-            limits.append(min(room, DEAD) if rules.grammar.distance[state] <= room else DEAD)
-    limit = torch.tensor(limits, dtype=torch.int16, device=vocabulary.device)
-    return torch.stack(rows) < limit[:, None]
-
-
-class Guide:
-    """Follows the output of one request through the rules, which other requests may share."""
-
-    def __init__(self, rules: Rules, prompt_tokens: int) -> None:
-        self.rules, self.prompt_tokens = rules, prompt_tokens
-        self.states = [1]  # after each token of the output so far
-
-    def after(self, tokens: Sequence[int]) -> int:
-        """The state after all tokens of the request."""
-        for token in tokens[self.prompt_tokens + len(self.states) - 1 :]:
-            self.states.append(self.rules.advance(self.states[-1], token))
-        return self.states[-1]
-
-    def places(self, tokens: Sequence[int], draft: Sequence[int], room: int) -> list[Place]:
-        """Where the output is, and where it would be after each guess."""
-        states = [self.after(tokens)]
-        for token in draft:
-            states.append(self.rules.advance(states[-1], token))
-        return [(self.rules, state, room - i) for i, state in enumerate(states)]
-
-    def propose(self, tokens: Sequence[int]) -> tuple[int, ...]:
-        return self.rules.propose(self.after(tokens))
-
-    def fitting(self, tokens: Sequence[int], draft: tuple[int, ...]) -> tuple[int, ...]:
-        """The guesses before the first one that breaks the rules."""
-        state = self.after(tokens)
-        for i, token in enumerate(draft):
-            state = self.rules.advance(state, token)
-            if not state:
-                return draft[:i]
-        return draft

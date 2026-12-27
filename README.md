@@ -199,23 +199,33 @@ benchmark now judges every split again in float32, and the next run will show it
 
 `response_format` with a JSON schema makes the answer a program can rely on. The schema becomes an
 automaton over bytes ([`grammar.py`](src/flux/grammar.py)), and before each token is chosen, every
-token that would leave it is ruled out on the GPU.
+token that would leave it is ruled out on the GPU ([`constrain.py`](src/flux/constrain.py)).
+
+**It supports 82% of real schemas**, 2,331 of the 2,855 in the test split of
+[JSONSchemaBench](https://arxiv.org/abs/2501.10868), which come from GitHub, Kubernetes and other
+sources. For each one the automaton wrote three random texts, and the `jsonschema` package accepted
+every one of them ([`structured.py`](bench/structured.py)). flux was developed on the validation
+split. The first run on the test split supported 2,330 and crashed on one, a pattern with Cyrillic
+letters.
+Support ranges from 97% for simple function calls to 18% for the largest files from GitHub. Two in
+five refusals are schemas that would need more than 32,000 states.
 
 - **Complete even at the length limit.** The automaton knows how many bytes are still missing from
   each state. A token that leaves too little room for the rest is ruled out as well, so
   `max_tokens` never cuts an answer in half. Only a limit below the shortest possible answer can.
 - **Refused, not ignored.** A schema with a part that cannot be guaranteed, such as `uniqueItems`,
-  gets an error that names it. Dropping the keyword would let wrong answers through.
+  gets an error that names it. Dropping the keyword would let wrong answers through. `oneOf` works
+  only if flux can prove that no answer it writes fits two of the alternatives.
 - **It feeds the guessing.** Where the schema leaves no choice, such as in the name of a required
   property, the text is offered as a guess, and one step checks all of it.
 - **What it does not do.** The answer has the right form, but its content is up to the model.
   Properties come in the order of the schema, and ones the schema does not name are never written.
 
-The tests write random texts with the automaton and check them with the `jsonschema` package. They
-also let an untrained model write at a high temperature, where every answer has to be valid. The
-idea is that of [Outlines](https://arxiv.org/abs/2307.09702), and
+The tests do the same with random schemas made of parts that are easy to combine wrongly. They also
+let an untrained model write at a high temperature, where every answer has to be valid. The idea is
+that of [Outlines](https://arxiv.org/abs/2307.09702), and
 [XGrammar](https://arxiv.org/abs/2411.15100) and
-[llguidance](https://github.com/guidance-ai/llguidance) support far more of JSON Schema.
+[llguidance](https://github.com/guidance-ai/llguidance) support more of JSON Schema.
 
 ## Predictions for the T4, against what happened
 
@@ -309,7 +319,8 @@ the limit itself, so small errors decide everything.
 | `src/flux/kv_cache.py` | Which block holds which tokens, sharing, eviction |
 | `src/flux/scheduler.py` | Who runs in each step, and for how many tokens |
 | `src/flux/speculation.py` | Guesses the next tokens from repeated text |
-| `src/flux/grammar.py`, `patterns.py` | Turns a JSON schema into an automaton and rules out tokens |
+| `src/flux/grammar.py`, `schemas.py`, `patterns.py` | Turns a JSON schema into an automaton |
+| `src/flux/constrain.py` | Rules out the tokens that would leave the automaton |
 | `src/flux/model.py` | Qwen2 forward pass over a mixed batch of decodes and prompt chunks |
 | `src/flux/executor.py` | Runs a step on a real model or on a virtual clock |
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |

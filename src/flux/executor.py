@@ -10,8 +10,8 @@ from itertools import chain, islice
 import torch
 
 from .config import ModelConfig
+from .constrain import allowed
 from .cost_model import CostModel, StepShape
-from .grammar import allowed
 from .kv_cache import KVCache
 from .model import Batch, DecodeGroup, KVPool, PromptChunk, Qwen2
 from .paged_attention import DecodeAttention, best_attention

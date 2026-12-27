@@ -35,11 +35,13 @@ import torch
 from common import environment
 from tokenizers import Tokenizer
 
+from flux.constrain import Guide, Rules, Vocabulary, token_bytes
 from flux.engine import Engine
 from flux.executor import TorchExecutor
-from flux.grammar import Grammar, Guide, Rules, Unsupported, Vocabulary, token_bytes
+from flux.grammar import Grammar
 from flux.kv_cache import KVCache
 from flux.model import Qwen2
+from flux.patterns import Unsupported
 from flux.scheduler import Request, SchedulerConfig
 from flux.server import Text
 
@@ -86,6 +88,8 @@ def compile_and_check(row: tuple[str, str]) -> dict:
     except Unsupported as error:
         reason = re.sub(r"(format|pattern|minimum|maximum|\$ref to) .*", r"\1", str(error))
         return {"source": source, "refused": reason}
+    except Exception as error:  # a bug in flux
+        return {"source": source, "refused": f"crashed: {type(error).__name__}"}
     result = {
         "source": source,
         "seconds": time.perf_counter() - began,

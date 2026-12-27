@@ -19,7 +19,7 @@ from flux.model import Qwen2
 from flux.scheduler import Request, SchedulerConfig
 
 tokenizers = pytest.importorskip("tokenizers")
-from flux.grammar import token_bytes  # noqa: E402
+from flux.constrain import token_bytes  # noqa: E402
 from flux.server import Formats, HttpServer, Serving, Text, make_handler  # noqa: E402
 
 BLOCKS = 200

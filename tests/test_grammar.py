@@ -1,5 +1,6 @@
 """Schemas become automata. Each part is compared with something that works in another way."""
 
+import itertools
 import json
 import random
 import re
@@ -11,9 +12,12 @@ import pytest
 import torch
 from test_model import TINY, engine, hf_model
 
-from flux.grammar import AT_ONCE, DEAD, Grammar, Guide, Rules, Unsupported, Vocabulary, allowed
+from flux.constrain import AT_ONCE, Guide, Rules, Vocabulary, allowed
+from flux.grammar import DEAD, Grammar
 from flux.model import Qwen2
+from flux.patterns import Unsupported
 from flux.scheduler import Request
+from flux.schemas import misses
 from flux.speculation import guess
 
 DEVICES = ["cpu"]
@@ -42,7 +46,24 @@ TREE = {
         }
     },
 }
+INT = {"type": "integer"}
+
+
+def obj(properties: dict, *required: str) -> dict:
+    return {"type": "object", "properties": properties, "required": [*required]}
+
+
 SCHEMAS = [
+    {"oneOf": [obj({"a": INT}, "a"), obj({"b": INT}, "b")]},
+    {"oneOf": [obj({"kind": {"const": k}, "x": INT}, "kind") for k in ("p", "q", "r")]},
+    {"oneOf": [obj({"a": INT, "b": INT}, "a"), obj({"a": INT, "b": INT}, "b")]},
+    obj({"a": INT, "b": INT, "c": INT}) | {"oneOf": [{"required": ["a"]}, {"required": ["b"]}]},
+    {"oneOf": [obj({"a": INT}, "a") | {"additionalProperties": False}, obj({"b": INT}, "b", "a")]},
+    {
+        "oneOf": [obj({"k": {"$ref": "#/$defs/p"}}, "k"), obj({"k": {"enum": [2, 3]}}, "k")],
+        "$defs": {"p": {"const": 1}},
+    },
+    {"oneOf": [{"type": "array", "items": INT}, {"minLength": 1, "type": "string"}, INT]},
     PERSON,
     TREE,
     {
@@ -86,6 +107,64 @@ def test_everything_the_automaton_writes_matches_the_schema(schema):
     grammar, rng = Grammar(schema), random.Random(0)
     for i in range(60):
         validator.validate(json.loads(grammar.random_text(rng, wander=i * 4)))
+
+
+def test_proofs_that_two_schemas_share_no_value():
+    a, b = obj({"a": INT}, "a"), obj({"b": INT}, "b")
+    text = {"type": ["object", "string"]}
+    assert misses(a, b, {}) and misses(b, a, {})
+    assert misses(a, {"type": "array"}, {})
+    assert not misses({"type": "object"}, a, {})  # it may be written with any names
+    assert not misses(a, {"type": "object"}, {})
+    assert not misses(a | text, b | text, {})  # both allow the same strings
+    assert not misses({"type": "integer"}, {"type": "number"}, {})
+
+
+def random_schema(rng: random.Random, depth: int = 0) -> dict:
+    """Small schemas that often overlap, out of the parts whose combination is easy to get wrong."""
+    simple = [
+        {"type": "integer"}, {"type": "number"}, {"const": 1}, {"enum": [1, "a"]}, {"enum": [2]},
+        {"type": "string"}, {"minLength": 1}, {"type": ["string", "integer"]},
+        {"$ref": "#/$defs/one"}, {"$ref": "#/$defs/object"},
+    ]  # fmt: skip
+    if rng.random() < 0.04:  # slow to compile
+        return rng.choice([{}, {"type": "object"}])
+    if depth > 1 or rng.random() < 0.3:
+        return rng.choice(simple)
+    parts = [random_schema(rng, depth + 1) for _ in range(2)]
+    if rng.random() < 0.6:
+        return {rng.choice(["oneOf", "oneOf", "anyOf", "allOf"]): parts}
+    keys = rng.choice(["ab", "ba", "a", "b", "ac"])
+    schema: dict = {"properties": dict(zip(keys, parts, strict=False))}
+    if rng.random() < 0.8:
+        schema["type"] = "object"
+    if rng.random() < 0.8:
+        schema["required"] = rng.sample("abc", rng.randint(0, 2))
+    if rng.random() < 0.3:
+        schema["additionalProperties"] = rng.choice([False, {"type": "integer"}])
+    if depth == 0 and rng.random() < 0.3:
+        schema["oneOf"] = [{"required": [rng.choice("abc")]}, {"required": [rng.choice("abc")]}]
+    return schema
+
+
+def test_random_schemas_are_never_broken():
+    jsonschema = pytest.importorskip("jsonschema")
+    rng, supported, alternatives = random.Random(0), 0, 0
+    one = {"const": 1}
+    defs = {"one": one, "object": {"type": "object", "properties": {"a": one}, "required": ["a"]}}
+    for _ in range(1500):
+        schema = random_schema(rng) | {"$defs": defs}
+        try:
+            grammar = Grammar(schema)
+        except Unsupported:
+            continue
+        supported += 1
+        alternatives += "oneOf" in json.dumps(schema)
+        validator = jsonschema.Draft202012Validator(schema)
+        for wander in (0, 5, 10, 20, 40):
+            text = grammar.random_text(rng, wander)
+            assert validator.is_valid(json.loads(text)), (schema, text)
+    assert supported > 700 and alternatives > 120
 
 
 def accepts(schema: object, text: str) -> bool:
@@ -159,6 +238,19 @@ def test_integer_limits_allow_exactly_the_numbers_between_them():
                 assert bool(grammar.accepting[state]) == expected, (schema, n)
 
 
+def test_a_very_long_string_is_written_shorter():
+    grammar = Grammar(obj({"a": {"type": "string", "maxLength": 100_000}}, "a"))
+    start = grammar.walk(1, b'{"a": "')
+    assert grammar.walk(start, b"x" * 1000 + b'"}') > 0
+    assert grammar.walk(start, b"x" * 1001) == 0
+
+
+def test_a_very_long_string_is_never_shorter_than_allowed():
+    grammar = Grammar({"type": "string", "minLength": 1500, "maxLength": 100_000})
+    assert grammar.accepting[grammar.walk(1, b'"' + b"x" * 1500 + b'"')]
+    assert not grammar.walk(1, b'"' + b"x" * 1499 + b'"')
+
+
 def test_exclusive_limits():
     schema = {"type": "integer", "exclusiveMinimum": 3, "exclusiveMaximum": 6}
     assert [n for n in range(10) if accepts(schema, str(n))] == [4, 5]
@@ -169,11 +261,12 @@ def test_exclusive_limits():
     [
         "^ab?c*$", "b", "^a", "c$", "^(a|bc)+$", "(^a$)|(^bc)", "^[^ab]$", "^[a-b]{2,3}$", "^.b$",
         "a|^b$", r"^\w\d?$", r"^\"$", r"^\\a$", "^[a\"]+$", r"^\W$", "^(?:a|b)c$", "^$",
+        "^[а-я]+$", "^[^а-я]$",
     ],
 )  # fmt: skip
 def test_patterns_agree_with_re(pattern):
     grammar = Grammar({"type": "string", "pattern": pattern})
-    rng, alphabet = random.Random(1), 'abc1 "\\é_'
+    rng, alphabet = random.Random(1), 'abc1 "\\é_д'
     texts = [
         "",
         *alphabet,
@@ -187,6 +280,27 @@ def test_patterns_agree_with_re(pattern):
             assert not re.search(pattern, text), text
 
 
+@pytest.mark.parametrize("low, high", [(0, 3), (2, 4), (3, None), (0, 0), (1, 1)])
+@pytest.mark.parametrize("pattern", ["^a+$", "b", '^[a"]*$', r"^\\?.*c$", "^(ab)*$", "^[^a]*$"])
+def test_patterns_next_to_a_length(pattern, low, high):
+    schema = {"type": "string", "pattern": pattern, "minLength": low}
+    schema |= {} if high is None else {"maxLength": high}
+    try:
+        grammar = Grammar(schema)
+    except Unsupported:
+        grammar = None
+    fits = 0
+    for size in range(6):
+        for text in map("".join, itertools.product('ab"\\é', repeat=size)):
+            expected = bool(re.search(pattern, text)) and size >= low
+            expected &= high is None or size <= high
+            fits += expected
+            if grammar:
+                written = json.dumps(text, ensure_ascii=False).encode()
+                assert bool(grammar.accepting[grammar.walk(1, written)]) == expected, text
+    assert grammar or not fits
+
+
 @pytest.mark.parametrize(
     "schema",
     [
@@ -195,7 +309,7 @@ def test_patterns_agree_with_re(pattern):
         {"not": {"type": "string"}},
         {"type": "object", "properties": {"a": {"if": {}, "then": {}}}},
         {"oneOf": [{"type": "integer"}, {"type": "number"}]},
-        {"type": "string", "pattern": "^a+$", "maxLength": 3},
+        {"type": "string", "pattern": "^a{5}$", "maxLength": 3},
         {"type": "string", "pattern": "(?=a)b"},
         {"type": "string", "format": "duration"},
         {"$ref": "https://example.com/schema"},
@@ -203,7 +317,16 @@ def test_patterns_agree_with_re(pattern):
         {"type": "object", "properties": {"ab": {}}, "patternProperties": {"^a": {"type": "null"}}},
         {"type": "object", "required": ["a"], "additionalProperties": False},
         {"allOf": [{"properties": {"a": {}}}, {"properties": {}, "additionalProperties": False}]},
-        {"type": "string", "maxLength": 100_000},
+        {"type": "string", "minLength": 100_000},
+        {"anyOf": [{"type": "string"}], "oneOf": [{"type": "string"}]},
+        # All of these alternatives allow a value that fits the other one too.
+        {"oneOf": [obj({"a": INT}), obj({"b": INT})]},
+        {"oneOf": [obj({"a": INT}, "a"), obj({"a": {"type": "number"}}, "a")]},
+        {"oneOf": [obj({"a": INT}, "a"), obj({}, "a")]},
+        {"oneOf": [obj({"a": INT, "b": INT}, "a"), obj({"a": INT, "b": INT}, "b", "a")]},
+        {"oneOf": [{"type": "object"}, obj({"a": INT}, "a")]},
+        {"oneOf": [{"enum": [1, "a"]}, {"enum": ["a", 2]}]},
+        {"oneOf": [{"type": "string"}, {"minLength": 3}]},
         {"type": "integer", "minimum": 2, "maximum": 1},
         {"enum": []},
         False,
