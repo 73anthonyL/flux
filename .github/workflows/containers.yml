@@ -1,0 +1,23 @@
+name: containers
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  # Starts what compose.yaml describes, and breaks it while it answers.
+  compose:
+    runs-on: ubuntu-latest
+    env:
+      FLUX_MODEL: HuggingFaceTB/SmolLM2-135M-Instruct
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up --build --wait --wait-timeout 900
+      - run: docker image ls flux-infer
+      - run: python3 bench/containers.py --out containers.json
+      - run: cat containers.json
+      # Everything has to end by itself when asked to.
+      - run: |
+          docker compose stop
+          docker compose ps --all --format '{{.Service}} {{.ExitCode}}' | tee ended
+          test "$(grep -c ' 0$' ended)" = 4
+      - if: failure()
+        run: docker compose ps --all; docker compose logs --tail 60

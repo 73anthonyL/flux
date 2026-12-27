@@ -126,3 +126,20 @@ QWEN2_5_1_5B = ModelConfig(
     rms_norm_eps=1e-6,
     tie_word_embeddings=True,
 )
+
+
+FILES = ("*.json", "*.jinja", "*.safetensors")
+"""What flux reads of a model. Many also come in formats for other programs."""
+
+
+def find_model(name: str) -> tuple[Path, str]:
+    """Where a model is, and what clients call it. It is a directory, or else a name on Hugging Face
+    such as Qwen/Qwen2.5-0.5B-Instruct, which is downloaded the first time."""
+    folder = Path(name)
+    if folder.is_dir():
+        return folder, folder.resolve().name
+    if folder.is_absolute() or name.startswith(".") or name.count("/") != 1:
+        raise FileNotFoundError(f"{name} is not a directory, and not a name like Qwen/Qwen3-0.6B")
+    from huggingface_hub import snapshot_download
+
+    return Path(snapshot_download(name, allow_patterns=[*FILES])), name

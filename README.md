@@ -142,6 +142,7 @@ stories came out in a batch as they did alone. The GPU library picks another ker
 number of rows, and that one rounds differently. flux measures from which size on this stops, and
 fills smaller batches up to it. Then all 24 are the same, bit for bit, while a step takes 1.1 to 1.9
 times as long.
+
 **[Predicting how long a step takes](docs/cost_model.md).** The scheduler also runs on a virtual
 clock. The model behind it is 6.6% off on single steps of new shapes and 5 to 16% on served ones.
 Predictions are committed before a run and stay in the repository, also the wrong ones.
@@ -150,17 +151,28 @@ Predictions are committed before a run and stay in the repository, also the wron
 
 ```bash
 pip install -e ".[server]"
-python -m flux.demo --model /path/to/Qwen2.5-0.5B-Instruct --kv-gb 0.2   # http://127.0.0.1:8000
+python -m flux.demo --model Qwen/Qwen2.5-0.5B-Instruct --kv-gb 0.2   # http://127.0.0.1:8000
 ```
 
 This starts two servers behind the router, and a page on which you can kill either of them in the
-middle of an answer. The picture above is from an M1 with 12 other answers in the same batch.
+middle of an answer. The model is downloaded the first time (1 GB). The picture above is from an M1
+with 12 other answers in the same batch.
+
+Or as containers, with Prometheus on port 9090 to record what the servers do:
+
+```bash
+docker compose up --build --wait
+curl http://127.0.0.1:8000/v1/chat/completions -d '{"messages": [{"role": "user", "content": "Hi"}]}'
+```
+
+This image computes on the CPU. [Every push](.github/workflows/containers.yml) builds it, starts it,
+and then crashes, freezes, unplugs and restarts its servers in the middle of an answer.
 
 ## Serve a model
 
 ```bash
 pip install -e ".[server]"
-python -m flux.server --model /path/to/Qwen2.5-1.5B-Instruct
+python -m flux.server --model Qwen/Qwen2.5-1.5B-Instruct   # or a directory
 curl http://127.0.0.1:8000/v1/chat/completions -d '{"stream": true,
   "messages": [{"role": "user", "content": "Why is the sky blue?"}]}'
 ```
@@ -213,6 +225,7 @@ Qwen2.5 and Qwen3 do.
 | `src/flux/demo.py`, `demo.html` | The page on which visitors kill servers |
 | `src/flux/cluster.py` | Several simulated engines behind the router |
 | `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |
+| `Dockerfile`, `compose.yaml`, `deploy/` | Two servers, the router and Prometheus as containers |
 | `bench/` | Every number here and in `docs/`, plus serving runs and a simulated ablation |
 
 ## Run

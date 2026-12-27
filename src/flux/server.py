@@ -19,7 +19,6 @@ import threading
 import time
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import Future
-from pathlib import Path
 
 import torch
 
@@ -27,6 +26,7 @@ from . import parallel, tools
 from .adapters import Adapter, Bank
 from .chat import Text, Until
 from .compiler import Compiler, compile_now
+from .config import find_model
 from .constrain import Guide, Rules, Vocabulary, token_bytes
 from .engine import Engine
 from .executor import TorchExecutor
@@ -509,7 +509,11 @@ def make_handler(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--model", type=Path, required=True, help="the directory of a snapshot")
+    parser.add_argument(
+        "--model",
+        required=True,
+        help="a directory, or a name on Hugging Face, such as Qwen/Qwen2.5-0.5B-Instruct",
+    )
     parser.add_argument("--device", default=None, help="cuda, mps or cpu; found if left out")
     parser.add_argument(
         "--dtype",
@@ -572,10 +576,14 @@ def main() -> None:
         else "cpu"
     )
     dtype = getattr(torch, args.dtype or ("float32" if device == "cpu" else "float16"))
+    try:
+        path, name = find_model(args.model)
+    except FileNotFoundError as error:
+        parser.error(str(error))
     if args.gpus > 1:
-        model, others = parallel.load(args.model, device, dtype, args.gpus)
+        model, others = parallel.load(path, device, dtype, args.gpus)
     else:
-        model, others = Model.load(args.model, device, dtype), None
+        model, others = Model.load(path, device, dtype), None
     if args.batch_invariant:
         model.make_invariant()
     block = 16
@@ -586,8 +594,8 @@ def main() -> None:
     recorder = CudaRecorder() if args.graphs else None
     adapters = {}
     for given in args.adapters:
-        name, _, folder = given.partition("=")
-        adapters[name] = Adapter.load(folder, model.config, dtype)
+        called, _, folder = given.partition("=")
+        adapters[called] = Adapter.load(folder, model.config, dtype)
     executor = TorchExecutor(
         model,
         blocks,
@@ -609,9 +617,9 @@ def main() -> None:
             max_adapters=args.adapters_at_once if adapters else 0,
         ),
     )
-    text = Text.load(args.model)
+    text = Text.load(path)
     formats = Formats(text, model.config.vocab_size, model.device, Compiler())
-    handler = make_handler(Serving(engine), text, formats, args.model.name, adapters)
+    handler = make_handler(Serving(engine), text, formats, name, adapters)
     server = HttpServer((args.host, args.port), handler)
     attention = type(engine.executor.decode_attention).__name__
     print(f"http://{args.host}:{args.port}/v1 on {device}, {attention}, {blocks * block} KV tokens")

@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from flux import scheduler
-from flux.config import ModelConfig, RopeScaling
+from flux.config import ModelConfig, RopeScaling, find_model
 from flux.engine import Engine
 from flux.executor import TorchExecutor, choose
 from flux.invariant import Invariant
@@ -397,6 +397,29 @@ def test_in_place_kernel_does_not_change_the_output():
 
 
 MODEL_DIR = os.environ.get("FLUX_TEST_MODEL")
+
+
+def test_a_model_is_a_directory_or_a_name_on_hugging_face(tmp_path, monkeypatch):
+    asked = []
+
+    def download(name, allow_patterns):
+        asked.append((name, allow_patterns))
+        return str(tmp_path / "snapshots" / "0a1b")
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", download)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Qwen" / "mine").mkdir(parents=True)
+    assert find_model("Qwen/mine") == (Path("Qwen/mine"), "mine")  # what is here comes first
+    monkeypatch.chdir("Qwen/mine")
+    assert find_model(".") == (Path("."), "mine")
+    for typo in ("model", "./a/b", "../b", "/no/where", "/where", "a/b/c"):
+        with pytest.raises(FileNotFoundError, match="not a directory"):
+            find_model(typo)
+    assert not asked
+    path, name = find_model("Qwen/Qwen3-0.6B")
+    assert (path.name, name) == ("0a1b", "Qwen/Qwen3-0.6B")
+    ((wanted, patterns),) = asked
+    assert wanted == name and "*.safetensors" in patterns and "*.bin" not in patterns
 
 
 @pytest.mark.skipif(not MODEL_DIR, reason="set FLUX_TEST_MODEL to a Qwen2.5 snapshot directory")

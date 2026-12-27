@@ -1,0 +1,6 @@
+# Only what the image needs, so that nothing else can get into it by accident.
+*
+!pyproject.toml
+!src
+**/__pycache__
+**/*.egg-info

@@ -1,0 +1,52 @@
+# Two servers behind the router, and Prometheus, which records what they do.
+#
+#   docker compose up --build --wait
+#   curl http://127.0.0.1:8000/v1/chat/completions -d '{"messages": [{"role": "user", "content": "Hi"}]}'
+#
+# Prometheus is on http://127.0.0.1:9090. FLUX_MODEL chooses another model.
+name: flux
+
+x-flux: &flux
+  image: flux-infer
+  pull_policy: never  # server-a builds it for all of them
+  restart: unless-stopped
+  init: true  # Python as the first process of a container would not clean up after its children
+
+x-server: &server
+  <<: *flux
+  command:
+    - flux.server
+    - --model=${FLUX_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}
+    - --kv-gb=${FLUX_KV_GB:-0.5}
+    - --host=0.0.0.0
+  volumes: [models:/models]
+  # A server that is asked to end finishes its answers first. Docker would kill it after 10 s.
+  stop_grace_period: 70s
+
+services:
+  server-a:
+    <<: *server
+    build: .
+    pull_policy: build
+  server-b: *server
+
+  router:
+    <<: *flux
+    command:
+      - flux.router
+      - --workers
+      - server-a:8000
+      - server-b:8000
+      - --most-each=64
+      - --host=0.0.0.0
+    ports: ["127.0.0.1:8000:8000"]
+    stop_grace_period: 40s
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    volumes: ["./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:9090:9090"]
+
+volumes:
+  models:
