@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import csv
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 
@@ -49,6 +52,50 @@ def chat(
         for i, (t, n, m) in enumerate(
             zip(arrivals, prompts.sample(rng, count), outputs.sample(rng, count), strict=True)
         )
+    ]
+
+
+@dataclass(frozen=True)
+class Recorded:
+    """What a trace of real traffic says about one request. It never holds the text."""
+
+    time: float  # seconds since the first request of the trace
+    prompt_tokens: int
+    output_tokens: int
+
+
+def read_azure_trace(path: str | Path) -> list[Recorded]:
+    """Read a CSV file of Microsoft's AzurePublicDataset, LLM inference traces of 2023."""
+    with open(path, newline="") as file:
+        rows = list(csv.DictReader(file))
+    # Seven decimals, one more than Python's datetime can hold.
+    times = [datetime.fromisoformat(row["TIMESTAMP"][:26]) for row in rows]
+    return [
+        Recorded(
+            (time - times[0]).total_seconds(),
+            int(row["ContextTokens"]),
+            int(row["GeneratedTokens"]),
+        )
+        for time, row in zip(times, rows, strict=True)
+    ]
+
+
+def replay(window: Sequence[Recorded], rate: float, vocab: int, seed: int) -> list[Request]:
+    """Recorded requests with their real lengths and order, at `rate` requests per second.
+
+    All gaps are stretched by the same factor, so bursts stay bursts. The tokens are random,
+    because a trace does not say what they were. That also means that nothing is shared.
+    """
+    rng = np.random.default_rng(seed)
+    recorded_rate = (len(window) - 1) / (window[-1].time - window[0].time)
+    return [
+        Request(
+            id=i,
+            prompt=rng.integers(vocab, size=r.prompt_tokens).tolist(),
+            max_new_tokens=r.output_tokens,
+            arrival=(r.time - window[0].time) * recorded_rate / rate,
+        )
+        for i, r in enumerate(window)
     ]
 
 

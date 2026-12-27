@@ -6,6 +6,10 @@ defaults; only the KV memory is matched.
 
     python bench/serve.py flux --model DIR --workload chat-heavy --out results/run.json
     python bench/serve.py vllm --model DIR --workload chat-heavy --out results/run.json
+
+A recorded trace is replayed at each of the given rates in turn, with one file per rate:
+
+    python bench/serve.py flux --model DIR --workload azure-chat --rates 1 2 --out run.json
 """
 
 from __future__ import annotations
@@ -14,12 +18,13 @@ import argparse
 import asyncio
 import json
 import time
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
 import torch
 from common import environment, load
-from workloads import TARGET, WORKLOADS, make
+from workloads import TARGET, TRACE_REQUESTS, TRACES, WORKLOADS, make
 
 from flux.config import ModelConfig
 from flux.engine import Engine, Run
@@ -30,9 +35,10 @@ from flux.paged_attention import GatherAttention
 from flux.scheduler import Policy, Request, SchedulerConfig
 
 BLOCK = 16
+Save = Callable[[float | None, Run, dict], None]
 
 
-def serve_flux(args: argparse.Namespace) -> tuple[Run, dict]:
+def serve_flux(args: argparse.Namespace, save: Save) -> None:
     model = load(args.model, args.device, getattr(torch, args.dtype))
     blocks = TorchExecutor.blocks_that_fit(model.config, BLOCK, int(args.kv_gb * 1e9), 2)
     settings = SchedulerConfig(
@@ -44,21 +50,25 @@ def serve_flux(args: argparse.Namespace) -> tuple[Run, dict]:
     attention = GatherAttention(BLOCK) if args.attention == "gather" else None
     executor = TorchExecutor(model, blocks, BLOCK, attention)
 
-    def run(workload: str, seed: int) -> Run:
-        executor.restart_clock()
-        cache = KVCache(blocks, BLOCK, not args.no_prefix_cache)
-        return Engine(executor, cache, settings).run(*make(workload, model.config.vocab_size, seed))
-
-    run("smoke", seed=10_000)  # warm up kernels and the memory allocator
-    return run(args.workload, args.seed), asdict(settings) | {
+    recorded = asdict(settings) | {
         "blocks": blocks,
         "block_size": BLOCK,
         "prefix_cache": not args.no_prefix_cache,
         "decode_attention": type(executor.decode_attention).__name__,
     }
 
+    def run(workload: str, seed: int, rate: float | None = None) -> Run:
+        requests, on_finish = make(workload, model.config.vocab_size, seed, rate, args.requests)
+        cache = KVCache(blocks, BLOCK, not args.no_prefix_cache)
+        executor.restart_clock()
+        return Engine(executor, cache, settings).run(requests, on_finish)
 
-def serve_vllm(args: argparse.Namespace) -> tuple[Run, dict]:
+    run("smoke", seed=10_000)  # warm up kernels and the memory allocator
+    for rate in args.rates:
+        save(rate, run(args.workload, args.seed, rate), recorded)
+
+
+def serve_vllm(args: argparse.Namespace, save: Save) -> None:
     import vllm
     from vllm import SamplingParams
     from vllm.engine.arg_utils import AsyncEngineArgs
@@ -78,11 +88,13 @@ def serve_vllm(args: argparse.Namespace) -> tuple[Run, dict]:
         options["attention_backend"] = args.attention_backend
     vocab = ModelConfig.from_hf(args.model).vocab_size
 
-    async def run() -> Run:
+    recorded = options | {"vllm": vllm.__version__, "label": args.label}
+
+    async def run() -> None:
         engine = AsyncLLM.from_engine_args(AsyncEngineArgs(model=args.model, **options))
 
-        async def play(workload: str, seed: int) -> Run:
-            requests, on_finish = make(workload, vocab, seed)
+        async def play(workload: str, seed: int, rate: float | None = None) -> Run:
+            requests, on_finish = make(workload, vocab, seed, rate, args.requests)
             start, result = time.perf_counter(), Run()
 
             async def session(request: Request | None) -> None:
@@ -114,18 +126,21 @@ def serve_vllm(args: argparse.Namespace) -> tuple[Run, dict]:
 
         try:
             await play("smoke", seed=10_000)
-            return await play(args.workload, args.seed)
+            for rate in args.rates:
+                save(rate, await play(args.workload, args.seed, rate), recorded)
         finally:
             engine.shutdown()
 
-    return asyncio.run(run()), options | {"vllm": vllm.__version__, "label": args.label}
+    asyncio.run(run())
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["flux", "vllm"])
     parser.add_argument("--model", default="random-small")
-    parser.add_argument("--workload", choices=WORKLOADS, default="smoke")
+    parser.add_argument("--workload", choices=[*WORKLOADS, *TRACES], default="smoke")
+    parser.add_argument("--rates", type=float, nargs="+", help="requests per second, for a trace")
+    parser.add_argument("--requests", type=int, default=TRACE_REQUESTS, help="for a trace")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--dtype", default="float16")
@@ -144,39 +159,48 @@ def main() -> None:
     other.add_argument("--max-model-len", type=int, default=16_384)
     other.add_argument("--label", default="stock", help="say here if vLLM was patched")
     args = parser.parse_args()
-
-    run, settings = (serve_flux if args.engine == "flux" else serve_vllm)(args)
-    summary = summarize(run, TARGET)
-    for key, value in summary.items():
-        print(f"{key:26}{value:12.4g}")
+    if (args.workload in TRACES) != bool(args.rates):
+        parser.error("--rates goes with a trace, and a trace needs it")
+    args.rates = args.rates or [None]
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(
-        json.dumps(
-            {
-                "engine": args.engine,
-                "model": args.model,
-                "workload": args.workload,
-                "seed": args.seed,
-                "kv_gb": args.kv_gb,
-                "settings": settings,
-                "environment": environment(args.device),
-                "target": asdict(TARGET),
-                "summary": summary,
-                "requests": [
-                    {
-                        "id": r.id,
-                        "arrival": r.arrival,
-                        "prompt_tokens": len(r.prompt),
-                        "cached_tokens": r.cached_tokens,
-                        "preemptions": r.preemptions,
-                        "token_times": [round(t, 5) for t in r.token_times],
-                    }
-                    for r in run.requests
-                ],
-                "steps": [asdict(s) for s in run.steps],
-            }
+
+    def save(rate: float | None, run: Run, settings: dict) -> None:
+        summary = summarize(run, TARGET)
+        print(f"\n{args.engine}, {args.workload}" + (f" at {rate} per second" if rate else ""))
+        for key, value in summary.items():
+            print(f"{key:26}{value:12.4g}", flush=True)
+        out = args.out.with_stem(f"{args.out.stem}_at_{rate:g}") if rate else args.out
+        out.write_text(
+            json.dumps(
+                {
+                    "engine": args.engine,
+                    "model": args.model,
+                    "workload": args.workload,
+                    "seed": args.seed,
+                    "rate": rate,
+                    "count": len(run.requests),
+                    "kv_gb": args.kv_gb,
+                    "settings": settings,
+                    "environment": environment(args.device),
+                    "target": asdict(TARGET),
+                    "summary": summary,
+                    "requests": [
+                        {
+                            "id": r.id,
+                            "arrival": r.arrival,
+                            "prompt_tokens": len(r.prompt),
+                            "cached_tokens": r.cached_tokens,
+                            "preemptions": r.preemptions,
+                            "token_times": [round(t, 5) for t in r.token_times],
+                        }
+                        for r in run.requests
+                    ],
+                    "steps": [asdict(s) for s in run.steps],
+                }
+            )
         )
-    )
+
+    (serve_flux if args.engine == "flux" else serve_vllm)(args, save)
 
 
 if __name__ == "__main__":

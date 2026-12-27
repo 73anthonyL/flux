@@ -2,9 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
+import urllib.request
+from pathlib import Path
+
 from flux.metrics import Target
 from flux.scheduler import Request
-from flux.workload import AgentConfig, FollowUp, Lengths, agents, chat
+from flux.workload import (
+    AgentConfig,
+    FollowUp,
+    Lengths,
+    Recorded,
+    agents,
+    chat,
+    read_azure_trace,
+    replay,
+)
 
 TARGET = Target(ttft=2.0, gap_p99=0.2)
 
@@ -28,7 +41,48 @@ WORKLOADS: dict[str, dict | AgentConfig] = {
 }  # fmt: skip
 
 
-def make(name: str, vocab: int, seed: int) -> tuple[list[Request], FollowUp]:
+# Real traffic: one hour of two LLM services in Azure, November 2023. Published by Microsoft with
+# the Splitwise paper (Patel et al., ISCA 2024) under CC-BY 4.0. Lengths and times only, no text.
+AZURE = (
+    "https://raw.githubusercontent.com/Azure/AzurePublicDataset/"
+    "790921015d50dd6aae7f7e47f39ba0e235ad6b08/data/AzureLLMInferenceTrace_{}.csv"
+)
+TRACES = {  # name: (file, SHA-256)
+    "azure-chat": ("conv", "2f1e5b666d4e3055fdbba98598ce2ec307767b9064e03e2fa46676dbcc7d0bf8"),
+    "azure-code": ("code", "54e9a6d2a4bd06ba1e060304b900abbc74cbea53de96506e60fe5bb4f2277fb6"),
+}
+TRACE_REQUESTS = 300
+"""Requests per run. Seed 0 replays the first ones of the trace, seed 1 the next, and so on."""
+
+
+def trace(name: str) -> list[Recorded]:
+    file, expected = TRACES[name]
+    path = Path.home() / ".cache" / "flux" / f"azure_2023_{file}.csv"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(AZURE.format(file), timeout=60) as reply:
+            path.write_bytes(reply.read())
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        path.unlink()
+        raise RuntimeError(f"{name}: the downloaded trace is not the one the results came from")
+    return read_azure_trace(path)
+
+
+def make(
+    name: str,
+    vocab: int,
+    seed: int,
+    rate: float | None = None,
+    count: int = TRACE_REQUESTS,
+) -> tuple[list[Request], FollowUp]:
+    """The requests of a workload. `rate` and `count` are for traces; the others have their own."""
+    if (name in TRACES) != (rate is not None):
+        raise ValueError("a rate is needed for a trace, and only for a trace")
+    if name in TRACES:
+        window = trace(name)[seed * count : (seed + 1) * count]
+        # New tokens at every rate, or an engine that runs several would find the prompts cached.
+        tokens = seed * 1_000_000 + round(1000 * rate)
+        return replay(window, rate, vocab, tokens), lambda _: None
     spec = WORKLOADS[name]
     if isinstance(spec, AgentConfig):
         return agents(spec, vocab, seed)

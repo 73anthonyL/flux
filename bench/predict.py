@@ -62,7 +62,13 @@ def main() -> None:
         admission_reserve=settings["admission_reserve"],
     )
     run = Engine(SimExecutor(cost), cache, scheduler).run(
-        *make(recorded["workload"], config.vocab_size, recorded["seed"])
+        *make(
+            recorded["workload"],
+            config.vocab_size,
+            recorded["seed"],
+            recorded.get("rate"),
+            len(recorded["requests"]),
+        )
     )
     simulated, measured = summarize(run, TARGET), recorded["summary"]
     print(

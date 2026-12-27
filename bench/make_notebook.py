@@ -1,7 +1,7 @@
 """Pack the project into one Kaggle notebook, so nothing has to be published to run it.
 
 python bench/make_notebook.py                # writes kaggle/flux_t4.ipynb, the full run
-python bench/make_notebook.py --only tune --out kernel.ipynb    # or flux, or vllm
+python bench/make_notebook.py --only tune --out kernel.ipynb    # or capacity, flux, vllm
 """
 
 from __future__ import annotations
@@ -89,6 +89,16 @@ ABLATION = """for name, flags in {
     sh(f"python bench/serve.py flux --model {MODEL} --workload chat-shared-prompt {flags} "
        f"--out results/t4_flux_ablation_{name}.json")"""
 
+CAPACITY = """RATES = {0: "1 1.5 2 2.5 3 3.5 4", 1: "2 2.5 3 3.5 4 4.5 5"}  # by window of the trace
+sh("python bench/capacity.py predict --hardware results/t4_hardware.json "
+   "--seeds 0 1 --out results/t4_capacity_prediction.json")  # before anything is served
+for window, rates in RATES.items():
+    sh(f"python bench/serve.py flux --model {MODEL} --workload azure-chat --seed {window} "
+       f"--rates {rates} --attention {ATTENTION} "
+       f"--out results/t4_flux_azure-chat_{window}.json")
+sh("python bench/capacity.py compare --prediction results/t4_capacity_prediction.json "
+   "--runs results/t4_flux_azure-chat_*_at_*.json")"""
+
 HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 --new-tokens 128 "
    f"--kv-tokens 65536 --out results/t4_vs_hf.json", check=False)"""
 
@@ -155,9 +165,17 @@ source = backend.read_text()
 old = "return capability >= DeviceCapability(8, 0) and capability <= DeviceCapability("
 assert source.count(old) == 1, "vLLM changed; read PR #55380 again before patching"
 backend.write_text(source.replace(old, old.replace("(8, 0)", "(7, 5)")))
-label = "0.36.0 with the capability floor from PR 55380"
-vllm("pr55380", label)
+label = "0.36.0 with the capability floor from PR 55380"  # stored with the results"""
+
+VLLM_WORKLOADS = """vllm("pr55380", label)
 vllm("pr55380_512", label, "--vllm-step-tokens 512")  # as many tokens per step as flux"""
+
+VLLM_CAPACITY = """for window, rates in RATES.items():
+    sh(f"{VPY} bench/serve.py vllm --model {MODEL} --workload azure-chat --seed {window} "
+       f"--rates {rates} --label '{label}' --vllm-step-tokens 512 "
+       f"--out results/t4_vllm_pr55380_512_azure-chat_{window}.json 2>&1 | tail -150")
+sh("python bench/capacity.py compare --prediction results/t4_capacity_prediction.json "
+   "--runs results/t4_*_azure-chat_*_at_*.json")"""
 
 TUNE = """sh("pip install -q pytest")
 sh("python -m pytest -q -rs tests/test_paged_attention.py -k test_cuda_kernel_matches")
@@ -181,7 +199,7 @@ shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", choices=["tune", "flux", "vllm"])
+    parser.add_argument("--only", choices=["tune", "flux", "vllm", "capacity"])
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
     args = parser.parse_args()
     packed = io.BytesIO()
@@ -206,11 +224,17 @@ def main() -> None:
         body = textwrap.indent(source, "    ")
         return f"import traceback\ntry:\n{body}\nexcept Exception:\n    traceback.print_exc()"
 
-    flux = [CALIBRATE, SERVER, SPECULATE, FLUX, OVERLAP, ABLATION, HUGGING_FACE]
+    flux = [CALIBRATE, SERVER, CAPACITY, SPECULATE, FLUX, OVERLAP, ABLATION, HUGGING_FACE]
+    patched = [VLLM_WORKLOADS, VLLM_CAPACITY]
     parts = {
-        None: [TESTS, *map(survives, [*flux, VLLM, STOCK, PATCH]), COLLECT],
+        None: [TESTS, *map(survives, [*flux, VLLM, STOCK, PATCH, *patched]), COLLECT],
         "flux": [TESTS, *map(survives, flux), COLLECT],
-        "vllm": [VLLM, survives(PATCH), COLLECT],
+        "vllm": [VLLM, *map(survives, [PATCH, VLLM_WORKLOADS]), COLLECT],
+        "capacity": [
+            TESTS,
+            *map(survives, [CALIBRATE, CAPACITY, SPECULATE, VLLM, PATCH, VLLM_CAPACITY]),
+            COLLECT,
+        ],
         "tune": [TUNE],
     }
     code = [SETUP, MODEL, *parts[args.only]]
