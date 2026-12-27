@@ -11,7 +11,7 @@ over the cache blocks in place. The server speaks OpenAI's API.
 | [Throughput](#results-on-a-tesla-t4) | 1,146 tokens/s, 3.2 times Hugging Face's continuous batching |
 | [Attention kernel](#a-weakness-the-first-run-exposed-and-the-fix) | 3.4 to 5.7 times faster than copying the blocks first |
 | [Prefix cache](#results-on-a-tesla-t4) | First token after 0.10 s, not 2.1 s, when chats share 1,024 tokens |
-| [Guessing ahead](#guessing-ahead) | Code edits 3.9 times faster for one user, 1.7 times for eight |
+| [Guessing ahead](#guessing-ahead) | Code edits 3.8 times faster for one user, 1.7 times for eight |
 | [JSON schemas](#output-that-matches-a-schema) | 82% of 2,855 real ones supported, no wrong output in 6,993 random texts |
 | [Cost model](#does-the-cost-model-work) | 6.6% median error on steps it was not fitted to, worse on served traffic |
 | [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat |
@@ -211,20 +211,22 @@ requests of each kind ([`speculate.py`](bench/speculate.py)):
 
 | | One at a time | | Eight at once | |
 |---|---|---|---|---|
-| Edit a Python function | 55 to 211 | 3.9x | 311 to 539 | 1.7x |
-| Quote from a documentation page | 56 to 83 | 1.5x | 172 to 249 | 1.4x |
-| Chat, with nothing to copy | 58 to 62 | 1.06x | 393 to 393 | 1.00x |
+| Edit a Python function | 59 to 224 | 3.8x | 329 to 580 | 1.8x |
+| Quote from a documentation page | 59 to 88 | 1.5x | 181 to 263 | 1.5x |
+| Chat, with nothing to copy | 61 to 65 | 1.07x | 414 to 412 | 1.00x |
 
 A guess is kept only if it is the token that would have been chosen anyway. This also holds for
 sampled output, because a request's random numbers depend only on its seed and the position. The
 tests compare outputs with and without guessing, under preemption, sampling and stop tokens, and
 find no difference.
 
-On the T4 all edited functions were the same with and without guessing, but in most settings 3 or
-4 of the 8 chat answers were not, and sometimes 1 of the 8 quotes. The likely cause is float16: a
-step with more rows rounds differently, which can turn a near tie around. That is not proven for
-these answers yet. The benchmark now judges every split again in float32, and the next run will
-show it.
+An earlier run gave 3.85x and 1.73x for the edits.
+
+On the T4 all edited functions were the same with and without guessing, but half of the chat answers
+were not, and one of the quotes. The cause is rounding. A step with more rows rounds differently in
+float16, which can turn a near tie around. In all 14 places where two answers part, the two tokens
+were the likeliest ones and at most 0.02 apart when computed again in float32, where the usual
+distance is 1.2 to 2.5 ([`speculation.json`](results/t4_run3/speculation.json)).
 
 ## Output that matches a schema
 

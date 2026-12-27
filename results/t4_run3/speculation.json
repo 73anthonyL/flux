@@ -1,0 +1,484 @@
+{
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ },
+ "rows": [
+  {
+   "kind": "edit",
+   "concurrency": 1,
+   "draft_tokens": 0,
+   "tokens_per_s": [
+    58.60097407974431,
+    58.82160238826836
+   ],
+   "speedup": 1.0,
+   "right_guesses": 0.0,
+   "identical_answers": 8,
+   "output_tokens": 1598
+  },
+  {
+   "kind": "edit",
+   "concurrency": 1,
+   "draft_tokens": 4,
+   "tokens_per_s": [
+    171.53988557722502,
+    174.68238790755154
+   ],
+   "speedup": 2.948515386894885,
+   "right_guesses": 0.779550398839739,
+   "identical_answers": 8,
+   "output_tokens": 1598
+  },
+  {
+   "kind": "edit",
+   "concurrency": 1,
+   "draft_tokens": 8,
+   "tokens_per_s": [
+    222.8097884589911,
+    224.33049506413465
+   ],
+   "speedup": 3.807958375406046,
+   "right_guesses": 0.6772009029345373,
+   "identical_answers": 8,
+   "output_tokens": 1598
+  },
+  {
+   "kind": "edit",
+   "concurrency": 1,
+   "draft_tokens": 16,
+   "tokens_per_s": [
+    248.55827072584495,
+    250.8512933366124
+   ],
+   "speedup": 4.253096628300457,
+   "right_guesses": 0.5427841634738186,
+   "identical_answers": 8,
+   "output_tokens": 1598
+  },
+  {
+   "kind": "edit",
+   "concurrency": 8,
+   "draft_tokens": 0,
+   "tokens_per_s": [
+    328.0605108359503,
+    330.19655559533385
+   ],
+   "speedup": 1.0,
+   "right_guesses": 0.0,
+   "identical_answers": 8,
+   "output_tokens": 1598
+  },
+  {
+   "kind": "edit",
+   "concurrency": 8,
+   "draft_tokens": 4,
+   "tokens_per_s": [
+    552.0448077538871,
+    553.3310970238779
+   ],
+   "speedup": 1.679246545381607,
+   "right_guesses": 0.7846039970392302,
+   "identical_answers": 8,
+   "output_tokens": 1598
+  },
+  {
+   "kind": "edit",
+   "concurrency": 8,
+   "draft_tokens": 8,
+   "tokens_per_s": [
+    579.0437164551622,
+    581.3683890351812
+   ],
+   "speedup": 1.7628555235745118,
+   "right_guesses": 0.7177993527508091,
+   "identical_answers": 8,
+   "output_tokens": 1598
+  },
+  {
+   "kind": "edit",
+   "concurrency": 8,
+   "draft_tokens": 16,
+   "tokens_per_s": [
+    584.5328718156449,
+    586.1473935603968
+   ],
+   "speedup": 1.7784545355856802,
+   "right_guesses": 0.6613475177304965,
+   "identical_answers": 8,
+   "output_tokens": 1598
+  },
+  {
+   "kind": "quote",
+   "concurrency": 1,
+   "draft_tokens": 0,
+   "tokens_per_s": [
+    58.71682586344651,
+    58.71834741638744
+   ],
+   "speedup": 1.0,
+   "right_guesses": 0.0,
+   "identical_answers": 8,
+   "output_tokens": 858
+  },
+  {
+   "kind": "quote",
+   "concurrency": 1,
+   "draft_tokens": 4,
+   "tokens_per_s": [
+    83.97956653819494,
+    84.01832032048004
+   ],
+   "speedup": 1.4305585129793792,
+   "right_guesses": 0.559748427672956,
+   "identical_answers": 8,
+   "output_tokens": 858
+  },
+  {
+   "kind": "quote",
+   "concurrency": 1,
+   "draft_tokens": 8,
+   "tokens_per_s": [
+    87.47327658776163,
+    87.7170420419029
+   ],
+   "speedup": 1.4918044886961337,
+   "right_guesses": 0.3948787061994609,
+   "identical_answers": 8,
+   "output_tokens": 858
+  },
+  {
+   "kind": "quote",
+   "concurrency": 1,
+   "draft_tokens": 16,
+   "tokens_per_s": [
+    86.09406327213512,
+    86.39270886054072
+   ],
+   "speedup": 1.4687828809317676,
+   "right_guesses": 0.2237037037037037,
+   "identical_answers": 7,
+   "output_tokens": 857
+  },
+  {
+   "kind": "quote",
+   "concurrency": 8,
+   "draft_tokens": 0,
+   "tokens_per_s": [
+    180.19300969061314,
+    181.3535092268221
+   ],
+   "speedup": 1.0,
+   "right_guesses": 0.0,
+   "identical_answers": 8,
+   "output_tokens": 857
+  },
+  {
+   "kind": "quote",
+   "concurrency": 8,
+   "draft_tokens": 4,
+   "tokens_per_s": [
+    260.73619956298427,
+    261.067327250009
+   ],
+   "speedup": 1.4432541858663426,
+   "right_guesses": 0.564755838641189,
+   "identical_answers": 7,
+   "output_tokens": 858
+  },
+  {
+   "kind": "quote",
+   "concurrency": 8,
+   "draft_tokens": 8,
+   "tokens_per_s": [
+    263.15963379875507,
+    262.8297701002075
+   ],
+   "speedup": 1.4548318857388318,
+   "right_guesses": 0.4237037037037037,
+   "identical_answers": 7,
+   "output_tokens": 858
+  },
+  {
+   "kind": "quote",
+   "concurrency": 8,
+   "draft_tokens": 16,
+   "tokens_per_s": [
+    255.41341566839955,
+    255.27934424505253
+   ],
+   "speedup": 1.4125229623081412,
+   "right_guesses": 0.31675675675675674,
+   "identical_answers": 8,
+   "output_tokens": 857
+  },
+  {
+   "kind": "chat",
+   "concurrency": 1,
+   "draft_tokens": 0,
+   "tokens_per_s": [
+    61.12640236073448,
+    61.10160438505639
+   ],
+   "speedup": 1.0,
+   "right_guesses": 0.0,
+   "identical_answers": 8,
+   "output_tokens": 1813
+  },
+  {
+   "kind": "chat",
+   "concurrency": 1,
+   "draft_tokens": 4,
+   "tokens_per_s": [
+    65.12028683779931,
+    65.08991008525085
+   ],
+   "speedup": 1.0653057379382826,
+   "right_guesses": 0.31232876712328766,
+   "identical_answers": 5,
+   "output_tokens": 1813
+  },
+  {
+   "kind": "chat",
+   "concurrency": 1,
+   "draft_tokens": 8,
+   "tokens_per_s": [
+    65.1387514605847,
+    65.10931931907535
+   ],
+   "speedup": 1.065615600281769,
+   "right_guesses": 0.16883116883116883,
+   "identical_answers": 5,
+   "output_tokens": 1813
+  },
+  {
+   "kind": "chat",
+   "concurrency": 1,
+   "draft_tokens": 16,
+   "tokens_per_s": [
+    64.74704845261117,
+    64.65204701355498
+   ],
+   "speedup": 1.0586697673577354,
+   "right_guesses": 0.08970588235294118,
+   "identical_answers": 5,
+   "output_tokens": 1813
+  },
+  {
+   "kind": "chat",
+   "concurrency": 8,
+   "draft_tokens": 0,
+   "tokens_per_s": [
+    414.18674381335427,
+    412.99537318893084
+   ],
+   "speedup": 1.0,
+   "right_guesses": 0.0,
+   "identical_answers": 8,
+   "output_tokens": 1813
+  },
+  {
+   "kind": "chat",
+   "concurrency": 8,
+   "draft_tokens": 4,
+   "tokens_per_s": [
+    415.1697132608819,
+    416.71306181267045
+   ],
+   "speedup": 1.005682736575958,
+   "right_guesses": 0.3212121212121212,
+   "identical_answers": 8,
+   "output_tokens": 1813
+  },
+  {
+   "kind": "chat",
+   "concurrency": 8,
+   "draft_tokens": 8,
+   "tokens_per_s": [
+    413.19293866550765,
+    410.40454357281897
+   ],
+   "speedup": 0.9956664503616818,
+   "right_guesses": 0.19666666666666666,
+   "identical_answers": 4,
+   "output_tokens": 1813
+  },
+  {
+   "kind": "chat",
+   "concurrency": 8,
+   "draft_tokens": 16,
+   "tokens_per_s": [
+    405.159626815583,
+    406.73701112006233
+   ],
+   "speedup": 0.9815210233001234,
+   "right_guesses": 0.15522388059701492,
+   "identical_answers": 4,
+   "output_tokens": 1813
+  }
+ ],
+ "splits": [
+  {
+   "request": 1,
+   "token": 46,
+   "flux_minus_other_float32": -0.0030994415283203125,
+   "flux_minus_other_measured": -0.015625,
+   "typical_gap_float32": 2.073444366455078,
+   "both_in_top_two": true,
+   "kind": "quote"
+  },
+  {
+   "request": 1,
+   "token": 46,
+   "flux_minus_other_float32": 0.0030994415283203125,
+   "flux_minus_other_measured": 0.015625,
+   "typical_gap_float32": 2.073444366455078,
+   "both_in_top_two": true,
+   "kind": "quote"
+  },
+  {
+   "request": 0,
+   "token": 190,
+   "flux_minus_other_float32": -0.0007801055908203125,
+   "flux_minus_other_measured": 0.0,
+   "typical_gap_float32": 1.9300975799560547,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 6,
+   "token": 253,
+   "flux_minus_other_float32": 0.018262863159179688,
+   "flux_minus_other_measured": 0.015625,
+   "typical_gap_float32": 2.535184860229492,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 7,
+   "token": 62,
+   "flux_minus_other_float32": -0.0058689117431640625,
+   "flux_minus_other_measured": 0.0,
+   "typical_gap_float32": 1.2312602996826172,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 2,
+   "token": 137,
+   "flux_minus_other_float32": 0.015928268432617188,
+   "flux_minus_other_measured": 0.03125,
+   "typical_gap_float32": 1.9952621459960938,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 4,
+   "token": 32,
+   "flux_minus_other_float32": 0.00601959228515625,
+   "flux_minus_other_measured": 0.015625,
+   "typical_gap_float32": 1.7947006225585938,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 7,
+   "token": 62,
+   "flux_minus_other_float32": -0.0058689117431640625,
+   "flux_minus_other_measured": 0.0,
+   "typical_gap_float32": 1.2312602996826172,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 0,
+   "token": 74,
+   "flux_minus_other_float32": -0.001739501953125,
+   "flux_minus_other_measured": 0.0,
+   "typical_gap_float32": 1.6511402130126953,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 3,
+   "token": 158,
+   "flux_minus_other_float32": -0.0052394866943359375,
+   "flux_minus_other_measured": 0.0,
+   "typical_gap_float32": 1.4714431762695312,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 4,
+   "token": 32,
+   "flux_minus_other_float32": -0.00601959228515625,
+   "flux_minus_other_measured": -0.015625,
+   "typical_gap_float32": 1.7947006225585938,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 0,
+   "token": 74,
+   "flux_minus_other_float32": -0.001739501953125,
+   "flux_minus_other_measured": 0.0,
+   "typical_gap_float32": 1.6511402130126953,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 2,
+   "token": 102,
+   "flux_minus_other_float32": 0.009532928466796875,
+   "flux_minus_other_measured": 0.015625,
+   "typical_gap_float32": 2.1777286529541016,
+   "both_in_top_two": true,
+   "kind": "chat"
+  },
+  {
+   "request": 7,
+   "token": 105,
+   "flux_minus_other_float32": 0.0012531280517578125,
+   "flux_minus_other_measured": 0.0,
+   "typical_gap_float32": 1.556976318359375,
+   "both_in_top_two": true,
+   "kind": "chat"
+  }
+ ],
+ "answers": {
+  "edit": [
+   "```python\ndef indent(text, margin, predicate=None):\n    \"\"\"Adds 'margin' to the beginning of selected lines in 'text'.\n\n    If 'predicate' is provided, 'margin' will only be added to the lines\n    where 'predicate(line)' is True. If 'predicate' is not provided,\n    it will default to adding 'margin' to all non-empty lines that do not\n    consist solely of whitespace characters.\n    \"\"\"\n    if predicate is None:\n        # str.splitlines(True) doesn't produce empty string.\n        #  ''.splitlines(True) => []\n        #  'foo\\n'.splitlines(True) => ['foo\\n']\n        # So we can use just `not s.isspace()` here.\n        predicate = lambda s: not s.isspace()\n\n    prefixed_lines = []\n    for line in text.splitlines(True):\n        if predicate(line):\n            prefixed_lines.append(margin)\n        prefixed_lines.append(line)\n\n    return ''.join(prefixed_lines)\n```",
+   "```python\ndef _siftup(heap, index):\n    endpos = len(heap)\n    startpos = index\n    newitem = heap[index]\n    # Bubble up the smaller child until hitting a leaf.\n    childpos = 2*index + 1    # leftmost child position\n    while childpos < endpos:\n        # Set childpos to index of smaller child.\n        rightpos = childpos + 1\n        if rightpos < endpos and not heap[childpos] < heap[rightpos]:\n            childpos = rightpos\n        # Move the smaller child up.\n        heap[startpos] = heap[childpos]\n        startpos = childpos\n        childpos = 2*startpos + 1\n    # The leaf at pos is empty now.  Put newitem there, and bubble it up\n    # to its final resting place (by sifting its parents down).\n    heap[startpos] = newitem\n    _siftdown(heap, startpos, startpos)\n```",
+   "```python\ndef nsmallest(n, iterable, key=None):\n    \"\"\"Find the n smallest elements in a dataset.\n\n    Equivalent to:  sorted(iterable, key=key)[:n]\n    \"\"\"\n\n    # Short-cut for n==1 is to use min()\n    if n == 1:\n        it = iter(iterable)\n        sentinel = object()\n        result = min(it, default=sentinel, key=key)\n        return [] if result is sentinel else [result]\n\n    # When n>=size, it's faster to use sorted()\n    try:\n        size = len(iterable)\n    except (TypeError, AttributeError):\n        pass\n    else:\n        if n >= size:\n            return sorted(iterable, key=key)[:n]\n\n    # When key is none, use simpler decoration\n    if key is None:\n        it = iter(iterable)\n        # put the range(n) first so that zip() doesn't\n        # consume one too many elements from the iterator\n        result = [(elem, i) for i, elem in zip(range(n), it)]\n        if not result:\n            return result\n        _heapify_max(result)\n        top = result[0][0]\n        order = n\n        _heapreplace =",
+   "```python\ndef rgb_to_hls(r: float, g: float, b: float) -> Tuple[float, float, float]:\n    maxc = max(r, g, b)\n    minc = min(r, g, b)\n    sumc = (maxc + minc)\n    rangec = (maxc - minc)\n    l = sumc / 2.0\n    if minc == maxc:\n        return 0.0, l, 0.0\n    if l <= 0.5:\n        s = rangec / sumc\n    else:\n        s = rangec / (2.0 - maxc - minc)\n    rc = (maxc - r) / rangec\n    gc = (maxc - g) / rangec\n    bc = (maxc - b) / rangec\n    if r == maxc:\n        h = bc - gc\n    elif g == maxc:\n        h = 2.0 + rc - bc\n    else:\n        h = 4.0 + gc - rc\n    h = (h / 6.0) % 1.0\n    return h, l, s\n```",
+   "```python\ndef linear_regression(x, y, /, *, proportional=False):\n    \"\"\"Slope and intercept for simple linear regression.\n\n    Return the slope and intercept of simple linear regression\n    parameters estimated using ordinary least squares. Simple linear\n    regression describes relationship between an independent variable\n    *x* and a dependent variable *y* in terms of a linear function:\n\n        y = slope * x + intercept + noise\n\n    where *slope* and *intercept* are the regression parameters that are\n    estimated, and noise represents the variability of the data that was\n    not explained by the linear regression (it is equal to the\n    difference between predicted and actual values of the dependent\n    variable).\n\n    The parameters are returned as a named tuple.\n\n    >>> x = [1, 2, 3, 4, 5]\n    >>> noise = NormalDist().samples(5, seed=42)\n    >>> y = [3 * x[i] + 2 + noise[i] for i in range(5)]\n    >>> linear_regression(x, y)  #doctest: +ELLIPSIS\n    LinearRegression(slope=3.17495..., intercept=1.00925",
+   "```python\ndef dedent(text):\n    \"\"\"Remove any common leading whitespace from every line in `text`.\n\n    This can be used to make triple-quoted strings line up with the left\n    edge of the display, while still presenting them in the source code\n    in indented form.\n\n    Note that tabs and spaces are both treated as whitespace, but they\n    are not equal: the lines \"  hello\" and \"\\\\thello\" are\n    considered to have no common leading whitespace.\n\n    Entirely blank lines are normalized to a newline character.\n    \"\"\"\n    # Look for the longest leading string of spaces and tabs common to\n    # all lines.\n    indent = None\n    text = _whitespace_only_re.sub('', text)\n    indents = _leading_whitespace_re.findall(text)\n    for indent in indents:\n        if indent is None:\n            indent = indent\n\n        # Current line more deeply indented than previous winner:\n        # no change (previous winner is still on top).\n        elif indent.startswith(indent):\n            pass\n\n        # Current line consistent with and no deeper than previous winner:\n        # it's the new winner.\n        elif indent.startswith(indent):\n            indent = indent\n\n        # Find the largest common whitespace between current",
+   "```python\ndef quote_all(split_command):\n    \"\"\"Return a shell-escaped string from *split_command*.\"\"\"\n    return ' '.join(quote(arg) for arg in split_command)\n```",
+   "```python\ndef filter(names, pat):\n    \"\"\"Construct a list from those elements of the iterable NAMES that match PAT.\"\"\"\n    matches = []\n    pat = os.path.normcase(pat)\n    match = _compile_pattern(pat)\n    if os.path is posixpath:\n        # normcase on posix is NOP. Optimize it away from the loop.\n        for name in names:\n            if match(name):\n                matches.append(name)\n    else:\n        for name in names:\n            if match(os.path.normcase(name)):\n                matches.append(name)\n    return matches\n```"
+  ],
+  "quote": [
+   "The function returns a generator that merges multiple sorted inputs into a single sorted output. It does not pull the data into memory all at once and assumes that each of the input streams is already sorted (smallest to largest).",
+   "The text does not contain any specific sentences that say how long lines are handled. It describes the public interface of the object, including the methods `wrap()` and `fill()`, and mentions several instance attributes that control various aspects of wrapping.",
+   "The parameter \\( n \\) means the number of continuous intervals into which the data should be divided.",
+   "Pearson's correlation coefficient\n\nPearson's correlation coefficient *r* takes values between -1 and +1. It measures the strength and direction of a linear relationship.\n\nIf *method* is \"ranked\", computes Spearman's rank correlation coefficient for two inputs. The data is replaced by ranks. Ties are averaged so that equal values receive the same rank. The resulting coefficient measures the strength of a monotonic relationship.",
+   "The indent parameter controls the level of indentation used in the JSON output. If set to a non-negative integer, it specifies the number of spaces to use for indentation, resulting in a more readable and structured JSON representation.",
+   "The JSON decoder performs the following translations by default:\n\n- JSON object is translated to a Python dictionary.\n- JSON array is translated to a Python list.\n- JSON string is translated to a Python str.\n- JSON number (integer) is translated to a Python int.\n- JSON number (real) is translated to a Python float.\n- JSON boolean \"true\" is translated to a Python True.\n- JSON boolean \"false\" is translated to a Python False.\n- JSON null is translated to a Python None.\n\nAdditionally, the decoder understands \"NaN\", \"Infinity\", and \"-Infinity\" as their corresponding float values, which is outside the JSON specification.",
+   "The slope and intercept for simple linear regression are the parameters estimated using ordinary least squares. Simple linear regression describes the relationship between an independent variable \\( x \\) and a dependent variable \\( y \\) in terms of a linear function:\n\n\\[ y = \\text{slope} \\times x + \\text{intercept} + \\text{noise} \\]\n\nwhere \\(\\text{slope}\\) and \\(\\text{intercept}\\) are the regression parameters that are estimated, and \\(\\text{noise}\\) represents the variability of the data that was not explained by the linear regression (it is equal to the difference between predicted and actual values of the dependent variable).\n\nThe parameters are returned as a named tuple.\n\n```python\n>>> x = [1, 2, 3, 4, 5]\n>>> noise = NormalDist().samples(5, seed=42)\n>>> y = [3 * x[i] + 2 + noise[i] for i in range(5)]\n>>> linear_regression(x, y)  #doctest: +ELLIPSIS\nLinearRegression(slope=3.17495..., intercept=1.00925...)\n```\n\nIf \\(\\text{proportional}\\)",
+   "The arguments for parsing command line strings into Python objects are as follows:\n\n1. **prog**: The name of the program (default: `os.path.basename(sys.argv[0])`).\n2. **usage**: A usage message (default: auto-generated from arguments).\n3. **description**: A description of what the program does.\n4. **epilog**: Text following the argument descriptions.\n5. **parents**: Parsers whose arguments should be copied into this one.\n6. **formatter_class**: HelpFormatter class for printing help messages.\n7. **prefix_chars**: Characters that prefix optional arguments.\n8. **fromfile_prefix_chars**: Characters that prefix files containing additional arguments.\n9. **argument_default**: The default value for all arguments.\n10. **conflict_handler**: String indicating how to handle conflicts.\n11. **add_help**: Add a `-h/-help` option.\n12. **allow_abbrev**: Allow long options to be abbreviated unambiguously.\n13. **exit_on_error**: Determines whether or not ArgumentParser exits with error info when an error occurs."
+  ],
+  "chat": [
+   "The sky appears blue during the day and red at sunset due to the way light interacts with the Earth's atmosphere. Here's a simplified explanation:\n\n1. **Daytime (Blue Sky):**\n   - During the day, the sun is high in the sky, and the light travels through the Earth's atmosphere for a shorter distance before reaching our eyes. The atmosphere is relatively clear and thin at this time, so the blue light from the sun is scattered more than the red light.\n   - The blue light is scattered in all directions by the tiny particles in the air, including water droplets in clouds and dust particles. This scattering causes the blue light to be scattered more than the red light, making the sky appear blue.\n\n2. **Sunset (Red Sky):**\n   - As the sun sets, it moves lower in the sky, and the light has to travel through more of the Earth's atmosphere. The atmosphere is thicker and contains more particles, including water vapor and dust.\n   - The red light is scattered more than the blue light as it travels through the thicker atmosphere. This is because the longer wavelength of red light is scattered more than the shorter wavelength of blue light. The red light is scattered in all directions, but the blue light is scattered more in",
+   "1. Research the company and the position you are applying for. This will help you understand the company culture, the job responsibilities, and the qualifications required for the position. This will also help you ask relevant questions during the interview and demonstrate your interest in the company and the position.\n\n2. Prepare answers to common interview questions. This includes questions about your experience, skills, and qualifications, as well as questions about your career goals and why you are interested in the position. Practice your answers and be ready to provide specific examples to support your responses.\n\n3. Dress appropriately for the interview. This means dressing professionally and according to the dress code of the company. This will help you make a good first impression and show that you take the interview seriously. Additionally, make sure to arrive on time or a few minutes early to give yourself time to settle in and feel comfortable.",
+   "A hash table is like a special kind of toy box, but instead of toys, it holds information. Imagine you have a bunch of different colored blocks, and you want to find a specific block quickly. A hash table helps you do that by using a special code, called a \"hash function,\" to quickly find the block you're looking for.\n\nHere's how it works:\n\n1. **Hash Function**: Think of a hash function as a magic formula that takes the name of the block (like \"red block\") and turns it into a number. This number is like a special address for the block.\n\n2. **Address**: The hash function gives each block a unique address. So, if you have a red block, it gets an address like \"12345.\"\n\n3. **Finding the Block**: When you want to find a specific block, you use the hash function to get its address. Then, you go to that address in the toy box (which is actually a computer's memory) and look for the block.\n\nThis way, you can find the block you're looking for much faster than if you had to look through all the blocks one by one. It's like having a magic key that opens the toy box to find the block you want",
+   "Once upon a time, there was a lighthouse keeper named Jack who lived on a small island surrounded by the vast ocean. Jack had been living on the island for many years, and he had become quite attached to his job. He loved the quiet life and the beauty of the ocean, and he took great pride in his lighthouse.\n\nOne day, as Jack was walking along the beach, he noticed a small boat bobbing in the waves. He approached the boat and saw that it was full of people who had been shipwrecked. Jack quickly grabbed a life preserver and jumped into the water to help the stranded sailors.\n\nAs he swam towards the shore, Jack noticed a small envelope on the beach. He picked it up and opened it to find a letter from a woman named Sarah. The letter was written in a hurry and was full of emotion. Jack read the letter and was surprised to find that Sarah was a lighthouse keeper like him.\n\nJack was touched by the letter and decided to keep it safe. He took the letter back to the lighthouse and hid it in a secret compartment. From that day on, Jack and Sarah kept in touch through the letter, and they became good friends.\n\nYears went by, and Jack and Sarah's friendship grew",
+   "Renting and buying a home are two different options that have their own trade-offs. Here are some of the key considerations to keep in mind:\n\nPros of renting:\n- Lower upfront costs - You don't have to pay a down payment or closing costs.\n- No need to worry about maintenance or repairs - The landlord is responsible for those.\n- More flexibility - You can move to a new place more easily if you need to.\n- No risk of losing your home - If you can't afford to pay rent, you won't lose your home.\n\nCons of renting:\n- Higher monthly costs - Rent is usually higher than mortgage payments.\n- No equity - You don't build up equity in the property.\n- No control over the property - You can't make changes or improvements to the home.\n- No privacy - You may not have as much privacy as you would if you owned the property.\n\nPros of buying:\n- Equity - You build up equity in the property, which can be used for future purchases or renovations.\n- Control over the property - You can make changes or improvements to the home.\n- No risk of losing your home - If you can't afford to pay the mortgage, you won't lose your home.\n- Potential for appreciation - The value of the property can",
+   "A vaccine teaches the immune system by introducing a small piece of a virus or bacteria into the body. This is called an antigen. The immune system recognizes this antigen as foreign and mounts an immune response to it. This response includes the production of antibodies, which are proteins that can recognize and neutralize the antigen. The immune system also produces memory cells that can quickly recognize and respond to the same antigen in the future, providing long-lasting immunity. This process of vaccination is how vaccines work to protect people from diseases.",
+   "Here's a simple and nutritious dinner recipe that includes rice, eggs, and spinach:\n\n**Simple Spinach and Egg Rice Bowl**\n\n**Ingredients:**\n\n- 1 cup cooked rice\n- 2 eggs\n- 1 cup fresh spinach leaves\n- 1 tablespoon olive oil\n- Salt and pepper to taste\n- Optional: grated Parmesan cheese or nutritional yeast for added flavor\n\n**Instructions:**\n\n1. **Cook the Rice:** Rinse the rice under cold water until the water runs clear. In a medium saucepan, bring 2 cups of water to a boil. Add the rice and reduce heat to low. Cover and simmer for about 15-20 minutes, or until the rice is tender and the water is absorbed. Fluff with a fork and set aside.\n\n2. **Prepare the Eggs:** In a small bowl, beat the eggs with a pinch of salt and pepper. Heat a non-stick skillet over medium heat. Pour the beaten eggs into the skillet and cook until the eggs are set but still slightly runny. Use a spatula to fold the eggs into the skillet and cook for another 1-2 minutes. Remove from heat and let cool slightly.\n\n3. **Cook the Spinach:** In a separate pan,",
+   "The fall of the Western Roman Empire was a complex process that occurred over several centuries, and there are many factors that contributed to its decline. Some of the key factors include:\n\n1. Economic decline: The Western Roman Empire was heavily dependent on agriculture, and the decline of agriculture due to overgrazing and soil erosion led to a decline in the population and the economy.\n\n2. Political instability: The Western Roman Empire was plagued by political instability, with frequent civil wars and the rise of regional powers that challenged the authority of the emperor.\n\n3. Military decline: The Western Roman Empire had a large and well-trained army, but the decline in military technology and the rise of barbarian tribes led to a decline in the effectiveness of the Roman military.\n\n4. Religious and cultural changes: The Western Roman Empire was heavily influenced by Christianity, and the rise of other religions and cultural practices led to a decline in the influence of the Roman state.\n\n5. Barbarian invasions: The Western Roman Empire was repeatedly invaded by barbarian tribes, including the Visigoths, Vandals, and Ostrogoths, which weakened the empire and contributed to its decline.\n\nOverall, the fall of the Western Roman Empire was a result of a combination of economic, political, military, religious, and"
+  ]
+ }
+}
