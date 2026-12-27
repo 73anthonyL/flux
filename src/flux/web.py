@@ -35,10 +35,15 @@ class JsonHandler(BaseHTTPRequestHandler):
         return body
 
     def reply(self, status: int, body: dict) -> None:
-        data = json.dumps(body).encode()
+        self.reply_text(status, json.dumps(body), "application/json")
+
+    def reply_text(self, status: int, text: str, kind: str, worker: str | None = None) -> None:
+        data = text.encode()
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
+        if worker:
+            self.send_header("X-Flux-Worker", worker)
         self.end_headers()
         self.wfile.write(data)
 

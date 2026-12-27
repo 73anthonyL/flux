@@ -3,8 +3,12 @@
     python -m flux.router --workers 127.0.0.1:8001 127.0.0.1:8002
 
 Requests go where `routing.py` says. A worker that stops answering gets no more of them until its
-/health works again. If it had not begun to answer a request, another worker takes that over. An
-answer that breaks off halfway stays broken, because the client has already seen its beginning.
+/health works again, and another worker takes over what it had not finished.
+
+That includes answers of which the client already has the beginning. The same seed gives the same
+output, so the other worker writes the answer again, and the router leaves out what was already
+sent. It compares the two on the way. In float16 a near tie can turn out differently on another
+worker. If that happens within the part already sent, the answer breaks off.
 """
 
 from __future__ import annotations
@@ -13,10 +17,12 @@ import argparse
 import http.client
 import itertools
 import json
+import secrets
 import threading
 from collections.abc import Sequence
 
 from .kv_cache import Key
+from .monitor import write
 from .routing import Router, Routing, prefix_keys
 from .web import BadRequest, HttpServer, JsonHandler
 
@@ -49,6 +55,7 @@ class Fleet:
         self.router = Router(len(addresses), routing, **options)
         self.ids = itertools.count()
         self.lock = threading.Lock()
+        self.sent, self.failed = [0] * len(addresses), [0] * len(addresses)
         self.check_every = check_every
         self.closing = threading.Event()
         self.check()
@@ -81,7 +88,15 @@ class Fleet:
 
     def choose(self, request_id: int, keys: Sequence[Key], tokens: int) -> int | None:
         with self.lock:
-            return self.router.choose(request_id, keys, tokens)
+            chosen = self.router.choose(request_id, keys, tokens)
+            if chosen is not None:
+                self.sent[chosen] += 1
+            return chosen
+
+    def failure(self, i: int) -> None:
+        with self.lock:
+            self.failed[i] += 1
+            self.router.set_up(i, False)
 
     def answering(self, i: int, request_id: int) -> None:
         with self.lock:
@@ -103,6 +118,38 @@ class Fleet:
                 for address, worker in zip(self.addresses, self.router.workers, strict=True)
             ]
 
+    def metrics(self) -> str:
+        state = self.state()
+
+        def each(values: Sequence[float]) -> dict[str, float]:
+            return {
+                f'worker="{address}"': value
+                for address, value in zip(self.addresses, values, strict=True)
+            }
+
+        metrics = [
+            ("gauge", "worker_up", "1 if it gets requests.", [int(w["up"]) for w in state]),
+            ("gauge", "unfinished", "Requests now.", [w["unfinished"] for w in state]),
+            ("gauge", "unread_tokens", "Estimated.", [w["unread_tokens"] for w in state]),
+            ("counter", "sent_total", "Requests so far.", self.sent),
+            ("counter", "failures_total", "Requests with no answer.", self.failed),
+        ]
+        lines = [
+            line
+            for kind, name, about, values in metrics
+            for line in write(kind, f"flux_router_{name}", about, each(values))
+        ]
+        return "\n".join(lines) + "\n"
+
+
+class ClientGone(Exception):
+    pass
+
+
+def meaning(event: bytes) -> object:
+    """An event without its id and time, which are the worker's own."""
+    return None if event.strip() == b"[DONE]" else json.loads(event)["choices"]
+
 
 def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
     """`patience` is how long a worker may stay silent before the router gives up on an answer."""
@@ -113,72 +160,106 @@ def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
                 workers = fleet.state()
                 up = any(worker["up"] for worker in workers)
                 return self.reply(200 if up else 503, {"workers": workers})
+            if self.path == "/metrics":
+                return self.reply_text(200, fleet.metrics(), "text/plain; version=0.0.4")
             self.route(b"", {})
 
         def do_POST(self) -> None:
             try:
-                raw = self.read_raw()
-                body = self.parse(raw)
+                body = self.parse(self.read_raw())
             except BadRequest as error:
                 return self.fail(400, str(error))
-            self.route(raw, body)
+            if body.get("seed") is None:  # so that a second worker would write the same
+                body["seed"] = secrets.randbits(32)
+            self.route(json.dumps(body).encode(), body)
 
         def route(self, raw: bytes, body: dict) -> None:
             keys, tokens = prompt_keys(body, fleet.router.key_tokens)
             request_id, failures = next(fleet.ids), 0
+            sent: list[bytes] = []  # the events that the client has
             while failures < TRIES:
                 worker = fleet.choose(request_id, keys, tokens)
                 if worker is None:
                     break
+                connection = http.client.HTTPConnection(fleet.addresses[worker], timeout=5)
                 try:
-                    connection = http.client.HTTPConnection(fleet.addresses[worker], timeout=5)
                     try:
                         connection.connect()
                     except OSError:  # it never saw the request, so this is not a failure of it
-                        fleet.set_up(worker, False)
+                        fleet.failure(worker)
                         continue
-                    with connection.sock:
-                        connection.sock.settimeout(patience)
-                        if self.forward(connection, worker, request_id, raw):
-                            return
+                    connection.sock.settimeout(patience)
+                    if self.forward(connection, worker, request_id, raw, sent):
+                        return
                     failures += 1
-                    fleet.set_up(worker, False)
+                    fleet.failure(worker)
+                except ClientGone:
+                    return  # closing the connection tells the worker
                 finally:
+                    connection.close()
                     fleet.finished(worker, request_id)
-            self.fail(503, "no worker could answer")
+            if not sent:
+                self.fail(503, "no worker could answer")
 
         def forward(
-            self, connection: http.client.HTTPConnection, worker: int, request_id: int, raw: bytes
+            self,
+            connection: http.client.HTTPConnection,
+            worker: int,
+            request_id: int,
+            raw: bytes,
+            sent: list[bytes],
         ) -> bool:
-            """Pass the answer on while it arrives. False if there was none."""
+            """Pass an answer on. False if the worker failed before the end of it."""
             try:
                 headers = {"Content-Type": "application/json"} if raw else {}
                 connection.request(self.command, self.path, raw or None, headers)
-                response = connection.getresponse()
+                with connection.getresponse() as response:
+                    if response.status >= 500:
+                        return False
+                    fleet.answering(worker, request_id)
+                    kind = response.headers.get("Content-Type", "")
+                    if kind == "text/event-stream":
+                        return self.pass_events_on(response, fleet.addresses[worker], sent)
+                    text = response.read().decode()
             except TimeoutError:
-                self.fail(504, "the worker took too long")
+                if not sent:
+                    self.fail(504, "the worker took too long")
                 return True
             except (OSError, http.client.HTTPException):
                 return False
-            with response:  # closes the connection for real, so that the worker can stop
-                if response.status >= 500:
-                    return False
-                fleet.answering(worker, request_id)
-                self.pass_on(response, fleet.addresses[worker])
+            if not sent:
+                self.reply_text(response.status, text, kind, fleet.addresses[worker])
             return True
 
-        def pass_on(self, response: http.client.HTTPResponse, address: str) -> None:
-            try:
-                self.send_response(response.status)
-                for name in ("Content-Type", "Content-Length", "Cache-Control"):
-                    if value := response.headers.get(name):
-                        self.send_header(name, value)
+        def pass_events_on(
+            self, response: http.client.HTTPResponse, address: str, sent: list[bytes]
+        ) -> bool:
+            again = list(sent)  # what this worker has to repeat first
+            if not sent:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
                 self.send_header("X-Flux-Worker", address)
                 self.end_headers()
-                while piece := response.read1(65_536):
-                    self.wfile.write(piece)
-            except (OSError, http.client.HTTPException):
-                pass  # either side is gone, and closing both connections tells the other one
+            position = 0
+            for line in response:
+                if not line.startswith(b"data: "):
+                    continue  # an empty line ends each event
+                if not line.endswith(b"\n"):
+                    return False
+                position += 1
+                if position <= len(again):
+                    if meaning(line[6:]) != meaning(again[position - 1]):
+                        return True  # it would not fit to what the client has
+                    continue
+                try:
+                    self.wfile.write(line + b"\n")
+                except OSError as error:
+                    raise ClientGone from error
+                sent.append(line[6:])
+                if line.strip() == b"data: [DONE]":
+                    return True
+            return False
 
     return Handler
 

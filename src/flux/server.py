@@ -32,6 +32,7 @@ from .grammar import Grammar
 from .graphs import CudaRecorder
 from .kv_cache import KVCache
 from .model import Qwen2
+from .monitor import Monitor
 from .patterns import Unsupported
 from .scheduler import Request, SchedulerConfig
 from .web import BadRequest, HttpServer, JsonHandler
@@ -58,7 +59,7 @@ class Serving:
     """Runs the engine on its own thread. The other methods may be called from any thread."""
 
     def __init__(self, engine: Engine) -> None:
-        self.engine = engine
+        self.engine, self.monitor = engine, Monitor(engine)
         self.failure: Exception | None = None
         self._ids = itertools.count()
         self._inbox: queue.SimpleQueue[tuple[str, Stream | None]] = queue.SimpleQueue()
@@ -67,7 +68,8 @@ class Serving:
         self._thread.start()
 
     def submit(self, prompt: list[int], max_new_tokens: int, **options: object) -> Stream:
-        request = Request(next(self._ids), prompt, max_new_tokens, **options)
+        arrival = self.engine.executor.now()
+        request = Request(next(self._ids), prompt, max_new_tokens, arrival=arrival, **options)
         stream = Stream(request)
         self._inbox.put(("submit", stream))
         return stream
@@ -88,7 +90,7 @@ class Serving:
                     return
                 self._handle(action, stream)
             try:
-                _, finished = self.engine.step()
+                record, finished = self.engine.step()
             except Exception as error:  # the KV cache can no longer be trusted
                 self.failure = error
                 for stream in self._streams.values():
@@ -97,9 +99,11 @@ class Serving:
                 return
             for stream in self._streams.values():
                 request = stream.request
+                self.monitor.tokens_arrived(request, stream.sent)
                 for token in request.output[stream.sent :]:
                     stream.events.put(token)
                     stream.sent += 1
+            self.monitor.step_ended(record, finished)
             for request in finished:
                 self._streams.pop(request.id).events.put(None)
 
@@ -113,6 +117,7 @@ class Serving:
                 stream.events.put(error)
         elif self._streams.pop(request.id, None):  # it may have finished in the meantime
             self.engine.scheduler.cancel(request)
+            self.monitor.cancelled()
 
     def _refuse_everything(self) -> None:
         while True:
@@ -243,6 +248,8 @@ def make_handler(
             if self.path == "/health":
                 ok = serving.failure is None
                 self.reply(200 if ok else 500, {"status": "ok" if ok else str(serving.failure)})
+            elif self.path == "/metrics":
+                self.reply_text(200, serving.monitor.text(), "text/plain; version=0.0.4")
             elif self.path == "/v1/models":
                 self.reply(200, {"object": "list", "data": [{"id": model_name, "object": "model"}]})
             else:

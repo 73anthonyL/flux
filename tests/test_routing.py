@@ -214,6 +214,21 @@ class FakeWorker:
                         self.send_header("Content-Length", "100")
                         self.end_headers()
                         self.wfile.write(b"beginning")
+                    case "streams again" | "streams a bit" | "streams else" | "streams less":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream")
+                        self.end_headers()
+                        words = ["a", "b", "c", "d"]
+                        if worker.mood == "streams else":
+                            words[1] = "x"
+                        count = {"streams a bit": 2, "streams less": 1}.get(worker.mood, 4)
+                        for word in words[:count]:
+                            event = {"id": worker.address, "choices": [word]}
+                            self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                        if worker.mood == "streams a bit":
+                            self.wfile.write(b'data: {"id": "x", "cho')  # it dies here
+                        else:
+                            self.wfile.write(b"data: [DONE]\n\n")
                     case "streams":
                         self.send_response(200)
                         self.send_header("Content-Type", "text/event-stream")
@@ -314,6 +329,10 @@ def test_another_worker_takes_over(front, workers, mood):
     replies = [front.ask({"prompt": str(i) * 500}) for i in range(4)]
     assert [status for status, *_ in replies] == [200] * 4
     assert len(workers[0].seen) == 1  # after that it counted as down
+    metrics = front.ask({}, "/metrics", "GET")[1]
+    assert f'flux_router_worker_up{{worker="{workers[0].address}"}} 0' in metrics
+    assert f'flux_router_failures_total{{worker="{workers[0].address}"}} 1' in metrics
+    assert sum(front.fleet.sent) == 5  # one of the four was sent twice
     assert Counter(worker["up"] for worker in front.fleet.state()) == {True: 2, False: 1}
     workers[0].mood = "fine"
     front.fleet.check()
@@ -348,14 +367,47 @@ def test_a_refusal_is_the_answer(front, workers):
     assert all(worker["up"] for worker in front.fleet.state())
 
 
-def test_an_answer_that_breaks_off_is_not_started_again(front, workers):
+def test_a_whole_answer_that_breaks_off_is_asked_for_again(front, workers):
+    workers[0].mood = "stops halfway"
+    status, answer, worker = front.ask({"prompt": "x"})
+    assert status == 200 and json.loads(answer) == {"worker": worker}
+    assert len(workers[0].seen) == 1 and not front.fleet.state()[0]["up"]
+
+
+def words_of(text: str) -> list[str]:
+    events = [line.removeprefix("data: ") for line in text.split("\n\n") if line]
+    return [e if e == "[DONE]" else json.loads(e)["choices"][0] for e in events]
+
+
+def test_another_worker_goes_on_with_a_stream(front, workers):
+    workers[0].mood = "streams a bit"
+    workers[1].mood = workers[2].mood = "streams again"
+    _, text, _ = front.ask({"prompt": "x", "stream": True})
+    assert words_of(text) == ["a", "b", "c", "d", "[DONE]"]
+    (first,), (second,) = [worker.seen for worker in workers if worker.seen]
+    assert first == second and isinstance(first["seed"], int)  # both write the same
+    assert busy(front) == 0
+
+
+@pytest.mark.parametrize("mood", ["streams else", "streams less"])
+def test_a_stream_ends_if_the_other_worker_writes_something_else(front, workers, mood):
+    workers[0].mood = "streams a bit"
+    workers[1].mood = workers[2].mood = mood
+    _, text, _ = front.ask({"prompt": "x", "stream": True})
+    assert words_of(text) == ["a", "b"]  # without [DONE], the client knows that it is not whole
+
+
+def test_streams_are_not_started_again_forever(front, workers):
     for worker in workers:
-        worker.mood = "stops halfway"
-    _, response = front.open({"prompt": "x"})
-    with pytest.raises(http.client.IncompleteRead) as broken:
-        response.read()
-    assert broken.value.partial == b"beginning"
-    assert sum(len(worker.seen) for worker in workers) == 1
+        worker.mood = "streams a bit"
+    _, text, _ = front.ask({"prompt": "x", "stream": True})
+    assert words_of(text) == ["a", "b"]
+    assert sum(len(worker.seen) for worker in workers) == TRIES
+
+
+def test_a_seed_is_kept(front, workers):
+    front.ask({"prompt": "x", "seed": 0})
+    assert [worker.seen for worker in workers if worker.seen] == [[{"prompt": "x", "seed": 0}]]
 
 
 def test_pieces_arrive_while_the_worker_still_writes(front, workers):

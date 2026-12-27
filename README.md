@@ -186,6 +186,8 @@ curl http://127.0.0.1:8000/v1/chat/completions -d '{"stream": true,
   "messages": [{"role": "user", "content": "Why is the sky blue?"}]}'
 ```
 
+`/metrics` has counters and latency histograms for Prometheus.
+
 The API follows OpenAI's chat and text completions, with streaming, `temperature`, `top_p`, `seed`,
 `response_format`, `tools` and `tool_choice`. Clients that arrive while others are running join the
 next step, and a client that disconnects gives its memory back. A seeded output does not depend on
@@ -388,7 +390,7 @@ beginnings. Requests per second and GPU before more than 10% are slow, by the ta
 
 | Routing | 2 GPUs | 4 GPUs | 8 GPUs |
 |---|---|---|---|
-| Each worker in turn | 1.0 | 1.1 | 1.2 |
+| Each worker in turn | 1.1 | 1.1 | 1.2 |
 | Fewest unfinished requests | 1.1 | 1.3 | 1.5 |
 | **Least left to read** | **1.3** | **2.0** | **2.1** |
 
@@ -403,9 +405,13 @@ longest prompts alone take over 2 seconds to read. There, at 1 request per secon
 - **Not measured yet.** A run on two T4s is prepared, and its
   [prediction](results/t4_routing_prediction.json) was committed first. With two GPUs the gain
   should be small.
-- **When a worker fails,** the router sends it nothing more until its `/health` works again.
-  Requests it had not begun to answer go to another worker, at most twice, so that one harmful
-  request cannot take down all of them. An answer that breaks off halfway is not repeated.
+- **When a worker fails,** its clients do not notice. Another worker takes over its unfinished
+  requests, also those whose answer is already half sent. The same seed gives the same output, so
+  the other worker writes the answer again and the router leaves out what the client has. It
+  compares the two on the way, and breaks the answer off if they differ. A test kills one of three
+  busy server processes, and all 90 answers come out as if nothing had happened
+  ([`test_fleet.py`](tests/test_fleet.py)). That was on a CPU in float32. In float16 a near tie can
+  turn out differently on another worker. A request may take down two workers at most.
 
 [Preble](https://arxiv.org/abs/2407.00023) and Mooncake weigh cached prefixes against load in a
 similar way, for larger systems.
@@ -426,7 +432,7 @@ similar way, for larger systems.
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |
 | `src/flux/engine.py` | The serving loop |
 | `src/flux/tools.py` | Tool calls, in OpenAI's API and in Qwen2.5's own format |
-| `src/flux/server.py` | OpenAI-compatible HTTP server with streaming |
+| `src/flux/server.py`, `monitor.py` | OpenAI-compatible HTTP server with streaming, and its metrics |
 | `src/flux/router.py`, `routing.py` | One address in front of several servers, and which one gets a request |
 | `src/flux/cluster.py` | Several simulated engines behind the router |
 | `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |

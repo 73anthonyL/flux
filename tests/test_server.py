@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
@@ -21,6 +22,7 @@ from flux.scheduler import Request, SchedulerConfig
 tokenizers = pytest.importorskip("tokenizers")
 from flux import tools  # noqa: E402
 from flux.constrain import MARKS, token_bytes  # noqa: E402
+from flux.monitor import Histogram, write  # noqa: E402
 from flux.patterns import Unsupported  # noqa: E402
 from flux.server import Formats, HttpServer, Serving, Text, make_handler  # noqa: E402
 
@@ -454,3 +456,53 @@ def test_text_and_calls_are_separated():
     assert list(tools.separate(iter(["a", *call[:2]]))) == ["a", []]  # cut off
     spelled = ["<", "tool_call", ">", "\n{}"]
     assert list(tools.separate(iter(spelled))) == spelled
+
+
+def metrics_of(server) -> dict[str, float]:
+    connection = http.client.HTTPConnection(*server.server_address, timeout=30)
+    connection.request("GET", "/metrics")
+    lines = connection.getresponse().read().decode().splitlines()
+    values = [line.rsplit(" ", 1) for line in lines if not line.startswith("#")]
+    return {name.removeprefix("flux_"): float(value) for name, value in values}
+
+
+def test_metrics_add_up(server):
+    before = metrics_of(server)
+    assert (
+        before["requests_running"] == before["requests_waiting"] == before["step_seconds_sum"] == 0
+    )
+    assert before["kv_blocks_free"] == before["kv_blocks"] == BLOCKS
+    usage = Counter()
+    for i in range(3):
+        reply = json.loads(post(server, {"prompt": "the same words " * 3, "max_tokens": 5 + i})[1])
+        usage.update({k: v for k, v in reply["usage"].items() if isinstance(v, int)})
+        usage["cached"] += reply["usage"]["prompt_tokens_details"]["cached_tokens"]
+    wait_until_idle(server.serving)
+    after = metrics_of(server)
+    assert after["prompt_tokens_total"] == usage["prompt_tokens"]
+    assert after["cached_prompt_tokens_total"] == usage["cached"] > 0
+    assert after["output_tokens_total"] == usage["completion_tokens"]
+    assert after['requests_total{reason="length"}'] + after['requests_total{reason="stop"}'] == 3
+    assert after["time_to_first_token_seconds_count"] == 3
+    assert after["time_between_tokens_seconds_count"] == usage["completion_tokens"] - 3
+    buckets = [v for k, v in after.items() if k.startswith("time_to_first_token_seconds_bucket")]
+    assert buckets == sorted(buckets) and buckets[-1] == 3
+    assert 0 < after["time_to_first_token_seconds_sum"] < 30
+
+
+def test_a_value_on_a_bound_belongs_to_that_bucket():
+    histogram = Histogram((1, 2))
+    for value in (0.5, 1, 1.5, 2, 9):
+        histogram.add(value)
+    assert histogram.counts == [2, 2, 1]
+    assert 'x_bucket{le="2"} 4' in list(write("histogram", "x", "", histogram))
+
+
+def test_requests_arrive_when_they_are_submitted(server):
+    """Otherwise every request looks as if it had waited since the server started."""
+    clock = server.serving.engine.executor
+    time.sleep(0.05)
+    before = clock.now()
+    stream = server.serving.submit([1, 2, 3], 2)
+    assert 0 < before <= stream.request.arrival <= clock.now()
+    assert len(list(stream)) == 2
