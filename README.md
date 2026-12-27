@@ -249,6 +249,10 @@ five refusals are schemas that would need more than 32,000 states.
   only if flux can prove that no answer it writes fits two of the alternatives.
 - **It feeds the guessing.** Where the schema leaves no choice, such as in the name of a required
   property, the text is offered as a guess, and one step checks all of it.
+- **Compiled in a process of its own.** Python runs one thread at a time, so a schema that took 0.6 s
+  to compile inside the server stopped all other answers for 0.63 s, on the M1 with 16 requests.
+  From another process the longest step is 27 ms, against 23 ms with nothing to compile
+  ([`stall.py`](bench/stall.py)).
 - **What it does not do.** The answer has the right form, but its content is up to the model.
   Properties come in the order of the schema, and ones the schema does not name are never written.
 
@@ -425,6 +429,7 @@ similar way, for larger systems.
 | `src/flux/scheduler.py` | Who runs in each step, and for how many tokens |
 | `src/flux/speculation.py` | Guesses the next tokens from repeated text |
 | `src/flux/grammar.py`, `schemas.py`, `patterns.py` | Turns a JSON schema into an automaton |
+| `src/flux/compiler.py` | Compiles schemas in a process of its own |
 | `src/flux/constrain.py` | Rules out the tokens that would leave the automaton |
 | `src/flux/model.py` | Qwen2 forward pass over a mixed batch of decodes and prompt chunks |
 | `src/flux/executor.py` | Runs a step on a real model or on a virtual clock |

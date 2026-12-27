@@ -3,6 +3,8 @@
 import http.client
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 from collections import Counter
@@ -21,10 +23,13 @@ from flux.scheduler import Request, SchedulerConfig
 
 tokenizers = pytest.importorskip("tokenizers")
 from flux import tools  # noqa: E402
+from flux.compiler import Compiler, compile_now  # noqa: E402
 from flux.constrain import MARKS, token_bytes  # noqa: E402
+from flux.grammar import Grammar  # noqa: E402
 from flux.monitor import Histogram, write  # noqa: E402
 from flux.patterns import Unsupported  # noqa: E402
 from flux.server import Formats, HttpServer, Serving, Text, make_handler  # noqa: E402
+from flux.web import BadRequest  # noqa: E402
 
 BLOCKS = 400
 
@@ -506,3 +511,68 @@ def test_requests_arrive_when_they_are_submitted(server):
     stream = server.serving.submit([1, 2, 3], 2)
     assert 0 < before <= stream.request.arrival <= clock.now()
     assert len(list(stream)) == 2
+
+
+def test_the_compiler_answers_from_its_own_process():
+    compiler = Compiler()
+    try:
+        schema = {"type": "object", "properties": {"a": {"enum": ["é", 2]}}, "required": ["a"]}
+        for kind, wanted in (("schema", schema), ("tools", [WEATHER, TIME])):
+            there, here = compiler(kind, wanted), compile_now(kind, wanted)
+            assert (there.table == here.table).all() and (there.distance == here.distance).all()
+        with pytest.raises(Unsupported, match="multipleOf"):
+            compiler("schema", {"multipleOf": 3})
+        compiler.process.kill()
+        with pytest.raises(RuntimeError, match="died"):
+            compiler("schema", schema)
+        assert compiler("schema", schema).accepting.any()  # a new process took its place
+    finally:
+        compiler.close()
+
+
+def test_the_compiler_ends_with_the_server():
+    code = "from flux.compiler import Compiler; import os; c = Compiler(); c('schema', {}); "
+    code += "print(c.process.pid, flush=True); os.kill(os.getpid(), 9)"
+    path = os.pathsep.join(sys.path)
+    server = subprocess.run(
+        [sys.executable, "-c", code], env=os.environ | {"PYTHONPATH": path}, stdout=subprocess.PIPE
+    )
+    deadline = time.time() + 10
+    while True:
+        try:
+            os.kill(int(server.stdout), 0)  # only asks whether it is there
+        except ProcessLookupError:
+            break
+        assert time.time() < deadline
+        time.sleep(0.02)
+
+
+def test_a_schema_is_compiled_once_and_holds_up_only_those_who_need_it():
+    proceed, compiled = threading.Event(), []
+
+    def slow(kind: str, wanted: object) -> Grammar:
+        compiled.append(wanted)
+        if wanted == {"const": "slow"}:
+            assert proceed.wait(10)
+        if wanted == {"const": "dies"} and compiled.count(wanted) == 1:
+            raise RuntimeError
+        return compile_now(kind, wanted)
+
+    formats = Formats(Text(byte_tokenizer()), VOCAB, torch.device("cpu"), slow)
+    with ThreadPoolExecutor(4) as pool:
+        waiting = [pool.submit(formats.get, "schema", {"const": "slow"}) for _ in range(3)]
+        assert formats.get("schema", {"const": 1}) is formats.get("schema", {"const": 1})
+        assert not any(job.done() for job in waiting)
+        proceed.set()
+        assert len({job.result() for job in waiting}) == 1
+    for _ in range(2):  # a refusal is remembered
+        with pytest.raises(BadRequest, match="multipleOf"):
+            formats.get("schema", {"multipleOf": 3})
+    with pytest.raises(BadRequest, match="could not be compiled"):
+        formats.get("schema", {"const": "dies"})
+    assert formats.get("schema", {"const": "dies"})  # that is not
+    assert [compiled.count(w) for w in ({"const": "slow"}, {"const": 1}, {"multipleOf": 3})] == [
+        1,
+        1,
+        1,
+    ]

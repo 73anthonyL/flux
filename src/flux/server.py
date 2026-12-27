@@ -18,6 +18,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from concurrent.futures import Future
 from pathlib import Path
 
 import torch
@@ -25,6 +26,7 @@ from tokenizers import Tokenizer
 from tokenizers.decoders import DecodeStream
 
 from . import tools
+from .compiler import Compiler, compile_now
 from .constrain import Guide, Rules, Vocabulary, token_bytes
 from .engine import Engine
 from .executor import TorchExecutor
@@ -193,27 +195,47 @@ class Formats:
 
     KEEP = 8  # with at most 70 MB of GPU memory each for Qwen2.5
 
-    def __init__(self, text: Text, vocab_size: int, device: torch.device) -> None:
+    def __init__(
+        self,
+        text: Text,
+        vocab_size: int,
+        device: torch.device,
+        compile_: Callable[[str, object], Grammar] = compile_now,
+    ) -> None:
         tokens = token_bytes(text.tokenizer, vocab_size)
         self.vocabulary = Vocabulary(tokens, text.stop_tokens, text.encode, device)
-        self.tokenizer = text.tokenizer
-        self.rules: dict[str, Rules] = {}
+        self.tokenizer, self.compile = text.tokenizer, compile_
+        self.rules: dict[str, Future[Rules]] = {}
         self.lock = threading.Lock()
 
-    def compile(self, key: str, make: Callable[[], Grammar]) -> Rules:
+    def get(self, kind: str, wanted: object) -> Rules:
+        """The rules for a schema or a list of tools. Requests for the same ones share them, and
+        only wait if they are still being compiled. A refusal is remembered as well."""
+        key = json.dumps([kind, wanted])
         with self.lock:
-            rules = self.rules.pop(key, None)
-            if rules is None:
-                try:
-                    rules = Rules(make(), self.vocabulary)
-                except Unsupported as error:
-                    raise BadRequest(f"this schema is not supported: {error}") from error
-                except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
-                    raise BadRequest("the schema is not valid") from error
+            found = self.rules.pop(key, None)
+            new = found is None
+            if new:
+                found = Future()
                 if len(self.rules) >= self.KEEP:
                     del self.rules[next(iter(self.rules))]
-            self.rules[key] = rules  # the latest one is last
-        return rules
+            self.rules[key] = found  # the latest one is last
+        if new:
+            try:
+                found.set_result(Rules(self.compile(kind, wanted), self.vocabulary))
+            except Exception as error:
+                found.set_exception(error)
+        try:
+            return found.result()
+        except Unsupported as error:
+            raise BadRequest(f"this schema is not supported: {error}") from error
+        except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
+            raise BadRequest("the schema is not valid") from error
+        except RuntimeError as error:  # maybe not the fault of this schema, so it may try again
+            with self.lock:
+                if self.rules.get(key) is found:
+                    del self.rules[key]
+            raise BadRequest("the schema could not be compiled") from error
 
     def guide(self, wanted: object, prompt_tokens: int) -> Guide | None:
         """`response_format` of OpenAI's API."""
@@ -226,11 +248,11 @@ class Formats:
             schema = wanted["json_schema"].get("schema", {})
         else:
             raise BadRequest("response_format must be text, json_object or json_schema")
-        return Guide(self.compile(json.dumps(schema), lambda: Grammar(schema)), prompt_tokens)
+        return Guide(self.get("schema", schema), prompt_tokens)
 
     def calls(self, offered: list[dict], required: bool, prompt_tokens: int) -> Guide:
         """Holds calls to the schemas of the tools, from the token that announces one."""
-        rules = self.compile("tools" + json.dumps(offered), lambda: tools.calls_grammar(offered))
+        rules = self.get("tools", offered)
         trigger = None if required else self.tokenizer.token_to_id(tools.BEGIN)
         return Guide(rules, prompt_tokens, trigger)
 
@@ -295,12 +317,14 @@ def make_handler(
                 else:
                     self.send_whole(chat, stream, pieces)
             except ConnectionError:
-                serving.cancel(stream)
+                pass  # the client has left
             except ValueError as error:
                 self.fail(400, str(error))
             except RuntimeError as error:
                 if not self.streaming:  # otherwise the missing [DONE] tells the client
                     self.fail(500, str(error))
+            finally:
+                serving.cancel(stream)  # does nothing if it has finished
 
         def wanted_tools(self, body: dict) -> tuple[list[dict], bool]:
             """The tools that may be called, and whether one has to be."""
@@ -444,7 +468,7 @@ def main() -> None:
         ),
     )
     text = Text(Tokenizer.from_file(str(args.model / "tokenizer.json")))
-    formats = Formats(text, model.config.vocab_size, model.device)
+    formats = Formats(text, model.config.vocab_size, model.device, Compiler())
     handler = make_handler(Serving(engine), text, formats, args.model.name)
     server = HttpServer((args.host, args.port), handler)
     attention = type(engine.executor.decode_attention).__name__

@@ -11,8 +11,7 @@ import re
 import secrets
 from collections.abc import Iterator
 
-from .constrain import MARKS
-from .grammar import Grammar
+from .grammar import MARKS, Grammar
 from .patterns import Unsupported
 
 BEGIN, END = "<tool_call>", "</tool_call>"

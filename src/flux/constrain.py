@@ -10,14 +10,10 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from .grammar import DEAD, Grammar
+from .grammar import DEAD, MARKS, Grammar
 
 if TYPE_CHECKING:
     from tokenizers import Tokenizer
-
-MARKS = {"<tool_call>": b"\xfe", "</tool_call>": b"\xff"}
-"""Tokens with a meaning of their own, and how a grammar writes them. UTF-8 never uses these bytes,
-so the model cannot spell such a token with others, and it cannot appear inside a string."""
 
 AT_ONCE = 32
 """States worked out together. Each takes a few MB on the way for Qwen2.5."""

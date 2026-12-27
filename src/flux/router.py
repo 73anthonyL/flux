@@ -234,7 +234,6 @@ def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
         def pass_events_on(
             self, response: http.client.HTTPResponse, address: str, sent: list[bytes]
         ) -> bool:
-            again = list(sent)  # what this worker has to repeat first
             if not sent:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -248,8 +247,8 @@ def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
                 if not line.endswith(b"\n"):
                     return False
                 position += 1
-                if position <= len(again):
-                    if meaning(line[6:]) != meaning(again[position - 1]):
+                if position <= len(sent):  # it has to repeat these first
+                    if meaning(line[6:]) != meaning(sent[position - 1]):
                         return True  # it would not fit to what the client has
                     continue
                 try:

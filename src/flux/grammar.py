@@ -41,6 +41,10 @@ from .schemas import (
 if TYPE_CHECKING:
     pass
 
+MARKS = {"<tool_call>": b"\xfe", "</tool_call>": b"\xff"}
+"""Tokens with a meaning of their own, and how a grammar writes them. UTF-8 never uses these bytes,
+so the model cannot spell such a token with others, and it cannot appear inside a string."""
+
 MAX_STATES = 32_000
 ANY_DEPTH = 2
 """Where a schema allows any value, nesting stops here. Without a limit it would take a stack."""
