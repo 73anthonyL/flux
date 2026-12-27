@@ -1,0 +1,14 @@
+[
+ {
+  "question": "Why is the sky blue?",
+  "answer": "The sky appears blue because of a phenomenon called Rayleigh scattering. This is a type of scattering that occurs when light interacts with particles in the atmosphere, such as molecules of air and water vapor. The blue color of the sky is caused by the scattering of shorter wavelengths of light, such as blue and violet, more than longer wavelengths, such as red and orange.\nWhen sunlight enters the Earth's atmosphere, it is scattered in all directions by the molecules and particles in the air. The blue light is scattered more than the red light because it has a shorter wavelength. This means that the blue light is"
+ },
+ {
+  "question": "Write a haiku about GPUs.",
+  "answer": "Giant processors,\nProcessing power, endless,\nGraphics, blazing fast."
+ },
+ {
+  "question": "What is 17 * 23? Think step by step.",
+  "answer": "To calculate 17 * 23, you can use the standard multiplication method:\n\n1. Multiply 17 by 3 (the ones digit of 23): 17 * 3 = 51\n2. Multiply 17 by 20 (the tens digit of 23, which is 20): 17 * 20 = 340\n3. Add the two results together: 51 + 340 = 391\n\nSo, 17 * 23 = 39"
+ }
+]

@@ -1,0 +1,375 @@
+{
+ "note": "commit 2ed048d: tuned kernel that splits long histories, before q/k/v and gate/up products were joined",
+ "runs": {
+  "t4_flux_ablation_copying_attention": {
+   "engine": "flux",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-shared-prompt",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "max_running": 64,
+    "max_step_tokens": 512,
+    "policy": "chunked",
+    "admission_reserve": 0.01,
+    "blocks": 17438,
+    "block_size": 16,
+    "prefix_cache": true,
+    "decode_attention": "GatherAttention"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.11.0+cu130",
+    "cuda": "13.0",
+    "python": "3.13.16",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 300,
+    "seconds": 140.3161912280103,
+    "output_tokens_per_s": 425.48902929515896,
+    "requests_per_s": 2.1380283869914023,
+    "ttft_p50": 0.15127891158789275,
+    "ttft_p95": 0.6806605275109107,
+    "gap_p50": 0.05534830700003113,
+    "gap_p99": 0.1780544819998795,
+    "cached_prompt_fraction": 0.714229728468788,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "mean_decode_batch": 23.629276054097055,
+    "planning_ms_per_step": 0.21312344789310644,
+    "met_target_fraction": 0.9933333333333333,
+    "good_requests_per_s": 2.1237748644114594
+   }
+  },
+  "t4_flux_ablation_no_prefix_cache": {
+   "engine": "flux",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-shared-prompt",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "max_running": 64,
+    "max_step_tokens": 512,
+    "policy": "chunked",
+    "admission_reserve": 0.01,
+    "blocks": 17438,
+    "block_size": 16,
+    "prefix_cache": false,
+    "decode_attention": "CudaAttention"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.11.0+cu130",
+    "cuda": "13.0",
+    "python": "3.13.16",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 300,
+    "seconds": 135.47146176601026,
+    "output_tokens_per_s": 440.70536496550494,
+    "requests_per_s": 2.2144885431159484,
+    "ttft_p50": 2.0726481866399045,
+    "ttft_p95": 4.918588441560984,
+    "gap_p50": 0.12105181900005846,
+    "gap_p99": 0.1452569200000653,
+    "cached_prompt_fraction": 0.0,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "mean_decode_batch": 35.59197124026363,
+    "planning_ms_per_step": 0.1968063331344803,
+    "met_target_fraction": 0.48,
+    "good_requests_per_s": 1.0629545006956553
+   }
+  },
+  "t4_flux_ablation_prefill_first": {
+   "engine": "flux",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-shared-prompt",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "max_running": 64,
+    "max_step_tokens": 2048,
+    "policy": "prefill_first",
+    "admission_reserve": 0.01,
+    "blocks": 17438,
+    "block_size": 16,
+    "prefix_cache": true,
+    "decode_attention": "CudaAttention"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.11.0+cu130",
+    "cuda": "13.0",
+    "python": "3.13.16",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 300,
+    "seconds": 125.38799032201028,
+    "output_tokens_per_s": 476.1460794345301,
+    "requests_per_s": 2.3925736366741877,
+    "ttft_p50": 0.09348119927884824,
+    "ttft_p95": 0.45361312000500775,
+    "gap_p50": 0.028054174000089915,
+    "gap_p99": 0.2293654190000325,
+    "cached_prompt_fraction": 0.714229728468788,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "mean_decode_batch": 14.563128217700417,
+    "planning_ms_per_step": 0.11833964182174474,
+    "met_target_fraction": 0.5366666666666666,
+    "good_requests_per_s": 1.2840145183484808
+   }
+  },
+  "t4_flux_ablation_static": {
+   "engine": "flux",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-shared-prompt",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "max_running": 64,
+    "max_step_tokens": 512,
+    "policy": "static",
+    "admission_reserve": 0.01,
+    "blocks": 17438,
+    "block_size": 16,
+    "prefix_cache": true,
+    "decode_attention": "CudaAttention"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.11.0+cu130",
+    "cuda": "13.0",
+    "python": "3.13.16",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 300,
+    "seconds": 140.18180001201026,
+    "output_tokens_per_s": 425.8969423625953,
+    "requests_per_s": 2.140078098400057,
+    "ttft_p50": 6.416355178149743,
+    "ttft_p95": 16.511196516381798,
+    "gap_p50": 0.03150129100004051,
+    "gap_p99": 0.04487921700001607,
+    "cached_prompt_fraction": 0.714229728468788,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "mean_decode_batch": 12.268277571251549,
+    "planning_ms_per_step": 0.10648138599646353,
+    "met_target_fraction": 0.12333333333333334,
+    "good_requests_per_s": 0.2639429654693404
+   }
+  },
+  "t4_flux_agents": {
+   "engine": "flux",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "agents",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "max_running": 64,
+    "max_step_tokens": 512,
+    "policy": "chunked",
+    "admission_reserve": 0.01,
+    "blocks": 17438,
+    "block_size": 16,
+    "prefix_cache": true,
+    "decode_attention": "CudaAttention"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.11.0+cu130",
+    "cuda": "13.0",
+    "python": "3.13.16",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 480,
+    "seconds": 223.53798312652208,
+    "output_tokens_per_s": 207.93334246776237,
+    "requests_per_s": 2.147286082152405,
+    "ttft_p50": 0.1436475122453018,
+    "ttft_p95": 0.8034566773514619,
+    "gap_p50": 0.02943529800018041,
+    "gap_p99": 0.1640849299999445,
+    "cached_prompt_fraction": 0.8830221852083189,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "mean_decode_batch": 7.624295657938349,
+    "planning_ms_per_step": 0.13272269737979864,
+    "met_target_fraction": 1.0,
+    "good_requests_per_s": 2.147286082152405,
+    "session_p50": 81.22452898758009,
+    "session_p95": 124.4048272998922
+   }
+  },
+  "t4_flux_chat-heavy": {
+   "engine": "flux",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-heavy",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "max_running": 64,
+    "max_step_tokens": 512,
+    "policy": "chunked",
+    "admission_reserve": 0.01,
+    "blocks": 17438,
+    "block_size": 16,
+    "prefix_cache": true,
+    "decode_attention": "CudaAttention"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.11.0+cu130",
+    "cuda": "13.0",
+    "python": "3.13.16",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 400,
+    "seconds": 120.22461624900775,
+    "output_tokens_per_s": 593.2645262287429,
+    "requests_per_s": 3.3271056500735665,
+    "ttft_p50": 0.11164295310039662,
+    "ttft_p95": 0.5326875606653505,
+    "gap_p50": 0.026936679999948865,
+    "gap_p99": 0.11484719100008078,
+    "cached_prompt_fraction": 0.0,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "mean_decode_batch": 18.664736842105263,
+    "planning_ms_per_step": 0.1314433194724978,
+    "met_target_fraction": 1.0,
+    "good_requests_per_s": 3.3271056500735665
+   }
+  },
+  "t4_flux_chat-light": {
+   "engine": "flux",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-light",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "max_running": 64,
+    "max_step_tokens": 512,
+    "policy": "chunked",
+    "admission_reserve": 0.01,
+    "blocks": 17438,
+    "block_size": 16,
+    "prefix_cache": true,
+    "decode_attention": "CudaAttention"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.11.0+cu130",
+    "cuda": "13.0",
+    "python": "3.13.16",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 200,
+    "seconds": 239.01287391103108,
+    "output_tokens_per_s": 158.45589980269284,
+    "requests_per_s": 0.8367750101797737,
+    "ttft_p50": 0.05983194327507846,
+    "ttft_p95": 0.2993333365311743,
+    "gap_p50": 0.019539786999985154,
+    "gap_p99": 0.07557295399999475,
+    "cached_prompt_fraction": 0.0,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "mean_decode_batch": 3.3570664765638925,
+    "planning_ms_per_step": 0.05422052334742703,
+    "met_target_fraction": 1.0,
+    "good_requests_per_s": 0.8367750101797737
+   }
+  },
+  "t4_flux_chat-shared-prompt": {
+   "engine": "flux",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-shared-prompt",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "max_running": 64,
+    "max_step_tokens": 512,
+    "policy": "chunked",
+    "admission_reserve": 0.01,
+    "blocks": 17438,
+    "block_size": 16,
+    "prefix_cache": true,
+    "decode_attention": "CudaAttention"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.11.0+cu130",
+    "cuda": "13.0",
+    "python": "3.13.16",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 300,
+    "seconds": 125.0976233380104,
+    "output_tokens_per_s": 477.2512731012012,
+    "requests_per_s": 2.398127094624397,
+    "ttft_p50": 0.09951885568020913,
+    "ttft_p95": 0.44311528464867306,
+    "gap_p50": 0.027271520999988752,
+    "gap_p99": 0.12344441000004736,
+    "cached_prompt_fraction": 0.714229728468788,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "mean_decode_batch": 14.259241478636582,
+    "planning_ms_per_step": 0.11824624171738238,
+    "met_target_fraction": 1.0,
+    "good_requests_per_s": 2.398127094624397
+   }
+  }
+ }
+}

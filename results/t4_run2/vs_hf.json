@@ -1,0 +1,60 @@
+{
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ },
+ "settings": {
+  "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+  "device": "cuda",
+  "requests": "64",
+  "new_tokens": "128",
+  "step_tokens": "512",
+  "kv_tokens": "65536",
+  "rounds": "3",
+  "out": "results/t4_vs_hf.json"
+ },
+ "seconds": {
+  "flux": [
+   7.487275877999991,
+   7.145378430000164,
+   7.143529142000034
+  ],
+  "hugging face": [
+   22.84068764199992,
+   22.457286065000062,
+   22.65054123899995
+  ]
+ },
+ "output_tokens": 8192,
+ "identical_outputs": 61,
+ "splits": [
+  {
+   "request": 15,
+   "token": 41,
+   "flux_minus_other_float32": -0.011096954345703125,
+   "flux_minus_other_measured": -0.015625,
+   "typical_gap_float32": 0.7102575302124023,
+   "both_in_top_two": true
+  },
+  {
+   "request": 30,
+   "token": 1,
+   "flux_minus_other_float32": 0.004093170166015625,
+   "flux_minus_other_measured": 0.0,
+   "typical_gap_float32": 0.004093170166015625,
+   "both_in_top_two": true
+  },
+  {
+   "request": 50,
+   "token": 2,
+   "flux_minus_other_float32": -0.009717941284179688,
+   "flux_minus_other_measured": -0.0234375,
+   "typical_gap_float32": 0.5484762191772461,
+   "both_in_top_two": true
+  }
+ ]
+}

@@ -18,44 +18,61 @@ same engine with one thing changed:
 
 | | Median gap between tokens | 99th percentile gap | Median time to first token |
 |---|---|---|---|
-| flux | 34 ms | 126 ms | 0.11 s |
-| Copying attention instead of the kernel | 56 ms | 187 ms | 0.16 s |
-| Whole prompts first, up to 2048 tokens per step | 35 ms | 282 ms | 0.09 s |
-| No prefix cache | 125 ms | 149 ms | 2.5 s |
-| Static batching | 37 ms | 48 ms | 10.7 s |
+| flux | 27 ms | 123 ms | 0.10 s |
+| Copying attention instead of the kernel | 55 ms | 178 ms | 0.15 s |
+| Whole prompts first, up to 2048 tokens per step | 28 ms | 229 ms | 0.09 s |
+| No prefix cache | 121 ms | 145 ms | 2.1 s |
+| Static batching | 32 ms | 45 ms | 6.4 s |
 
-- **Offline, against Hugging Face's continuous batching:** 1096 against 357 tokens/s for 64
-  prompts of random tokens, with 61 of 64 outputs identical. The other 3 are not explained yet;
-  the next run checks how close each choice was.
-- **Against vLLM:** no fair result yet. Released vLLM 0.36.0 falls back to a slow attention path
-  on this GPU ([issue #60821](https://github.com/vllm-project/vllm/issues/60821)), so beating it
-  would prove nothing. A run with the unmerged fix is in progress.
+- **Offline, against Hugging Face's continuous batching:** 1146 against 362 tokens/s for 64
+  prompts of random tokens, with 61 of 64 outputs identical. In the other 3 the engines split
+  where the two likeliest tokens were at most 0.011 apart in float32, which float16 rounding can
+  turn around. For scale, the median gap in the one that agreed for 41 tokens first was 0.71.
+- **Against vLLM:** no full comparison yet. Released vLLM 0.36.0 falls back to a slow attention
+  path on this GPU ([issue #60821](https://github.com/vllm-project/vllm/issues/60821)), so beating
+  it would prove nothing. A run with the unmerged fix is in progress.
 
-### A weakness these runs exposed, and the fix
+### A weakness the first run exposed, and the fix
 
-The table above was measured with a kernel that gave each request one thread block per KV head.
-A single request then used 2 of the GPU's 40 processors, and every step waited for the longest
-history in the batch. Long histories are now split between thread blocks, whose partial softmax
-results are merged by the same online rule. Each warp also starts several memory loads before it
-waits for the first. Within one sweep, splitting took 1 x 2048 from 203 to 39 us, and the extra
-loads added nothing there. They help where there is little to split: 1 x 256 went from 45 to
-38 us and 64 x 1024 from 249 to 230 us. One layer of attention on the T4:
+The first kernel gave each request one thread block per KV head. A single request then used 2 of
+the GPU's 40 processors, and it was slower than copying. Long histories are now split between
+thread blocks, whose partial softmax results are merged by the same online rule. Each warp also
+starts several memory loads before it waits for the first. One layer of attention on the T4:
 
-| Requests x longest history | Copying | Before the fix | After |
+| Requests x longest history | Copying | First kernel | Now |
 |---|---|---|---|
-| 1 x 2048 | 311 us | 443 us | 52 us |
-| 4 x 2048 | 393 us | 379 us | 86 us |
-| 16 x 2048 | 618 us | 261 us | 179 us |
-| 64 x 1024 | 894 us | 269 us | 219 us |
+| 1 x 2048 | 284 us | 443 us | 50 us |
+| 4 x 2048 | 361 us | 379 us | 75 us |
+| 16 x 2048 | 585 us | 261 us | 148 us |
+| 64 x 1024 | 896 us | 269 us | 203 us |
 
-"Before" comes from an earlier run than the other two columns. The kernel is now 3.0 to 6.0
-times faster than copying on all 11 shapes measured, and a whole decode step is 1.20 to 1.57
-times faster. [`tune_cuda.py`](bench/tune_cuda.py) then compared 30 settings; the best is now
-the default and averages about 5% faster than the one in this table. The serving table has not
-been measured again yet.
+"First kernel" comes from an earlier run than the other two columns. The kernel is now 3.4 to 5.7
+times faster than copying on all 11 shapes measured, and a whole decode step is 1.20 to 1.59
+times faster. Its settings are the best of 30 that [`tune_cuda.py`](bench/tune_cuda.py) compared.
+Within that sweep, splitting took 1 x 2048 from 203 to 39 us, and the extra loads added nothing
+there. They help where there is little to split: 1 x 256 went from 45 to 38 us.
 
-Raw numbers are in [`results/t4_run1`](results/t4_run1) and
-[`results/t4_tuning`](results/t4_tuning).
+**Was that really the cause?** If every step waited for its longest history, step time should
+follow the longest history before the fix and the total history after it. So a line through the
+number of requests and one of the two was fitted to the decode steps of three workloads and tested
+on the fourth ([`explain_steps.py`](bench/explain_steps.py)):
+
+| Median error on the unseen workload | First kernel | Now |
+|---|---|---|
+| Longest history in the batch | 2.5 to 5.3% | 4.5 to 11.3% |
+| Total history of the batch | 7 to 27% | 3.0 to 5.2% |
+
+Shared-prompt chat is the exception: there both lines now do about equally well (4.5 and 5.2%).
+The workload with the longest histories, simulated agents, gained the most: its median gap between
+tokens went from 48 to 29 ms.
+
+**What limits a step now** is the CPU, for small batches. With one request, the CPU spends 16 of
+19 ms launching work, and the GPU needs only 2.5 ms more to finish
+([`step_parts.py`](bench/step_parts.py)). Launching fewer and larger operations has since been
+added, and is not measured on the T4 yet.
+
+Raw numbers: [first run](results/t4_run1), [tuning](results/t4_tuning),
+[second run](results/t4_run2).
 
 ## The kernel
 
@@ -100,8 +117,9 @@ curl http://127.0.0.1:8000/v1/chat/completions -d '{"stream": true,
 The API follows OpenAI's chat and text completions, with streaming, `temperature`, `top_p` and
 `seed`. Clients that arrive while others are running join the next step, and a client that
 disconnects gives its memory back. A seeded output does not depend on who else is being served.
-It listens on this machine only by default and has no authentication. Tested so far with a tiny
-model and the real tokenizer, not yet with the full 1.5B weights.
+It listens on this machine only by default and has no authentication. Tested with a tiny
+model, and by hand with the full 1.5B weights on a T4
+([its answers](results/t4_run2/server_answers.json)).
 
 ## Guessing ahead
 
@@ -138,12 +156,11 @@ All three were too optimistic, the largest batch by the most.
 
 Partly. It predicts isolated steps well and served traffic less well.
 
-**On the T4**, with constants fitted on that GPU, the median error was 9.8% on unseen step shapes
-(3.3% for the three-parameter line) and 7 to 35% on served steps, where it was too fast overall
-on every workload. The model charges for the total history, but the time followed the longest
-one: a line through the number of requests and the longest history predicts decode steps of an
-unseen workload to 2.5 to 5.3%, against 7 to 27% with the total (`bench/explain_steps.py`). That
-fits the kernel weakness above.
+**On the T4**, with constants fitted on that GPU, the median error is 5.4% on unseen step shapes
+(3.5% for the three-parameter line) and 5 to 16% on served steps. With the first kernel, served
+steps were 7 to 35% off, because the model charges for the total history and that kernel made every
+step wait for the longest one. The model is still too fast on busy workloads: it underestimates
+the 99th percentile gap by 34 to 54%.
 
 **On the M1:**
 
