@@ -29,6 +29,7 @@ from .constrain import Guide, Rules, Vocabulary, token_bytes
 from .engine import Engine
 from .executor import TorchExecutor
 from .grammar import Grammar
+from .graphs import CudaRecorder
 from .kv_cache import KVCache
 from .model import Qwen2
 from .patterns import Unsupported
@@ -360,6 +361,9 @@ def main() -> None:
     parser.add_argument("--kv-gb", type=float, default=2.0)
     parser.add_argument("--max-running", type=int, default=64)
     parser.add_argument(
+        "--graphs", action="store_true", help="record decode steps as CUDA graphs when starting"
+    )
+    parser.add_argument(
         "--first-token-target",
         type=float,
         help="serve requests first that can still get their first token within this many seconds",
@@ -387,8 +391,10 @@ def main() -> None:
     blocks = TorchExecutor.blocks_that_fit(
         model.config, block, int(args.kv_gb * 1e9), dtype.itemsize
     )
+    executor = TorchExecutor(model, blocks, block, record=CudaRecorder() if args.graphs else None)
+    executor.record_all(args.max_running)
     engine = Engine(
-        TorchExecutor(model, blocks, block),
+        executor,
         KVCache(blocks, block),
         SchedulerConfig(
             max_running=args.max_running,

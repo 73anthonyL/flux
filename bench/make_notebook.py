@@ -119,10 +119,12 @@ STRUCTURED = """sh("pip install -q 'jsonschema[format]'")
 sh("python bench/structured.py coverage --out results/structured_coverage.json")
 sh(f"python bench/structured.py generate --model {MODEL} --out results/t4_structured.json")"""
 
-OVERLAP = """sh(f"python bench/overlap.py --model {MODEL} --out results/t4_overlap.json")
-for workload in ["chat-light", "chat-shared-prompt"]:
-    sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} --overlap "
-       f"--attention {ATTENTION} --out results/t4_flux_overlap_{workload}.json")"""
+LAUNCHING = """sh(f"python bench/launching.py --model {MODEL} --out results/t4_launching.json")
+for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
+    for name, flags in {"in_turn": "", "recorded": "--graphs",
+                        "recorded_overlap": "--graphs --overlap"}.items():
+        sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} {flags} "
+           f"--attention {ATTENTION} --out results/t4_flux_{name}_{workload}.json")"""
 
 SERVER = """import json, time, urllib.request
 server = subprocess.Popen([sys.executable, "-m", "flux.server", "--model", MODEL])
@@ -214,7 +216,10 @@ shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--only", choices=["tune", "flux", "vllm", "capacity", "structured", "order"]
+        "--only",
+        nargs="+",
+        default=[],
+        choices=["tune", "flux", "vllm", "capacity", "structured", "order", "launching"],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
     args = parser.parse_args()
@@ -248,25 +253,28 @@ def main() -> None:
         SPECULATE,
         STRUCTURED,
         FLUX,
-        OVERLAP,
+        LAUNCHING,
         ABLATION,
         HUGGING_FACE,
     ]
     patched = [VLLM_WORKLOADS, VLLM_CAPACITY]
+    vllm = [VLLM, PATCH, VLLM_WORKLOADS]
     parts = {
-        None: [TESTS, *map(survives, [*flux, VLLM, STOCK, PATCH, *patched]), COLLECT],
-        "flux": [TESTS, *map(survives, flux), COLLECT],
-        "vllm": [VLLM, *map(survives, [PATCH, VLLM_WORKLOADS]), COLLECT],
-        "capacity": [
-            TESTS,
-            *map(survives, [CALIBRATE, CAPACITY, SPECULATE, VLLM, PATCH, VLLM_CAPACITY]),
-            COLLECT,
-        ],
-        "order": [TESTS, *map(survives, [CALIBRATE, CAPACITY, IN_TIME]), COLLECT],
-        "structured": [TESTS, survives(STRUCTURED), COLLECT],
-        "tune": [TUNE],
+        "flux": flux,
+        "vllm": vllm,
+        "capacity": [CALIBRATE, CAPACITY, SPECULATE, VLLM, PATCH, VLLM_CAPACITY],
+        "order": [CALIBRATE, CAPACITY, IN_TIME],
+        "launching": [LAUNCHING],
+        "structured": [STRUCTURED],
     }
-    code = [SETUP, MODEL, *parts[args.only]]
+    if args.only == ["tune"]:
+        chosen = [TUNE]
+    else:
+        wanted = [cell for name in args.only for cell in parts[name]]
+        wanted = wanted or [*flux, VLLM, STOCK, PATCH, *patched]
+        tests = [] if args.only == ["vllm"] else [TESTS]
+        chosen = [*tests, *map(survives, dict.fromkeys(wanted)), COLLECT]
+    code = [SETUP, MODEL, *chosen]
     notebook = {
         "nbformat": 4,
         "nbformat_minor": 5,

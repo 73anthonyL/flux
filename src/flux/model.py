@@ -41,7 +41,7 @@ class Batch:
     tokens: Tensor  # [tokens], decodes first, then the chunks in order
     positions: Tensor  # [tokens]
     slots: Tensor  # [tokens], where each token's KV entry goes: block * block_size + offset
-    sample: Tensor  # [samples], packed positions whose logits are needed
+    sample: Tensor | None  # [samples], packed positions whose logits are needed, or all
     num_decodes: int
     decodes: DecodeGroup | None
     chunks: list[PromptChunk]
@@ -151,7 +151,8 @@ class Qwen2:
             h = self.norm(x, p + "post_attention_layernorm.weight")
             gate, up = F.linear(h, self.gate_up[i]).chunk(2, dim=-1)
             x = x + F.linear(F.silu(gate) * up, self.w[p + "mlp.down_proj.weight"])
-        return F.linear(self.norm(x[batch.sample], "model.norm.weight"), self.head)
+        x = x if batch.sample is None else x[batch.sample]
+        return F.linear(self.norm(x, "model.norm.weight"), self.head)
 
     def attention(
         self,

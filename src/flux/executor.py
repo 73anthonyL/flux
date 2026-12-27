@@ -12,6 +12,7 @@ import torch
 from .config import ModelConfig
 from .constrain import allowed
 from .cost_model import CostModel, StepShape
+from .graphs import DecodeGraphs, Work
 from .kv_cache import KVCache
 from .model import Batch, DecodeGroup, KVPool, PromptChunk, Qwen2
 from .paged_attention import DecodeAttention, best_attention
@@ -159,12 +160,20 @@ class TorchExecutor(Executor):
         num_blocks: int,
         block_size: int,
         decode_attention: DecodeAttention | None = None,
+        record: Callable[[Work], Work] | None = None,
     ) -> None:
+        """`record` turns the work of a step into something that repeats it, see graphs.py."""
         self.model = model
         self.decode_attention = decode_attention or best_attention(
             model.config, block_size, model.device, model.dtype
         )
-        self.pool = KVPool(model.config, num_blocks, block_size, model.dtype, model.device)
+        blocks = num_blocks + bool(record)
+        self.pool = KVPool(model.config, blocks, block_size, model.dtype, model.device)
+        self.graphs = (
+            DecodeGraphs(model, self.pool, num_blocks, self.decode_attention, record)
+            if record
+            else None
+        )
         self.block_size = block_size
         self._latest: dict[int, int] = {}  # request -> its row in `_chosen`
         self._chosen: torch.Tensor | None = None  # tokens of the latest step, on the device
@@ -233,8 +242,40 @@ class TorchExecutor(Executor):
             chunks=prompt_chunks,
         )
 
+    def _upload(self, values: list[int]) -> torch.Tensor:
+        return upload(values, torch.int32, self.model.device)
+
+    def record_all(self, most_rows: int) -> None:
+        """Record steps of up to this many rows now, because the first of each kind is slow."""
+        if self.graphs is not None:
+            self.graphs.record_all(self._upload, most_rows)
+
+    def _replay(self, plan: list[Chunk], cache: KVCache) -> torch.Tensor | None:
+        """The logits of a recorded step, or None if this one is not of a kind that is recorded."""
+        if self.graphs is None or not all(c.count == 1 and c.samples for c in plan):
+            return None
+        size, tokens, positions, slots, tables, pending = self.block_size, [], [], [], [], {}
+        for c in plan:
+            table = cache.table(c.request.id)
+            if c.request.tokens[c.start] == PENDING:
+                pending[len(tokens)] = self._latest[c.request.id]
+            tokens += [c.request.tokens[c.start], *c.draft]
+            for p in range(c.start, c.end + len(c.draft)):
+                positions.append(p)
+                slots.append(table[p // size] * size + p % size)
+                tables.append(table[: cache.blocks_for(p + 1)])
+
+        def fill_in(tokens: torch.Tensor) -> None:
+            if pending:
+                where = self._upload([*pending, *pending.values()]).split(len(pending))
+                tokens[where[0]] = self._chosen[where[1]]
+
+        return self.graphs.run(tokens, positions, slots, tables, self._upload, fill_in)
+
     def launch(self, plan: list[Chunk], cache: KVCache) -> Wait:
-        logits = self.model.forward(self.build(plan, cache), self.pool, self.decode_attention)
+        logits = self._replay(plan, cache)
+        if logits is None:
+            logits = self.model.forward(self.build(plan, cache), self.pool, self.decode_attention)
         singles, chunks = split(plan)
         sampling = [c for c in singles + chunks if c.samples]
         self._latest = {}

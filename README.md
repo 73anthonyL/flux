@@ -111,10 +111,16 @@ changes, among them a CUDA kernel for the norm, gained about 1% at best and were
 
 **A second answer did not pay off.** `--overlap` plans and launches each step while the GPU still
 runs the one before, and new tokens go from one step to the next without passing through the CPU.
-On the T4, decode steps got 1.01 to 1.04 times faster ([`overlap.py`](bench/overlap.py)). In served
+On the T4, decode steps got 1.01 to 1.04 times faster ([`launching.py`](bench/launching.py)). In served
 chat the median gap fell by about 3.5%, but the first token came 17 to 23% later, because a new
 request has to wait for the step that is already launched. The reason fits the numbers above:
 launching is itself the limit, so not waiting for the GPU saves little. It stays off by default.
+
+**The third answer is not measured yet.** With `--graphs`, decode steps are recorded as CUDA graphs
+when the server starts, and then launched with a single call
+([`graphs.py`](src/flux/graphs.py)). A graph repeats the same work on the same addresses, so each
+step is padded to one of 50 shapes. The rows that pad it write into a spare block that belongs to
+nobody.
 
 Raw numbers: [first run](results/t4_run1), [tuning](results/t4_tuning),
 [second run](results/t4_run2), [joined weights and guessing](results/t4_forward),
@@ -344,6 +350,7 @@ the limit itself, so small errors decide everything.
 | `src/flux/constrain.py` | Rules out the tokens that would leave the automaton |
 | `src/flux/model.py` | Qwen2 forward pass over a mixed batch of decodes and prompt chunks |
 | `src/flux/executor.py` | Runs a step on a real model or on a virtual clock |
+| `src/flux/graphs.py` | Records decode steps, so that one call launches all of their GPU work |
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |
 | `src/flux/engine.py` | The serving loop |
 | `src/flux/server.py` | OpenAI-compatible HTTP server with streaming |

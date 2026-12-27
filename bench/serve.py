@@ -29,6 +29,7 @@ from workloads import TARGET, TRACE_REQUESTS, TRACES, WORKLOADS, make
 from flux.config import ModelConfig
 from flux.engine import Engine, Run
 from flux.executor import TorchExecutor
+from flux.graphs import CudaRecorder
 from flux.kv_cache import KVCache
 from flux.metrics import summarize
 from flux.paged_attention import GatherAttention
@@ -49,12 +50,15 @@ def serve_flux(args: argparse.Namespace, save: Save) -> None:
         first_token_target=args.first_token_target,
     )
     attention = GatherAttention(BLOCK) if args.attention == "gather" else None
-    executor = TorchExecutor(model, blocks, BLOCK, attention)
+    recorder = CudaRecorder() if args.graphs else None
+    executor = TorchExecutor(model, blocks, BLOCK, attention, recorder)
+    executor.record_all(args.max_running)
 
     recorded = asdict(settings) | {
         "blocks": blocks,
         "block_size": BLOCK,
         "prefix_cache": not args.no_prefix_cache,
+        "graphs": args.graphs,
         "decode_attention": type(executor.decode_attention).__name__,
     }
 
@@ -154,6 +158,7 @@ def main() -> None:
     flux.add_argument("--step-tokens", type=int, default=512)
     flux.add_argument("--max-running", type=int, default=64)
     flux.add_argument("--overlap", action="store_true")
+    flux.add_argument("--graphs", action="store_true", help="record decode steps, see graphs.py")
     flux.add_argument("--first-token-target", type=float, help="see SchedulerConfig")
     other = parser.add_argument_group("vllm only")
     other.add_argument("--attention-backend")
