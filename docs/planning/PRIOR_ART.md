@@ -102,13 +102,32 @@ so it probably will not run unmodified on Kaggle (untested). vLLM
 [still lists the T4](https://docs.vllm.ai/en/latest/getting_started/installation/gpu.html),
 at its minimum compute capability (7.5), so it remains the baseline.
 
-## 5. What we may and may not claim
+## 5. Attention that reads KV blocks in place
+
+This is what flux's Metal and CUDA kernels do. It is an established technique.
+
+| System | What it does |
+|---|---|
+| [vLLM paper](https://arxiv.org/pdf/2309.06180) (2023) | Adapted an attention kernel to follow the block table and attend in one pass (*stated*) |
+| [FlashInfer](https://arxiv.org/pdf/2501.01005) (MLSys'25) | Treats a page table as a block-sparse matrix; tiled kernels for tensor cores |
+| [vllm-metal](https://docs.vllm.ai/projects/vllm-metal) | A paged Metal kernel ported from vLLM's Triton kernel, on Apple GPUs |
+
+[vAttention](https://arxiv.org/pdf/2405.04437) argues the other side: keep the cache contiguous in
+virtual memory, because block tables slow the kernel down. It cites a 20-26% slowdown from the
+vLLM paper. Our comparison is against copying the blocks first, not against contiguous memory, so
+it does not answer that argument.
+
+flux's version is narrower than all of these: decode only, one new token per request, no tensor
+cores. That narrowness is why it is short enough to explain line by line.
+
+## 6. What we may and may not claim
 
 | Category | Item | Closest prior work |
 |---|---|---|
 | **Established technique.** Cite only. | Iteration-level batching; paged KV; prefix reuse; chunked prefill | Orca; vLLM; SGLang; Sarathi-Serve |
 | **Established technique** | Analytic step-time model with fitted coefficients | ServeCast, BLIS |
 | **Established technique** | One scheduler over real and simulated execution | LLM-Emu, Revati, ROSS |
+| **Established technique** | Decode attention that follows the block table | vLLM, FlashInfer, vllm-metal |
 | **Educational reimplementation** | The allocator, prefix cache and scheduler | nano-vllm, mini-sglang |
 | **Engineering improvement**, once measured | Mixed prefill/decode steps plus preemption in a small, tested engine | Sarathi-Serve, vLLM; nano-vllm and mini-sglang both lack mixed steps |
 | **Engineering improvement** | A small engine that runs its real scheduler without a GPU | LLM-Emu, for vLLM |
@@ -130,4 +149,5 @@ at its minimum compute capability (7.5), so it remains the baseline.
 - Peer-review status of the 2026 preprints.
 - That no T4 serving-step study exists; blogs and theses were not searched.
 - Whether any small engine runs on a Kaggle T4.
+- How flux's kernels compare in speed with FlashInfer or vllm-metal. Neither was run here.
 - Any reported number; we reproduced none.

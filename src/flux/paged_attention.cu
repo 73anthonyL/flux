@@ -3,9 +3,10 @@
 // A thread block is a threadgroup and a warp is a SIMD group. CUDA has no built-in sum or
 // maximum across a warp, so those are five rounds of shuffles. They run once per 32 tokens.
 //
-// This does not use tensor cores, and for decoding it should not need them. Every KV byte is
-// used in only a few multiplies, so on a T4 reading the history (320 GB/s) should take several
-// times longer than the arithmetic does in float32 (8.1 TFLOPS).
+// This does not use tensor cores, and for decoding it should not need them. For Qwen2.5-1.5B,
+// one token of history in one layer is 1024 bytes and 3072 multiply-adds. At a T4's peak rates
+// that is 3.2 ns of reading (320 GB/s) and 0.8 ns of float32 arithmetic (8.1 TFLOPS). Converting
+// from float16, loads and shuffles take part of that margin. Not yet measured on a T4.
 //
 // The small loops are unrolled explicitly. Without that, the running sums are arrays indexed at
 // run time, which the compiler has to keep in memory and not in registers.
@@ -20,6 +21,14 @@
 
 constexpr int WIDTH = DIM / 32;  // channels per lane
 constexpr unsigned ALL = 0xffffffffu;
+
+// Neighbouring float16 values, read with one load instead of N. The declared alignment is what
+// lets the compiler do that. It holds because PyTorch aligns every allocation to at least 64
+// bytes and every offset below is a multiple of the size loaded.
+template <int N>
+struct alignas(2 * (N & -N)) Halves {
+  __half at[N];
+};
 
 __device__ __forceinline__ float warp_sum(float x) {
   #pragma unroll
@@ -75,10 +84,14 @@ __global__ void paged_decode_kernel(
     float score[QUERIES];
     #pragma unroll
     for (int h = 0; h < QUERIES; h++) score[h] = 0;
-    for (int c = 0; c < DIM; c++) {
-      const float k = __half2float(key[c]);
+    for (int c = 0; c < DIM; c += 8) {
+      const Halves<8> k = *(const Halves<8>*)(key + c);
       #pragma unroll
-      for (int h = 0; h < QUERIES; h++) score[h] += __half2float(query[h * DIM + c]) * k;
+      for (int h = 0; h < QUERIES; h++) {
+        const Halves<8> p = *(const Halves<8>*)(query + h * DIM + c);
+        #pragma unroll
+        for (int i = 0; i < 8; i++) score[h] += __half2float(p.at[i]) * __half2float(k.at[i]);
+      }
     }
 
     float weight[QUERIES];
@@ -96,15 +109,12 @@ __global__ void paged_decode_kernel(
 
     for (int j = 0; j < 32; j++) {
       const long long row = (long long)__shfl_sync(ALL, slot, j) * kv_heads + head;
-      const __half* value = values + row * DIM + lane * WIDTH;
-      float v[WIDTH];
-      #pragma unroll
-      for (int c = 0; c < WIDTH; c++) v[c] = __half2float(value[c]);
+      const Halves<WIDTH> v = *(const Halves<WIDTH>*)(values + row * DIM + lane * WIDTH);
       #pragma unroll
       for (int h = 0; h < QUERIES; h++) {
         const float w = __shfl_sync(ALL, weight[h], j);
         #pragma unroll
-        for (int c = 0; c < WIDTH; c++) sum[h][c] += w * v[c];
+        for (int c = 0; c < WIDTH; c++) sum[h][c] += w * __half2float(v.at[c]);
       }
     }
   }

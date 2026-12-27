@@ -113,9 +113,8 @@ class Scheduler:
 
     def schedule(self) -> list[Chunk]:
         if self.config.policy is Policy.CHUNKED:
-            plan, budget, preempted = self._continue_running()
-            if not preempted:
-                self._admit(plan, budget)
+            plan, budget = self._continue_running()
+            self._admit(plan, budget)
             return list(plan.values())
 
         plan: dict[int, Chunk] = {}
@@ -126,10 +125,10 @@ class Scheduler:
             # prompt at once would need too much memory. It closes once a step had room left.
             self._filling = self._admit(plan, self.config.max_step_tokens, whole_prompts=True)
         if not plan:
-            plan, _, _ = self._continue_running()
+            plan, _ = self._continue_running()
         return list(plan.values())
 
-    def _continue_running(self) -> tuple[dict[int, Chunk], int, bool]:
+    def _continue_running(self) -> tuple[dict[int, Chunk], int]:
         """Give every running request its next tokens, oldest first.
 
         Only the newest request can be part-way through its prompt: a prompt that does not fit
@@ -139,7 +138,6 @@ class Scheduler:
         """
         plan: dict[int, Chunk] = {}
         budget = self.config.max_step_tokens
-        preempted = False
         for request in list(self.running):
             if request not in self.running:
                 break  # preempted to make room for an older one, as is everyone after it
@@ -148,12 +146,11 @@ class Scheduler:
                 victim = self.running[-1]
                 assert victim.id not in plan
                 self._preempt(victim)
-                preempted = True
                 if victim is request:
-                    return plan, budget, preempted
+                    return plan, budget
             plan[request.id] = Chunk(request, request.num_computed, count)
             budget -= count
-        return plan, budget, preempted
+        return plan, budget
 
     def _admit(self, plan: dict[int, Chunk], budget: int, whole_prompts: bool = False) -> bool:
         """First come, first served. Stops at the first request that does not fit.

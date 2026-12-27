@@ -68,6 +68,17 @@ def test_static_batch_fills_over_several_steps_then_closes():
     assert [c.request.id for c in s.schedule()] == [0, 1, 2]
 
 
+def test_preempted_request_returns_at_once_if_another_holds_its_history():
+    s = make(num_blocks=5)
+    for i in (1, 2):  # same prompt, computed twice because neither could see the other's yet
+        s.add(Request(i, [5] * 8, 4))
+    finish_step(s, s.schedule())
+    plan = s.schedule()  # each needs a third block and only one is left
+    assert s.preemptions == 1
+    assert [(c.request.id, c.start, c.count) for c in plan] == [(1, 8, 1), (2, 8, 1)]
+    assert s.recomputed_tokens == 0
+
+
 def test_newest_request_is_preempted_when_memory_runs_out():
     s = make(num_blocks=4, prefix_caching=False)
     s.add(Request(1, [1] * 7, 6))

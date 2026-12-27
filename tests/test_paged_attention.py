@@ -1,6 +1,7 @@
 """Every attention kernel against the portable version, on histories of awkward lengths."""
 
 import ctypes
+import re
 import shutil
 import subprocess
 from dataclasses import replace
@@ -133,3 +134,6 @@ def test_cuda_kernel_compiles_for_a_t4(tmp_path):
     assert ".target sm_75" in ptx
     # Spilling the accumulators to memory would undo the point of keeping them in registers.
     assert "st.local" not in ptx
+    # Loading float16 values one at a time would make load instructions the bottleneck.
+    assert "ld.global.nc.v4.u32" in ptx
+    assert not re.search(r"ld\.global[.a-z0-9]*16\b", ptx)
