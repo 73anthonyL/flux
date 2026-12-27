@@ -7,134 +7,158 @@
   "python": "3.12.4",
   "platform": "macOS-27.0-arm64-arm-64bit"
  },
- "rows": [
+ "one_layer": [
   {
    "requests": 1,
-   "queries": 1,
-   "context": 256,
-   "copy_s": 0.00026508335140533744,
-   "attention_s": 0.00012206249812152237,
-   "one_read_s": 3.855058823529412e-06
-  },
-  {
-   "requests": 1,
-   "queries": 1,
-   "context": 1024,
-   "copy_s": 0.00026586250169202685,
-   "attention_s": 0.00013503545196726918,
-   "one_read_s": 1.5420235294117647e-05
+   "longest": 256,
+   "entries": 256,
+   "copying_s": 0.0006566583993844688,
+   "in_place_s": 0.00014588329941034317,
+   "floor_s": 3.855058823529412e-06,
+   "max_difference": 0.0
   },
   {
    "requests": 1,
-   "queries": 1,
-   "context": 2048,
-   "copy_s": 0.0004966062493622303,
-   "attention_s": 0.00016462710045743733,
-   "one_read_s": 3.084047058823529e-05
+   "longest": 1024,
+   "entries": 1024,
+   "copying_s": 0.0009845166990999133,
+   "in_place_s": 0.0001948292017914355,
+   "floor_s": 1.5420235294117647e-05,
+   "max_difference": 6.103515625e-05
+  },
+  {
+   "requests": 1,
+   "longest": 2048,
+   "entries": 2048,
+   "copying_s": 0.0010617166000884027,
+   "in_place_s": 0.00019443749915808438,
+   "floor_s": 3.084047058823529e-05,
+   "max_difference": 6.103515625e-05
   },
   {
    "requests": 4,
-   "queries": 1,
-   "context": 256,
-   "copy_s": 0.0002616479498101398,
-   "attention_s": 0.00027310415171086786,
-   "one_read_s": 1.5420235294117647e-05
+   "longest": 256,
+   "entries": 599,
+   "copying_s": 0.000819954095641151,
+   "in_place_s": 9.527920046821236e-05,
+   "floor_s": 9.020235294117647e-06,
+   "max_difference": 3.0517578125e-05
   },
   {
    "requests": 4,
-   "queries": 1,
-   "context": 1024,
-   "copy_s": 0.0009711646009236575,
-   "attention_s": 0.00039695829909760507,
-   "one_read_s": 6.168094117647059e-05
+   "longest": 1024,
+   "entries": 3036,
+   "copying_s": 0.0016317292000167071,
+   "in_place_s": 0.00016708329785615207,
+   "floor_s": 4.571858823529412e-05,
+   "max_difference": 0.000244140625
   },
   {
    "requests": 4,
-   "queries": 1,
-   "context": 2048,
-   "copy_s": 0.0018943687522551046,
-   "attention_s": 0.0006115458498243242,
-   "one_read_s": 0.00012336188235294117
+   "longest": 2048,
+   "entries": 4538,
+   "copying_s": 0.0026900249999016524,
+   "in_place_s": 0.00024169579846784474,
+   "floor_s": 6.833694117647059e-05,
+   "max_difference": 0.00048828125
   },
   {
    "requests": 16,
-   "queries": 1,
-   "context": 256,
-   "copy_s": 0.0009846062486758456,
-   "attention_s": 0.00046090834948699924,
-   "one_read_s": 6.168094117647059e-05
+   "longest": 256,
+   "entries": 2261,
+   "copying_s": 0.0016646249976474791,
+   "in_place_s": 0.00013245840091258287,
+   "floor_s": 3.4048e-05,
+   "max_difference": 0.0001220703125
   },
   {
    "requests": 16,
-   "queries": 1,
-   "context": 1024,
-   "copy_s": 0.003743022950948216,
-   "attention_s": 0.0013304249994689598,
-   "one_read_s": 0.00024672376470588235
+   "longest": 1024,
+   "entries": 11659,
+   "copying_s": 0.005515733401989564,
+   "in_place_s": 0.0004310374963097274,
+   "floor_s": 0.00017557082352941177,
+   "max_difference": 0.000244140625
   },
   {
    "requests": 16,
-   "queries": 1,
-   "context": 2048,
-   "copy_s": 0.007409433351131156,
-   "attention_s": 0.001914260399644263,
-   "one_read_s": 0.0004934475294117647
+   "longest": 2048,
+   "entries": 17153,
+   "copying_s": 0.010149829101283103,
+   "in_place_s": 0.0005590125045273453,
+   "floor_s": 0.000258304,
+   "max_difference": 0.00048828125
   },
   {
    "requests": 64,
-   "queries": 1,
-   "context": 256,
-   "copy_s": 0.003745587498997338,
-   "attention_s": 0.0019417104515014217,
-   "one_read_s": 0.00024672376470588235
+   "longest": 256,
+   "entries": 7406,
+   "copying_s": 0.005796075001126155,
+   "in_place_s": 0.00028564999811351297,
+   "floor_s": 0.00011152564705882353,
+   "max_difference": 0.0001220703125
+  }
+ ],
+ "whole_step": [
+  {
+   "requests": 1,
+   "longest": 256,
+   "copying_s": 0.041167021001456305,
+   "in_place_s": 0.029768896027235314
   },
   {
    "requests": 1,
-   "queries": 128,
-   "context": 512,
-   "copy_s": 0.0002370375004829839,
-   "attention_s": 0.0012329854478593915,
-   "one_read_s": 7.710117647058823e-06
+   "longest": 1024,
+   "copying_s": 0.04034193750703707,
+   "in_place_s": 0.0297603125218302
   },
   {
    "requests": 1,
-   "queries": 128,
-   "context": 2048,
-   "copy_s": 0.0005188083479879424,
-   "attention_s": 0.0014043542003491893,
-   "one_read_s": 3.084047058823529e-05
+   "longest": 2048,
+   "copying_s": 0.0472895624989178,
+   "in_place_s": 0.037000312499003485
   },
   {
-   "requests": 1,
-   "queries": 128,
-   "context": 8192,
-   "copy_s": 0.0018873583496315405,
-   "attention_s": 0.005250081248232163,
-   "one_read_s": 0.00012336188235294117
+   "requests": 4,
+   "longest": 256,
+   "copying_s": 0.050171124981716275,
+   "in_place_s": 0.03349308352335356
   },
   {
-   "requests": 1,
-   "queries": 512,
-   "context": 512,
-   "copy_s": 0.00015899374848231672,
-   "attention_s": 0.001076472899876535,
-   "one_read_s": 7.710117647058823e-06
+   "requests": 4,
+   "longest": 1024,
+   "copying_s": 0.05104610449052416,
+   "in_place_s": 0.03105847947881557
   },
   {
-   "requests": 1,
-   "queries": 512,
-   "context": 2048,
-   "copy_s": 0.0005099667003378272,
-   "attention_s": 0.004064975000801496,
-   "one_read_s": 3.084047058823529e-05
+   "requests": 4,
+   "longest": 2048,
+   "copying_s": 0.06494091649074107,
+   "in_place_s": 0.0338960625231266
   },
   {
-   "requests": 1,
-   "queries": 512,
-   "context": 8192,
-   "copy_s": 0.0018946458498248831,
-   "attention_s": 0.015280127050937153,
-   "one_read_s": 0.00012336188235294117
+   "requests": 16,
+   "longest": 256,
+   "copying_s": 0.06312597898067906,
+   "in_place_s": 0.05736822899780236
+  },
+  {
+   "requests": 16,
+   "longest": 1024,
+   "copying_s": 0.1270151250064373,
+   "in_place_s": 0.05433256248943508
+  },
+  {
+   "requests": 16,
+   "longest": 2048,
+   "copying_s": 0.16549935398506932,
+   "in_place_s": 0.049294833006570116
+  },
+  {
+   "requests": 64,
+   "longest": 256,
+   "copying_s": 0.12702177101164125,
+   "in_place_s": 0.05670022949925624
   }
  ]
 }

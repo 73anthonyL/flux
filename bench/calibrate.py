@@ -1,8 +1,9 @@
 """Measure single steps, fit the cost model to some, and test it on the rest.
 
 Four models are scored: the T4 datasheet peaks, the guess written down before any T4 was
-measured, the fitted roofline, and a fitted three-parameter line that knows nothing about
-hardware. The last one is there to keep the roofline honest.
+measured, the roofline with rates measured separately and only its overheads fitted, and a
+fitted three-parameter line that knows nothing about hardware. The last one is there to keep
+the roofline honest.
 
     python bench/calibrate.py --model /path/to/Qwen2.5-1.5B-Instruct --device cuda \
         --out results/t4_hardware.json
@@ -19,12 +20,13 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from common import environment, load
+from common import device_rates, environment, load
 
 from flux.cost_model import (
     T4_DATASHEET,
     T4_GUESS,
     CostModel,
+    Hardware,
     LinearModel,
     StepShape,
     fit,
@@ -32,6 +34,7 @@ from flux.cost_model import (
 )
 from flux.executor import TorchExecutor, step_shape
 from flux.kv_cache import KVCache
+from flux.paged_attention import GatherAttention
 from flux.scheduler import Chunk, Request
 
 BLOCK = 16
@@ -93,6 +96,7 @@ def main() -> None:
     parser.add_argument("--model", default="random-small")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--dtype", default="float16")
+    parser.add_argument("--attention", choices=["auto", "gather"], default="auto")
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--max-context", type=int, default=2048)
     parser.add_argument("--max-tokens", type=int, default=65_536, help="KV pool size in tokens")
@@ -101,7 +105,10 @@ def main() -> None:
 
     model = load(args.model, args.device, getattr(torch, args.dtype))
     num_blocks = args.max_tokens // BLOCK + 256
-    executor = TorchExecutor(model, num_blocks, BLOCK)
+    attention = GatherAttention(BLOCK) if args.attention == "gather" else None
+    executor = TorchExecutor(model, num_blocks, BLOCK, attention)
+    in_place = not isinstance(executor.decode_attention, GatherAttention)
+    print(f"decode attention: {type(executor.decode_attention).__name__}")
 
     todo = shapes(args.max_context, args.max_tokens)
     random.Random(0).shuffle(todo)  # so slow drift, such as heating, is not tied to shape
@@ -116,16 +123,26 @@ def main() -> None:
 
     held_out = len(todo) // 3
     test, train = slice(0, held_out), slice(held_out, None)
-    hardware = fit(model.config, T4_GUESS, steps[train], measured[train])
-    fitted = CostModel(model.config, hardware)
+    compute, memory = device_rates(model.config, args.device)
+    print(f"measured alone: {compute / 1e12:.2f} TFLOP/s, {memory / 1e9:.0f} GB/s")
+    hardware = fit(model.config, compute, memory, steps[train], measured[train], in_place)
+    fitted = CostModel(model.config, hardware, in_place)
     print(f"{len(steps) - held_out} shapes fitted, {held_out} held out\n")
     line = LinearModel(steps[train], measured[train])
+
+    def preset(constants: Hardware) -> CostModel:
+        return CostModel(model.config, constants, in_place)
+
     everything, unseen = (steps, measured), (steps[test], measured[test])
     scores = {
         name: score(name, model_, *data)
         for name, model_, data in [
-            ("T4 datasheet, all shapes", CostModel(model.config, T4_DATASHEET), everything),
-            ("T4 guess, all shapes", CostModel(model.config, T4_GUESS), everything),
+            (
+                "T4 datasheet, all shapes",
+                CostModel(model.config, T4_DATASHEET, in_place),
+                everything,
+            ),
+            ("T4 guess, all shapes", CostModel(model.config, T4_GUESS, in_place), everything),
             ("fitted, held-out shapes", fitted, unseen),
             ("linear, held-out shapes", line, unseen),
         ]
@@ -146,6 +163,7 @@ def main() -> None:
                 "model": args.model,
                 "dtype": args.dtype,
                 "environment": environment(args.device),
+                "in_place": in_place,
                 "fit": asdict(hardware),
                 "linear": line.weights.tolist(),
                 "scores": scores,

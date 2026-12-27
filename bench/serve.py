@@ -26,6 +26,7 @@ from flux.engine import Engine, Run
 from flux.executor import TorchExecutor
 from flux.kv_cache import KVCache
 from flux.metrics import summarize
+from flux.paged_attention import GatherAttention
 from flux.scheduler import Policy, Request, SchedulerConfig
 
 BLOCK = 16
@@ -37,7 +38,8 @@ def serve_flux(args: argparse.Namespace) -> tuple[Run, dict]:
     settings = SchedulerConfig(
         max_running=args.max_running, max_step_tokens=args.step_tokens, policy=Policy(args.policy)
     )
-    executor = TorchExecutor(model, blocks, BLOCK)
+    attention = GatherAttention(BLOCK) if args.attention == "gather" else None
+    executor = TorchExecutor(model, blocks, BLOCK, attention)
 
     def run(workload: str, seed: int) -> Run:
         executor.restart_clock()
@@ -49,6 +51,7 @@ def serve_flux(args: argparse.Namespace) -> tuple[Run, dict]:
         "blocks": blocks,
         "block_size": BLOCK,
         "prefix_cache": not args.no_prefix_cache,
+        "decode_attention": type(executor.decode_attention).__name__,
     }
 
 
@@ -125,6 +128,7 @@ def main() -> None:
     parser.add_argument("--no-prefix-cache", action="store_true")
     parser.add_argument("--out", type=Path, required=True)
     flux = parser.add_argument_group("flux only")
+    flux.add_argument("--attention", choices=["auto", "gather"], default="auto")
     flux.add_argument("--policy", choices=[p.value for p in Policy], default="chunked")
     flux.add_argument("--step-tokens", type=int, default=512)
     flux.add_argument("--max-running", type=int, default=64)

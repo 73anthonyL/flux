@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import platform
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
 import torch
+import torch.nn.functional as F
 
 from flux.config import ModelConfig
 from flux.model import Qwen2
@@ -67,3 +71,33 @@ def environment(device: str) -> dict[str, str]:
         "python": sys.version.split()[0],
         "platform": platform.platform(),
     }
+
+
+def compare(
+    versions: list[Callable[[], object]], device: str, calls: int, rounds: int = 9
+) -> list[float]:
+    """Median seconds per call of each version, taking turns so that background load hits all."""
+    sync = {"cuda": torch.cuda.synchronize, "mps": torch.mps.synchronize}.get(device, lambda: None)
+    times = np.zeros((rounds + 1, len(versions)))
+    for r in range(rounds + 1):
+        for i, version in enumerate(versions):
+            sync()
+            start = time.perf_counter()
+            for _ in range(calls):
+                version()
+            sync()
+            times[r, i] = (time.perf_counter() - start) / calls
+    return np.median(times[1:], axis=0).tolist()  # the first round is a warm-up
+
+
+def device_rates(config: ModelConfig, device: str) -> tuple[float, float]:
+    """(FLOP/s, bytes/s) this device reaches on simple work: one MLP-sized matrix product, and
+    one large copy, which moves every byte twice."""
+    weight = torch.randn(
+        config.intermediate_size, config.hidden_size, dtype=torch.float16, device=device
+    )
+    x = torch.randn(1024, config.hidden_size, dtype=torch.float16, device=device)
+    a = torch.zeros(64 * 2**20, dtype=torch.float16, device=device)
+    b = torch.zeros_like(a)
+    product, copy = compare([lambda: F.linear(x, weight), lambda: b.copy_(a)], device, calls=5)
+    return 2 * x.shape[0] * weight.numel() / product, 2 * a.numel() * a.element_size() / copy

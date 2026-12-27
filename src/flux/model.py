@@ -15,14 +15,15 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from .config import ModelConfig
+from .paged_attention import DecodeAttention, gather
 
 
 @dataclass(frozen=True)
 class DecodeGroup:
     """One token each for several requests, attending to histories of different lengths."""
 
-    blocks: Tensor  # [requests, blocks], short tables padded with block 0
-    mask: Tensor  # [requests, 1, 1, context], True where there is history
+    blocks: Tensor  # [requests, blocks], int32, short tables padded with block 0
+    lengths: Tensor  # [requests], int32, history including the new token
 
 
 @dataclass(frozen=True)
@@ -65,19 +66,6 @@ class KVPool:
     def write(self, layer: int, slots: Tensor, k: Tensor, v: Tensor) -> None:
         self.k[layer].index_copy_(0, slots, k)
         self.v[layer].index_copy_(0, slots, v)
-
-    def read(self, layer: int, blocks: Tensor) -> tuple[Tensor, Tensor]:
-        """Copy blocks into contiguous [..., kv_heads, context, head_dim] tensors.
-
-        This copy is the price of paging without a custom kernel: the scattered history is
-        read, written out contiguously, and read again by attention. A kernel that follows
-        the block table directly would read it once.
-        """
-        return self._gather(self.k[layer], blocks), self._gather(self.v[layer], blocks)
-
-    def _gather(self, pool: Tensor, blocks: Tensor) -> Tensor:
-        paged = pool.view(-1, self.block_size, *pool.shape[1:])
-        return paged[blocks].flatten(-4, -3).transpose(-3, -2)
 
 
 def rope(config: ModelConfig, positions: Tensor) -> tuple[Tensor, Tensor]:
@@ -129,15 +117,14 @@ class Qwen2:
         return (wide * scale).to(x.dtype) * self.w[name]
 
     @torch.inference_mode()
-    def forward(self, batch: Batch, pool: KVPool) -> Tensor:
+    def forward(self, batch: Batch, pool: KVPool, decode_attention: DecodeAttention) -> Tensor:
         """Logits for the sampled positions, [samples, vocab]."""
         x = self.embed[batch.tokens]
         cos, sin = rope(self.config, batch.positions)
         for i in range(self.config.num_layers):
             p = f"model.layers.{i}."
-            x = x + self.attention(
-                i, self.norm(x, p + "input_layernorm.weight"), cos, sin, batch, pool
-            )
+            h = self.norm(x, p + "input_layernorm.weight")
+            x = x + self.attention(i, h, cos, sin, batch, pool, decode_attention)
             h = self.norm(x, p + "post_attention_layernorm.weight")
             gate = F.silu(F.linear(h, self.w[p + "mlp.gate_proj.weight"]))
             up = F.linear(h, self.w[p + "mlp.up_proj.weight"])
@@ -145,7 +132,14 @@ class Qwen2:
         return F.linear(self.norm(x[batch.sample], "model.norm.weight"), self.head)
 
     def attention(
-        self, layer: int, x: Tensor, cos: Tensor, sin: Tensor, batch: Batch, pool: KVPool
+        self,
+        layer: int,
+        x: Tensor,
+        cos: Tensor,
+        sin: Tensor,
+        batch: Batch,
+        pool: KVPool,
+        decode_attention: DecodeAttention,
     ) -> Tensor:
         c = self.config
         p = f"model.layers.{layer}.self_attn."
@@ -161,19 +155,22 @@ class Qwen2:
         # Several query heads share one KV head. Rather than copy the KV per query head, the
         # extra heads are laid out as extra queries against the same KV.
         q = q.view(n, c.num_kv_heads, c.queries_per_kv_head, c.head_dim)
+        keys, values = pool.k[layer], pool.v[layer]
         out = []
         if batch.decodes is not None:
-            keys, values = pool.read(layer, batch.decodes.blocks)
-            y = F.scaled_dot_product_attention(
-                q[: batch.num_decodes], keys, values, attn_mask=batch.decodes.mask
+            y = decode_attention(
+                q[: batch.num_decodes], keys, values, batch.decodes.blocks, batch.decodes.lengths
             )
             out.append(y.reshape(batch.num_decodes, c.hidden_size))
         for chunk in batch.chunks:
             size = chunk.end - chunk.begin
-            keys, values = pool.read(layer, chunk.blocks)
+            # Copying is fine here: hundreds of queries share it, so it is a small part of the
+            # work, and PyTorch's attention is well optimized for many queries.
+            k_run = gather(keys, chunk.blocks, pool.block_size)
+            v_run = gather(values, chunk.blocks, pool.block_size)
             queries = q[chunk.begin : chunk.end].permute(1, 2, 0, 3).flatten(1, 2)
             y = F.scaled_dot_product_attention(
-                queries[None], keys[None], values[None], attn_mask=chunk.mask
+                queries[None], k_run[None], v_run[None], attn_mask=chunk.mask
             )[0]
             y = y.view(c.num_kv_heads, c.queries_per_kv_head, size, c.head_dim)
             out.append(y.permute(2, 0, 1, 3).reshape(size, c.hidden_size))

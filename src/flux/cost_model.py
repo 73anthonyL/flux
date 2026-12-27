@@ -13,7 +13,7 @@ hundreds of tokens, so arithmetic dominates.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -26,6 +26,7 @@ class StepShape:
 
     decodes: int
     decode_context: int  # longest history among them, in tokens, padded to whole blocks
+    decode_entries: int  # sum of their histories, in tokens
     chunks: tuple[tuple[int, int], ...]  # (tokens, context) of each prompt chunk
     samples: int
 
@@ -52,37 +53,49 @@ T4_GUESS = Hardware(
 
 
 class CostModel:
-    def __init__(self, config: ModelConfig, hardware: Hardware, dtype_bytes: int = 2) -> None:
+    def __init__(
+        self,
+        config: ModelConfig,
+        hardware: Hardware,
+        in_place: bool = True,
+        dtype_bytes: int = 2,
+    ) -> None:
         self.config = config
         self.hardware = hardware
+        self.in_place = in_place  # decode attention reads the history once, without padding
         self.dtype_bytes = dtype_bytes
 
-    def breakdown(self, step: StepShape) -> dict[str, float]:
-        """Seconds per part of the step."""
-        c, hw = self.config, self.hardware
+    def work(self, step: StepShape) -> dict[str, list[tuple[float, float]]]:
+        """(flops, bytes of memory traffic) for each part of the step, independent of hardware."""
+        c = self.config
 
-        def roofline(flops: float, traffic: float) -> float:
-            return max(flops / hw.compute, traffic / hw.memory)
+        def weights(params: int, tokens: int) -> list[tuple[float, float]]:
+            return [(2 * params * tokens, params * self.dtype_bytes)] if tokens else []
 
-        def weights(params: int, tokens: int) -> float:
-            return roofline(2 * params * tokens, params * self.dtype_bytes) if tokens else 0.0
-
-        def attention(queries: int, context: int, kv_tokens: int) -> float:
+        def attention(pairs: int, kv_tokens: int, passes: int) -> tuple[float, float]:
             # Scores plus weighted sum: 2 multiply-adds per query, key and channel.
-            flops = 4 * c.num_layers * c.hidden_size * queries * context
-            # Gathering blocks reads and writes the history, then attention reads it again.
-            traffic = 3 * kv_tokens * c.kv_bytes_per_token(self.dtype_bytes)
-            return roofline(flops, traffic)
+            flops = 4 * c.num_layers * c.hidden_size * pairs
+            return flops, passes * kv_tokens * c.kv_bytes_per_token(self.dtype_bytes)
 
+        # Copying first means the history is read, written, and read again, and every request
+        # is padded to the longest one.
+        padded = step.decodes * step.decode_context
+        entries, passes = (step.decode_entries, 1) if self.in_place else (padded, 3)
         return {
             "blocks": weights(c.block_params, step.tokens),
             "head": weights(c.head_params, step.samples),
-            "decode_attention": attention(
-                step.decodes, step.decode_context, step.decodes * step.decode_context
-            ),
-            "chunk_attention": sum(attention(n, ctx, ctx) for n, ctx in step.chunks),
-            "overhead": hw.step_overhead + hw.chunk_overhead * len(step.chunks),
+            "decode_attention": [attention(entries, entries, passes)],
+            "chunk_attention": [attention(n * context, context, 3) for n, context in step.chunks],
         }
+
+    def breakdown(self, step: StepShape) -> dict[str, float]:
+        """Seconds per part of the step."""
+        hw = self.hardware
+        parts = {
+            name: sum(max(flops / hw.compute, traffic / hw.memory) for flops, traffic in work)
+            for name, work in self.work(step).items()
+        }
+        return parts | {"overhead": hw.step_overhead + hw.chunk_overhead * len(step.chunks)}
 
     def step_time(self, step: StepShape) -> float:
         return sum(self.breakdown(step).values())
@@ -105,7 +118,7 @@ class LinearModel:
 
     @staticmethod
     def features(step: StepShape) -> tuple[float, float, float]:
-        entries = step.decodes * step.decode_context + sum(context for _, context in step.chunks)
+        entries = step.decode_entries + sum(context for _, context in step.chunks)
         return 1.0, step.tokens, entries
 
     def step_time(self, step: StepShape) -> float:
@@ -120,28 +133,24 @@ def relative_errors(
 
 
 def fit(
-    config: ModelConfig, start: Hardware, steps: Sequence[StepShape], measured: Sequence[float]
+    config: ModelConfig,
+    compute: float,
+    memory: float,
+    steps: Sequence[StepShape],
+    measured: Sequence[float],
+    in_place: bool = True,
 ) -> Hardware:
-    """Fit the four constants by coordinate search on mean squared log error.
+    """Fit the two overheads, given compute and memory rates that were measured on their own.
 
-    Log error treats a 10% miss on a 10 ms step and on a 1 s step as equally bad. The search
-    is slow but has nothing to tune and cannot diverge.
+    Fitting all four from step times does not work. Reading the weights costs the same in every
+    small step, and so does a fixed overhead, so slow memory and high overhead look identical
+    unless the memory rate is known from somewhere else.
     """
-    target = np.log(np.asarray(measured))
-
-    def loss(hw: Hardware) -> float:
-        model = CostModel(config, hw)
-        return float(np.mean((np.log([model.step_time(s) for s in steps]) - target) ** 2))
-
-    best, best_loss, factor = start, loss(start), 2.0
-    while factor > 1.001:
-        improved = False
-        for name, value in asdict(best).items():
-            for candidate in (value * factor, value / factor):
-                trial = replace(best, **{name: candidate})
-                trial_loss = loss(trial)
-                if trial_loss < best_loss:
-                    best, best_loss, improved = trial, trial_loss, True
-        if not improved:
-            factor = factor**0.5
-    return best
+    model = CostModel(config, Hardware(compute, memory, 0.0, 0.0), in_place)
+    measured = np.asarray(measured)
+    left_over = measured - [model.step_time(s) for s in steps]
+    chunks = np.array([len(s.chunks) for s in steps], dtype=float)
+    weight = 1 / measured  # least squares on relative error
+    features = np.stack([np.ones_like(chunks), chunks], axis=1) * weight[:, None]
+    (step, chunk), *_ = np.linalg.lstsq(features, left_over * weight, rcond=None)
+    return Hardware(compute, memory, max(0.0, float(step)), max(0.0, float(chunk)))

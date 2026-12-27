@@ -38,7 +38,9 @@ def main() -> None:
     hardware = Hardware(**json.loads(args.hardware.read_text())["fit"])
     small = recorded["model"] == "random-small"
     config = SMALL if small else ModelConfig.from_hf(recorded["model"])
-    cost = CostModel(config, hardware)
+    cost = CostModel(
+        config, hardware, recorded["settings"]["decode_attention"] != "GatherAttention"
+    )
 
     steps = [
         StepShape(**s["shape"] | {"chunks": tuple(map(tuple, s["shape"]["chunks"]))})

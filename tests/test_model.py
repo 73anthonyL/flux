@@ -12,6 +12,7 @@ from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.kv_cache import KVCache
 from flux.model import Qwen2
+from flux.paged_attention import GatherAttention, MetalAttention
 from flux.scheduler import Policy, Request, SchedulerConfig
 
 transformers = pytest.importorskip("transformers")
@@ -70,7 +71,7 @@ def logits_through_engine(model: Qwen2, tokens: list[int], step_tokens: int) -> 
     e = engine(model, max_running=1, max_step_tokens=step_tokens)
     seen = []
     forward = model.forward
-    model.forward = lambda batch, pool: seen.append(forward(batch, pool)) or seen[-1]
+    model.forward = lambda *args: seen.append(forward(*args)) or seen[-1]
     try:
         e.run([Request(0, tokens, 1)])
     finally:
@@ -113,6 +114,20 @@ def test_batched_output_equals_one_at_a_time(tiny, policy, num_blocks, prefix_ca
         assert run.preemptions > 0, "this case is meant to exercise preemption"
     if prefix_caching and policy is Policy.CHUNKED:
         assert sum(r.cached_tokens for r in run.requests) > 0
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs Metal")
+def test_in_place_kernel_does_not_change_the_output():
+    config = replace(TINY, hidden_size=192)  # the kernel needs 32 channels per head
+    model = Qwen2(config, {k: v.half().to("mps") for k, v in hf_model(config).state_dict().items()})
+    outputs = []
+    for attention in (GatherAttention(4), None):
+        cache, settings = KVCache(200, 4), SchedulerConfig(max_running=16, max_step_tokens=32)
+        e = Engine(TorchExecutor(model, 200, 4, attention), cache, settings)
+        run = e.run([Request(i, t, 16) for i, t in enumerate(prompts(12, shared=18))])
+        outputs.append({r.id: r.output for r in run.requests})
+    assert isinstance(e.executor.decode_attention, MetalAttention)
+    assert outputs[0] == outputs[1]
 
 
 MODEL_DIR = os.environ.get("FLUX_TEST_MODEL")

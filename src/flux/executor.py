@@ -11,6 +11,7 @@ from .config import ModelConfig
 from .cost_model import CostModel, StepShape
 from .kv_cache import KVCache
 from .model import Batch, DecodeGroup, KVPool, PromptChunk, Qwen2
+from .paged_attention import DecodeAttention, best_attention
 from .scheduler import Chunk
 
 
@@ -26,6 +27,7 @@ def step_shape(plan: list[Chunk], block_size: int) -> StepShape:
     return StepShape(
         decodes=len(singles),
         decode_context=max((padded(c.end) for c in singles), default=0),
+        decode_entries=sum(c.end for c in singles),
         chunks=tuple((c.count, padded(c.end)) for c in chunks),
         samples=sum(c.samples for c in plan),
     )
@@ -61,8 +63,17 @@ class SimExecutor:
 
 
 class TorchExecutor:
-    def __init__(self, model: Qwen2, num_blocks: int, block_size: int) -> None:
+    def __init__(
+        self,
+        model: Qwen2,
+        num_blocks: int,
+        block_size: int,
+        decode_attention: DecodeAttention | None = None,
+    ) -> None:
         self.model = model
+        self.decode_attention = decode_attention or best_attention(
+            model.config, block_size, model.device, model.dtype
+        )
         self.pool = KVPool(model.config, num_blocks, block_size, model.dtype, model.device)
         self.block_size = block_size
         self.restart_clock()
@@ -86,14 +97,16 @@ class TorchExecutor:
         def tensor(values: list) -> torch.Tensor:
             return torch.tensor(values, device=device)
 
+        def ints(values: list) -> torch.Tensor:
+            return torch.tensor(values, dtype=torch.int32, device=device)
+
         decodes = None
         if singles:
             width = max(cache.blocks_for(c.end) for c in singles)
             tables = [cache.table(c.request.id)[:width] for c in singles]
-            lengths = tensor([c.end for c in singles])
             decodes = DecodeGroup(
-                blocks=tensor([t + [0] * (width - len(t)) for t in tables]),
-                mask=(torch.arange(width * size, device=device) < lengths[:, None])[:, None, None],
+                blocks=ints([t + [0] * (width - len(t)) for t in tables]),
+                lengths=ints([c.end for c in singles]),
             )
         prompt_chunks, begin = [], len(singles)
         for c in chunks:
@@ -120,7 +133,7 @@ class TorchExecutor:
         )
 
     def run(self, plan: list[Chunk], cache: KVCache) -> dict[int, int]:
-        logits = self.model.forward(self.build(plan, cache), self.pool)
+        logits = self.model.forward(self.build(plan, cache), self.pool, self.decode_attention)
         # .tolist() waits for the device, so the step's time includes all of its work.
         chosen = logits.argmax(-1).tolist()
         singles, chunks = split(plan)

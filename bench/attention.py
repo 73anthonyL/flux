@@ -1,8 +1,7 @@
-"""How much of paged attention is spent copying? The number a custom kernel has to beat.
+"""One layer of decode attention: copying the history first, against reading it in place.
 
-For one layer, times the two halves of what flux does now, gathering a request's scattered
-blocks into a contiguous tensor and running PyTorch attention on it. The last column is the
-floor set by memory bandwidth: the time to read the same KV entries exactly once.
+History lengths are drawn uniformly up to the longest one, as in a real batch. The floor is the
+time to read the same KV entries exactly once at the memory's peak bandwidth.
 
     python bench/attention.py --model DIR --device cuda --out results/t4_attention.json
 """
@@ -11,39 +10,26 @@ from __future__ import annotations
 
 import argparse
 import json
-import time
-from collections.abc import Callable
+import random
 from pathlib import Path
 
-import numpy as np
 import torch
-import torch.nn.functional as F
-from common import SMALL, environment
+from common import SMALL, compare, environment, load
 
 from flux.config import ModelConfig
+from flux.executor import TorchExecutor
+from flux.kv_cache import KVCache
 from flux.model import KVPool
+from flux.paged_attention import DecodeAttention, GatherAttention, best_attention
+from flux.scheduler import Chunk, Request
 
 BLOCK = 16
-
-
-def timed(work: Callable[[], object], device: str, calls: int = 20, repeats: int = 7) -> float:
-    """Median seconds per call. Calls are grouped so waiting for the device costs little."""
-    sync = {"cuda": torch.cuda.synchronize, "mps": torch.mps.synchronize}.get(device, lambda: None)
-    times = []
-    for _ in range(repeats + 1):
-        sync()
-        start = time.perf_counter()
-        for _ in range(calls):
-            work()
-        sync()
-        times.append((time.perf_counter() - start) / calls)
-    return float(np.median(times[1:]))
 
 
 @torch.inference_mode()
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="random-small", help="only its config is read")
+    parser.add_argument("--model", default="random-small")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--bandwidth", type=float, default=320e9, help="peak bytes/s")
     parser.add_argument("--max-entries", type=int, default=65_536)
@@ -52,49 +38,102 @@ def main() -> None:
     c = SMALL if args.model == "random-small" else ModelConfig.from_hf(args.model)
     c = ModelConfig(**{**c.__dict__, "num_layers": 1})
 
+    device = torch.device(args.device)
     num_blocks = args.max_entries // BLOCK
-    pool = KVPool(c, num_blocks, BLOCK, torch.float16, torch.device(args.device))
-    scattered = torch.randperm(num_blocks, generator=torch.Generator().manual_seed(0))
+    pool = KVPool(c, num_blocks, BLOCK, torch.float16, device)
+    for tensor in (*pool.k, *pool.v):
+        tensor.normal_()
+    copying, kernel = GatherAttention(BLOCK), best_attention(c, BLOCK, device, torch.float16)
+    if isinstance(kernel, GatherAttention):
+        raise SystemExit("no in-place kernel for this device and model")
+    g = torch.Generator().manual_seed(0)
     rows = []
-    shapes = [(b, 1, n) for b in (1, 4, 16, 64) for n in (256, 1024, 2048)]
-    shapes += [(1, q, n) for q in (128, 512) for n in (512, 2048, 8192)]
-    print(f"{'requests':>8}{'queries':>8}{'context':>8}{'copy':>10}{'attention':>11}", end="")
-    print(f"{'copy share':>12}{'one read':>10}{'now/floor':>11}")
-    for batch, queries, context in shapes:
-        if batch * context > args.max_entries:
-            continue
-        blocks = scattered[: batch * context // BLOCK].view(batch, -1).to(args.device)
-        shape = (batch, c.num_kv_heads, c.queries_per_kv_head * queries, c.head_dim)
-        q = torch.randn(shape, dtype=torch.float16, device=args.device)
-        mask = torch.ones(batch, 1, shape[2], context, dtype=torch.bool, device=args.device)
-        keys, values = pool.read(0, blocks)
-
-        copy = timed(lambda blocks=blocks: pool.read(0, blocks), args.device)
-        attend = timed(
-            lambda q=q, k=keys, v=values, m=mask: F.scaled_dot_product_attention(
-                q, k, v, attn_mask=m
-            ),
-            args.device,
-        )
-        floor = batch * context * c.kv_bytes_per_token() / args.bandwidth
-        rows.append(
-            {
-                "requests": batch,
-                "queries": queries,
-                "context": context,
-                "copy_s": copy,
-                "attention_s": attend,
-                "one_read_s": floor,
-            }
-        )
-        print(
-            f"{batch:8}{queries:8}{context:8}{1e6 * copy:8.0f}us{1e6 * attend:9.0f}us"
-            f"{copy / (copy + attend):12.0%}{1e6 * floor:8.0f}us{(copy + attend) / floor:10.1f}x"
-        )
+    print(f"{'requests':>8}{'longest':>8}{'copying':>11}{'in place':>11}{'speedup':>9}", end="")
+    print(f"{'floor':>9}{'GB/s':>7}{'max diff':>10}")
+    for requests in (1, 4, 16, 64):
+        for longest in (256, 1024, 2048):
+            if requests * longest > args.max_entries:
+                continue
+            lengths = torch.randint(1, longest + 1, (requests,), generator=g)
+            lengths[0] = longest
+            table = torch.randperm(num_blocks, generator=g)[: requests * longest // BLOCK]
+            q = torch.randn(
+                (requests, c.num_kv_heads, c.queries_per_kv_head, c.head_dim), generator=g
+            )
+            inputs = (
+                q.half().to(device),
+                pool.k[0],
+                pool.v[0],
+                table.view(requests, -1).int().to(device),
+                lengths.int().to(device),
+            )
+            slow, fast = compare(
+                [lambda i=inputs: copying(*i), lambda i=inputs: kernel(*i)], args.device, calls=10
+            )
+            difference = (copying(*inputs) - kernel(*inputs)).abs().max().item()
+            bytes_ = int(lengths.sum()) * c.kv_bytes_per_token()
+            floor = bytes_ / args.bandwidth
+            rows.append(
+                {
+                    "requests": requests,
+                    "longest": longest,
+                    "entries": int(lengths.sum()),
+                    "copying_s": slow,
+                    "in_place_s": fast,
+                    "floor_s": floor,
+                    "max_difference": difference,
+                }
+            )
+            print(
+                f"{requests:8}{longest:8}{1e6 * slow:9.0f}us{1e6 * fast:9.0f}us{slow / fast:8.1f}x"
+                f"{1e6 * floor:7.0f}us{bytes_ / fast / 1e9:7.1f}{difference:10.4f}"
+            )
+    del pool, inputs
+    steps = whole_steps(args, copying, kernel)
     args.out.parent.mkdir(exist_ok=True)
-    args.out.write_text(
-        json.dumps({"environment": environment(args.device), "rows": rows}, indent=1)
+    result = {"environment": environment(args.device), "one_layer": rows, "whole_step": steps}
+    args.out.write_text(json.dumps(result, indent=1))
+
+
+def whole_steps(
+    args: argparse.Namespace, copying: DecodeAttention, kernel: DecodeAttention
+) -> list[dict]:
+    """The same comparison through the full model, where attention is only part of the work."""
+    model = load(args.model, args.device, torch.float16)
+    num_blocks = args.max_entries // BLOCK
+    executor = TorchExecutor(model, num_blocks, BLOCK, kernel)
+    g = random.Random(0)
+    rows = []
+    print(
+        f"\n{'requests':>8}{'longest':>8}{'copying':>11}{'in place':>11}{'speedup':>9}  whole step"
     )
+    for requests in (1, 4, 16, 64):
+        for longest in (256, 1024, 2048):
+            if requests * longest > args.max_entries:
+                continue
+            cache = KVCache(num_blocks, BLOCK, prefix_caching=False)
+            plan = []
+            for i in range(requests):
+                length = longest if i == 0 else g.randint(1, longest)
+                request = Request(i, [1] * length, 1)
+                if cache.admit(i, request.tokens) is None or not cache.grow(i, length):
+                    raise MemoryError("shape does not fit in the KV pool")
+                plan.append(Chunk(request, length - 1, 1))
+
+            def run(attention: DecodeAttention, plan=plan, cache=cache) -> None:
+                executor.decode_attention = attention
+                executor.run(plan, cache)
+
+            slow, fast = compare(
+                [lambda: run(copying), lambda: run(kernel)], args.device, calls=2, rounds=7
+            )
+            rows.append(
+                {"requests": requests, "longest": longest, "copying_s": slow, "in_place_s": fast}
+            )
+            print(
+                f"{requests:8}{longest:8}{1e3 * slow:9.1f}ms{1e3 * fast:9.1f}ms{slow / fast:8.2f}x"
+            )
+    return rows
 
 
 if __name__ == "__main__":
