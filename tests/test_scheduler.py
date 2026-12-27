@@ -5,7 +5,7 @@ import pytest
 from flux.config import QWEN2_5_1_5B
 from flux.cost_model import T4_GUESS, CostModel
 from flux.engine import Engine
-from flux.executor import SimExecutor
+from flux.executor import SimExecutor, rows
 from flux.kv_cache import KVCache
 from flux.scheduler import Policy, Request, Scheduler, SchedulerConfig
 
@@ -16,7 +16,8 @@ def make(num_blocks=64, block_size=4, prefix_caching=True, **config) -> Schedule
 
 
 def finish_step(scheduler: Scheduler, plan, token=7):
-    return scheduler.complete(plan, {c.request.id: token for c in plan if c.samples}, now=0.0)
+    sampled = {c.request.id: [token] * len(rows(c)) for c in plan if c.samples}
+    return scheduler.complete(plan, sampled, now=0.0)
 
 
 def test_decodes_run_while_a_long_prompt_is_chunked():
@@ -111,16 +112,77 @@ def test_impossible_request_is_rejected_up_front():
     s.add(Request(2, [1] * 10, 7))  # 16 KV entries: the last token is never fed back
 
 
+def test_guesses_never_take_room_that_others_need():
+    s = make(num_blocks=100, max_step_tokens=64, draft_tokens=8, draft_rows=12)
+    for i in range(5):
+        s.add(Request(i, [i, 1, 2, 3, 4, 5, 6, 7, 1, 2], 20))
+    finish_step(s, s.schedule(), token=3)
+    plan = s.schedule()
+    assert [c.request.id for c in plan] == [0, 1, 2, 3, 4]
+    assert sum(1 + len(c.draft) for c in plan) <= 12
+    assert all(c.draft for c in plan)
+
+    s = make(num_blocks=4, block_size=4, draft_tokens=8, prefix_caching=False)
+    s.add(Request(1, [1, 2, 3, 1, 2], 7))
+    s.add(Request(2, [9, 8, 7, 6], 3))  # needs the last free block for its next token
+    finish_step(s, s.schedule(), token=3)
+    plan = s.schedule()
+    assert [len(c.draft) for c in plan] == [2, 0]  # only what fits in the blocks it already has
+    assert s.preemptions == 0
+
+
+def test_only_right_guesses_are_kept():
+    s = make(draft_tokens=3)
+    r = Request(1, [1, 2, 3, 4, 5, 6, 1, 2], 10)
+    s.add(r)
+    s.complete(s.schedule(), {1: [3]}, now=0.0)
+    (chunk,) = s.schedule()
+    assert chunk.draft == (4, 5, 6)
+    s.complete([chunk], {1: [4, 5, 9, 7]}, now=1.0)  # after 5 comes 9, so 7 answers a wrong 6
+    assert r.output == [3, 4, 5, 9]
+    assert r.num_computed == len(r.tokens) - 1
+    assert (r.guessed_tokens, r.accepted_tokens) == (3, 2)
+
+
+def test_output_ends_at_a_stop_token_inside_the_guesses():
+    s = make(draft_tokens=3)
+    r = Request(1, [1, 2, 3, 4, 5, 6, 1, 2], 10, stop_tokens=frozenset([5]))
+    s.add(r)
+    s.complete(s.schedule(), {1: [3]}, now=0.0)
+    assert s.complete(s.schedule(), {1: [4, 5, 6, 1]}, now=1.0) == [r]
+    assert r.output == [3, 4, 5]
+    assert s.cache.allocator.num_free == s.cache.allocator.num_blocks
+
+
+class ScriptedExecutor(SimExecutor):
+    """Every output is fixed in advance and repeats itself often, so many guesses are right."""
+
+    def __init__(self, scripts: dict[int, list[int]]) -> None:
+        super().__init__(CostModel(QWEN2_5_1_5B, T4_GUESS))
+        self.scripts = scripts
+
+    def run(self, plan, cache):
+        super().run(plan, cache)
+        return {
+            c.request.id: [self.scripts[c.request.id][n - len(c.request.prompt)] for n in rows(c)]
+            for c in plan
+            if c.samples
+        }
+
+
+@pytest.mark.parametrize("draft_tokens", [0, 5])
 @pytest.mark.parametrize("policy", list(Policy))
 @pytest.mark.parametrize("prefix_caching", [False, True])
 @pytest.mark.parametrize("seed", range(6))
-def test_random_load_finishes_and_leaks_nothing(policy, prefix_caching, seed):
+def test_random_load_finishes_and_leaks_nothing(policy, prefix_caching, seed, draft_tokens):
     rng = random.Random(seed)
     cache = KVCache(num_blocks=rng.randint(24, 60), block_size=4, prefix_caching=prefix_caching)
     config = SchedulerConfig(
-        max_running=rng.randint(2, 12), max_step_tokens=rng.randint(12, 64), policy=policy
+        max_running=rng.randint(2, 12),
+        max_step_tokens=rng.randint(12, 64),
+        policy=policy,
+        draft_tokens=draft_tokens,
     )
-    engine = Engine(SimExecutor(CostModel(QWEN2_5_1_5B, T4_GUESS)), cache, config)
     prefixes = [[rng.randrange(50) for _ in range(rng.randint(0, 30))] for _ in range(3)]
     requests = [
         Request(
@@ -131,6 +193,9 @@ def test_random_load_finishes_and_leaks_nothing(policy, prefix_caching, seed):
         )
         for i in range(60)
     ]
+    phrases = [[rng.randrange(50) for _ in range(rng.randint(3, 9))] for _ in range(4)]
+    scripts = {r.id: sum((rng.choice(phrases) for _ in range(12)), []) for r in requests}
+    engine = Engine(ScriptedExecutor(scripts), cache, config)
     schedule = engine.scheduler.schedule
 
     def checked_schedule():
@@ -144,21 +209,25 @@ def test_random_load_finishes_and_leaks_nothing(policy, prefix_caching, seed):
         written: set[int] = set()
         for c in plan:
             table = cache.table(c.request.id)
-            assert c.start == c.request.num_computed and len(table) >= cache.blocks_for(c.end)
-            targets = {table[p // 4] * 4 + p % 4 for p in range(c.start, c.end)}
+            end = c.end + len(c.draft)
+            assert not c.draft or len(c.request.output) + len(rows(c)) <= c.request.max_new_tokens
+            assert c.start == c.request.num_computed and len(table) >= cache.blocks_for(end)
+            targets = {table[p // 4] * 4 + p % 4 for p in range(c.start, end)}
             assert not targets & written, "two requests write the same slot"
-            assert all(cache.allocator._ref[table[p // 4]] == 1 for p in range(c.start, c.end)), (
+            assert all(cache.allocator._ref[table[p // 4]] == 1 for p in range(c.start, end)), (
                 "writing to a shared block"
             )
             written |= targets
         if policy is Policy.CHUNKED:
-            assert sum(c.count for c in plan) <= config.max_step_tokens
+            assert sum(c.count + len(c.draft) for c in plan) <= config.max_step_tokens
         return plan
 
     engine.scheduler.schedule = checked_schedule
     run = engine.run(requests)
     assert sorted(r.id for r in run.requests) == list(range(60))
-    assert all(len(r.output) == r.max_new_tokens for r in run.requests)
+    assert all(r.output == scripts[r.id][: r.max_new_tokens] for r in run.requests)
+    accepted = sum(r.accepted_tokens for r in run.requests)
+    assert 0 < accepted < sum(r.guessed_tokens for r in run.requests) or not draft_tokens
     assert all(r.token_times == sorted(r.token_times) for r in run.requests)
     assert cache.allocator.num_free == cache.allocator.num_blocks
     cache.allocator.check()

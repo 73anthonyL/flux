@@ -13,7 +13,7 @@ from flux.executor import TorchExecutor, choose
 from flux.kv_cache import KVCache
 from flux.model import Qwen2
 from flux.paged_attention import GatherAttention, MetalAttention
-from flux.scheduler import Policy, Request, SchedulerConfig
+from flux.scheduler import Chunk, Policy, Request, SchedulerConfig
 
 transformers = pytest.importorskip("transformers")
 
@@ -89,6 +89,21 @@ def test_logits_match_hugging_face_for_any_chunking(tiny, step_tokens):
     torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
 
 
+def test_each_guess_is_judged_on_exactly_the_text_before_it(tiny):
+    reference, model = tiny
+    tokens, draft = list(range(30, 40)), (3, 90, 41, 7, 7, 60)  # crosses two block boundaries
+    cache, request = KVCache(20, 4), Request(0, tokens, 9)
+    executor = TorchExecutor(model, 20, 4)
+    cache.admit(0, tokens)
+    cache.grow(0, len(tokens) + len(draft))
+    executor.run([Chunk(request, 0, 9)], cache)
+    batch = executor.build([Chunk(request, 9, 1, draft)], cache)
+    actual = model.forward(batch, executor.pool, executor.decode_attention)
+    with torch.inference_mode():
+        expected = reference(torch.tensor([[*tokens, *draft]])).logits[0, 9:]
+    torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
+
+
 def test_norm_survives_values_whose_squares_overflow_float16(tiny):
     x = torch.full((1, TINY.hidden_size), 1000.0)
     model = Qwen2(TINY, {k: v.half() for k, v in tiny[1].w.items()})
@@ -155,6 +170,38 @@ def test_sampled_outputs_do_not_depend_on_batching_or_preemption(tiny):
     run = crowded.run(requests())
     assert run.preemptions > 0
     assert {r.id: r.output for r in run.requests} == alone
+
+
+@pytest.mark.parametrize("match", [1, 3])  # after one token most guesses are wrong
+@pytest.mark.parametrize("num_blocks", [400, 40])
+def test_guessing_ahead_never_changes_the_output(tiny, num_blocks, match, monkeypatch):
+    """Greedy or sampled, crowded or not, and whether or not a stop token cuts it short."""
+    monkeypatch.setattr("flux.speculation.MATCH", match)
+    settings = [
+        {},
+        {"temperature": 0.6, "seed": 5},
+        {"temperature": 1.0, "top_p": 0.4},
+        {"stop_tokens": frozenset(range(12))},
+    ]
+    runs = []
+    for draft_tokens in (0, 6):
+        texts = [t * 3 for t in prompts(12)]  # something to find
+        texts = [t[:60] for t in texts]
+        e = engine(
+            tiny[1], num_blocks, draft_tokens=draft_tokens, max_step_tokens=64, admission_reserve=0
+        )
+        runs.append(e.run([Request(i, t, 40, **settings[i % 4]) for i, t in enumerate(texts)]))
+    plain, guessing = ({r.id: r.output for r in run.requests} for run in runs)
+    assert guessing == plain
+    accepted = sum(r.accepted_tokens for r in runs[1].requests)
+    guessed = sum(r.guessed_tokens for r in runs[1].requests)
+    assert accepted > 0
+    if match == 1:
+        assert accepted < guessed / 2, "this case is meant to exercise wrong guesses"
+    steps = [sum(len(set(r.token_times)) for r in run.requests) for run in runs]
+    assert steps[1] == steps[0] - accepted, "every right guess should save its request a step"
+    if num_blocks == 40:
+        assert runs[1].preemptions > 0
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs Metal")

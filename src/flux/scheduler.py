@@ -6,6 +6,9 @@ recomputation after a preemption are the same thing with different gap sizes:
 
     gap == 1   decode: one new token goes in, one comes out
     gap > 1    prefill: a token only comes out once the gap closes
+
+A decode may also carry guesses for the tokens after the new one, which the same step checks. See
+`speculation.py`.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from .kv_cache import KVCache
+from .speculation import guess
 
 
 class Policy(StrEnum):
@@ -48,6 +52,11 @@ class Request:
     """Prompt tokens served from the cache on first admission."""
     lost_tokens: int = field(default=0, init=False)
     """KV entries thrown away by the last preemption."""
+    guessed_tokens: int = field(default=0, init=False)
+    accepted_tokens: int = field(default=0, init=False)
+    seen: dict[tuple[int, ...], int] = field(default_factory=dict, init=False, repr=False)
+    indexed: int = field(default=0, init=False)
+    """These two belong to `speculation.guess`."""
 
     def __post_init__(self) -> None:
         if not self.prompt or self.max_new_tokens < 1:
@@ -65,11 +74,13 @@ class Request:
 
 @dataclass(frozen=True)
 class Chunk:
-    """Run `count` tokens of `request` starting at position `start`."""
+    """Run `count` tokens of `request` starting at position `start`, and check `draft`."""
 
     request: Request
     start: int
     count: int
+    draft: tuple[int, ...] = ()
+    """Guesses for the tokens at `end` and after. Only a decode has any."""
 
     @property
     def end(self) -> int:
@@ -88,6 +99,11 @@ class SchedulerConfig:
     admission_reserve: float = 0.01
     """Fraction of blocks kept free when admitting, so running requests can grow a little
     before anyone has to be preempted."""
+    draft_tokens: int = 0
+    """Most tokens to guess ahead per request and step. 0 turns guessing off."""
+    draft_rows: int = 32
+    """Decodes plus guesses a step may hold before guessing stops. A GPU runs a few dozen for
+    almost the price of one. Beyond that, wrong guesses would slow everyone down."""
 
 
 class Scheduler:
@@ -150,7 +166,7 @@ class Scheduler:
         """
         plan: dict[int, Chunk] = {}
         budget = self.config.max_step_tokens
-        for request in list(self.running):
+        for i, request in enumerate(list(self.running)):
             if request not in self.running:
                 break  # preempted to make room for an older one, as is everyone after it
             count = min(request.remaining, budget)
@@ -160,9 +176,27 @@ class Scheduler:
                 self._preempt(victim)
                 if victim is request:
                     return plan, budget
-            plan[request.id] = Chunk(request, request.num_computed, count)
-            budget -= count
+            draft = self._draft(request, budget, after=len(self.running) - i - 1)
+            plan[request.id] = Chunk(request, request.num_computed, count, draft)
+            budget -= count + len(draft)
         return plan, budget
+
+    def _draft(self, request: Request, budget: int, after: int) -> tuple[int, ...]:
+        """Guess ahead, using only room that the `after` requests planned next do not need."""
+        if not self.config.draft_tokens or request.remaining > 1:
+            return ()
+        used = self.config.max_step_tokens - budget
+        spare = min(budget, self.config.draft_rows - used) - 1 - after
+        left = request.max_new_tokens - len(request.output) - 1  # the last one is not a guess
+        count = min(self.config.draft_tokens, spare // (after + 1), left)
+        if count <= 0:
+            return ()
+        draft = guess(request, count)
+        # Each of the others may need one new block. A guess is not worth a preemption.
+        for n in range(len(draft), 0, -1):
+            if self.cache.grow(request.id, len(request.tokens) + n, reserve=after):
+                return draft[:n]
+        return ()
 
     def _admit(self, plan: dict[int, Chunk], budget: int, whole_prompts: bool = False) -> bool:
         """First come, first served. Stops at the first request that does not fit.
@@ -205,19 +239,30 @@ class Scheduler:
         self.preemptions += 1
         self.waiting.appendleft(request)
 
-    def complete(self, plan: list[Chunk], sampled: dict[int, int], now: float) -> list[Request]:
-        """Record a finished step. `sampled` maps request id to its new token."""
+    def complete(
+        self, plan: list[Chunk], sampled: dict[int, list[int]], now: float
+    ) -> list[Request]:
+        """Record a finished step. `sampled` maps a request's id to the token that follows its
+        last one, and the token that follows each guess if the guesses before it are right."""
         finished = []
         for chunk in plan:
             request = chunk.request
             request.num_computed = chunk.end
+            done = False
+            if chunk.samples:
+                for token, guessed in zip(sampled[request.id], [*chunk.draft, None], strict=True):
+                    request.tokens.append(token)
+                    request.token_times.append(now)
+                    enough = len(request.output) >= request.max_new_tokens
+                    done = enough or token in request.stop_tokens
+                    if done or token != guessed:
+                        break
+                # KV entries of wrong guesses stay behind and are overwritten by the next step.
+                request.num_computed = len(request.tokens) - 1
+                request.guessed_tokens += len(chunk.draft)
+                request.accepted_tokens += request.num_computed - chunk.end
             self.cache.commit(request.id, request.tokens, request.num_computed)
-            if not chunk.samples:
-                continue
-            token = sampled[request.id]
-            request.tokens.append(token)
-            request.token_times.append(now)
-            if len(request.output) >= request.max_new_tokens or token in request.stop_tokens:
+            if done:
                 request.finished_at = now
                 self.running.remove(request)
                 self.cache.release(request.id)

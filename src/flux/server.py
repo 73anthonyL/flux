@@ -316,6 +316,9 @@ def main() -> None:
     parser.add_argument("--device", default=None, help="cuda, mps or cpu; found if left out")
     parser.add_argument("--kv-gb", type=float, default=2.0)
     parser.add_argument("--max-running", type=int, default=64)
+    parser.add_argument(
+        "--draft-tokens", type=int, default=0, help="guess this many tokens ahead; 0 is off"
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
@@ -336,7 +339,7 @@ def main() -> None:
     engine = Engine(
         TorchExecutor(model, blocks, block),
         KVCache(blocks, block),
-        SchedulerConfig(max_running=args.max_running),
+        SchedulerConfig(max_running=args.max_running, draft_tokens=args.draft_tokens),
     )
     text = Text(Tokenizer.from_file(str(args.model / "tokenizer.json")))
     handler = make_handler(Serving(engine), text, args.model.name)

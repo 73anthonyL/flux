@@ -167,11 +167,11 @@ class KVCache:
         self._published[request_id] = len(matched)
         return len(matched) * self.block_size
 
-    def grow(self, request_id: int, num_tokens: int) -> bool:
-        """Make room for `num_tokens` in total. All or nothing."""
+    def grow(self, request_id: int, num_tokens: int, reserve: int = 0) -> bool:
+        """Make room for `num_tokens` in total, leaving `reserve` blocks. All or nothing."""
         table = self._tables[request_id]
         missing = self.blocks_for(num_tokens) - len(table)
-        if missing > self.allocator.num_free:
+        if missing > 0 and missing + reserve > self.allocator.num_free:
             return False
         for _ in range(missing):
             table.append(self.allocator.allocate())

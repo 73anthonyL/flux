@@ -53,6 +53,10 @@ def summarize(run: Run, target: Target | None = None) -> dict[str, float]:
         "preemptions": run.preemptions,
         "recomputed_tokens": run.recomputed_tokens,
     }
+    if guessed := sum(r.guessed_tokens for r in requests):
+        accepted = sum(r.accepted_tokens for r in requests)
+        summary["accepted_guess_fraction"] = accepted / guessed
+        summary["tokens_from_guesses"] = accepted / sum(len(r.output) for r in requests)
     if run.steps:
         summary["mean_decode_batch"] = float(np.mean([s.shape.decodes for s in run.steps]))
         summary["planning_ms_per_step"] = 1e3 * float(np.mean([s.planning for s in run.steps]))

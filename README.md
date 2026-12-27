@@ -103,6 +103,22 @@ disconnects gives its memory back. A seeded output does not depend on who else i
 It listens on this machine only by default and has no authentication. Tested so far with a tiny
 model and the real tokenizer, not yet with the full 1.5B weights.
 
+## Guessing ahead
+
+`--draft-tokens 8` turns on speculative decoding without a second model, also known as prompt
+lookup. When the last three tokens have occurred before in the request, the tokens that followed
+them are guessed to follow again, and the next step checks all the guesses at once
+([`speculation.py`](src/flux/speculation.py)).
+
+Reading blocks in place makes this simple. The kernel already gives every row of the batch its own
+history length, so a guess is one more row on the same blocks, and its length hides the guesses
+after it. On a T4 a step with 16 rows took 3% longer than a step with one.
+
+A guess is kept only if it is the token that would have been chosen anyway. This also holds for
+sampled output, because a request's random numbers depend only on its seed and the position. The
+tests compare outputs with and without guessing, under preemption, sampling and stop tokens. The
+speed on real text ([`speculate.py`](bench/speculate.py)) has not been measured on a T4 yet.
+
 ## Predictions for the T4, against what happened
 
 These were committed before any T4 run, from guessed hardware constants (`T4_GUESS`). One decode
@@ -155,6 +171,7 @@ The model leaves out both effects. They may be much smaller on a T4, which the n
 | `src/flux/paged_attention.*` | Decode attention: the Metal and CUDA kernels, and the copying version |
 | `src/flux/kv_cache.py` | Which block holds which tokens, sharing, eviction |
 | `src/flux/scheduler.py` | Who runs in each step, and for how many tokens |
+| `src/flux/speculation.py` | Guesses the next tokens from repeated text |
 | `src/flux/model.py` | Qwen2 forward pass over a mixed batch of decodes and prompt chunks |
 | `src/flux/executor.py` | Runs a step on a real model or on a virtual clock |
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |
