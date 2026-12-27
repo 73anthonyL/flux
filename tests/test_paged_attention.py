@@ -77,10 +77,12 @@ def test_metal_kernel_matches_reference(shape, name):
     not torch.cuda.is_available() or shutil.which("nvcc") is None,
     reason="needs an NVIDIA GPU and nvcc",
 )
+@pytest.mark.parametrize("target_blocks", [1, 320])  # never split, and split when possible
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("name", CASES)
-def test_cuda_kernel_matches_reference(shape, name):
-    check(CudaAttention(SHAPES[shape], BLOCK), SHAPES[shape], name, "cuda")
+def test_cuda_kernel_matches_reference(shape, name, target_blocks):
+    kernel = CudaAttention(SHAPES[shape], BLOCK, target_blocks=target_blocks)
+    check(kernel, SHAPES[shape], name, "cuda")
 
 
 @pytest.fixture(scope="module")
@@ -100,17 +102,18 @@ def emulated(tmp_path_factory):
     for shape, config in SHAPES.items():
         library = out / f"{shape}.so"
         flags = ["-std=c++17", "-O2", "-w", "-shared", "-fPIC", f'-DKERNEL_FILE="{source}"']
-        defines = kernel_defines(config, BLOCK)
+        defines = [*kernel_defines(config, BLOCK), "-DAHEAD=8"]
         emulator = str(HERE / "cuda_emulator/emulate.cpp")
         subprocess.run([compiler, *flags, *defines, emulator, "-o", str(library)], check=True)
         libraries[shape] = ctypes.CDLL(str(library))
     return libraries
 
 
+@pytest.mark.parametrize("splits", [1, 3, 7])  # with 7, some splits have no tokens at all
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("name", CASES)
-def test_emulated_cuda_kernel_matches_reference(emulated, shape, name):
-    kernel = partial(CudaAttention.call, emulated[shape], stream=None)
+def test_emulated_cuda_kernel_matches_reference(emulated, shape, name, splits):
+    kernel = partial(CudaAttention.call, emulated[shape], splits=splits, stream=None)
     check(kernel, SHAPES[shape], name, "cpu")
 
 
@@ -130,7 +133,7 @@ def test_cuda_kernel_compiles_for_a_t4(tmp_path):
     target = ["--cuda-gpu-arch=sm_75", "--cuda-feature=+ptx63"]
     header = ["-include", str(HERE / "cuda_emulator/device_stub.h")]
     source = str(HERE.parent / "src/flux/paged_attention.cu")
-    defines = kernel_defines(QWEN2_5_1_5B, BLOCK)
+    defines = [*kernel_defines(QWEN2_5_1_5B, BLOCK), "-DAHEAD=8"]
     subprocess.run(
         [find_clang(), *flags.split(), *target, *header, *defines, source, "-o", str(out)],
         check=True,

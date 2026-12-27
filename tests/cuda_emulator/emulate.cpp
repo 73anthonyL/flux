@@ -9,6 +9,7 @@
 #include <ucontext.h>
 
 #include <cmath>
+#include <functional>
 #include <vector>
 
 #define FLUX_EMULATE
@@ -59,27 +60,15 @@ static T __shfl_xor_sync(unsigned mask, T x, int bits) {
   return __shfl_sync(mask, x, (threadIdx.x % 32) ^ bits);
 }
 
-#include KERNEL_FILE
-
-static struct {
-  const __half *q, *keys, *values;
-  const int *blocks, *lengths;
-  __half* out;
-  int table_width, kv_heads;
-} args;
-
+static std::function<void()> body;
 static void run_fiber() {
-  paged_decode_kernel(args.q, args.keys, args.values, args.blocks, args.lengths, args.out,
-                      args.table_width, args.kv_heads);
+  body();
   fibers[threadIdx.x].done = true;
 }
 
-extern "C" int paged_decode(const void* q, const void* keys, const void* values,
-                            const int* blocks, const int* lengths, void* out, int requests,
-                            int table_width, int kv_heads, void*) {
-  args = {(const __half*)q, (const __half*)keys, (const __half*)values, blocks, lengths,
-          (__half*)out,     table_width,         kv_heads};
-  for (blockIdx.x = 0; blockIdx.x < requests * kv_heads; blockIdx.x++) {
+static void emulate(int blocks, std::function<void()> kernel) {
+  body = kernel;
+  for (blockIdx.x = 0; blockIdx.x < blocks; blockIdx.x++) {
     arrivals = 0;
     for (Fiber& f : fibers) {
       f.barriers = 0;
@@ -100,5 +89,9 @@ extern "C" int paged_decode(const void* q, const void* keys, const void* values,
       }
     }
   }
-  return 0;
 }
+
+#define LAUNCH(kernel, blocks, ...) emulate(blocks, [=] { kernel(__VA_ARGS__); })
+static int cudaGetLastError() { return 0; }
+
+#include KERNEL_FILE

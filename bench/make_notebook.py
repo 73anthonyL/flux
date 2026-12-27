@@ -1,10 +1,12 @@
 """Pack the project into one Kaggle notebook, so nothing has to be published to run it.
 
-python bench/make_notebook.py    # writes kaggle/flux_t4.ipynb
+python bench/make_notebook.py                # writes kaggle/flux_t4.ipynb, the full run
+python bench/make_notebook.py --tune kernel.ipynb    # only the kernel: minutes, not hours
 """
 
 from __future__ import annotations
 
+import argparse
 import base64
 import io
 import json
@@ -133,6 +135,12 @@ assert source.count(old) == 1, "vLLM changed; read PR #55380 again before patchi
 backend.write_text(source.replace(old, old.replace("(8, 0)", "(7, 5)")))
 vllm("pr55380", "0.36.0 with the capability floor from PR 55380")"""
 
+TUNE = """sh("pip install -q pytest")
+sh("python -m pytest -q -rs tests/test_paged_attention.py -k test_cuda_kernel_matches")
+sh("python bench/tune_cuda.py --out results/t4_tuning.json")
+sh(f"python bench/attention.py --model {MODEL} --out results/t4_attention.json")
+sh(f"python bench/first_use.py --model {MODEL} --out results/t4_first_use.json")"""
+
 COLLECT = """import json, shutil
 rows = []
 for path in sorted(Path("results").glob("t4_*.json")):
@@ -147,6 +155,9 @@ shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tune", type=Path, help="write only the kernel's measurements, here")
+    args = parser.parse_args()
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
         for pattern in ("src/flux/*.*", "bench/*.py", "tests/**/*.*", "pyproject.toml"):
@@ -171,6 +182,8 @@ def main() -> None:
 
     measurements = [CALIBRATE, SERVER, FLUX, ABLATION, HUGGING_FACE, VLLM, PATCH]
     code = [SETUP, MODEL, TESTS, *map(survives, measurements), COLLECT]
+    if args.tune:
+        code = [SETUP, MODEL, TUNE]
     notebook = {
         "nbformat": 4,
         "nbformat_minor": 5,
@@ -191,7 +204,7 @@ def main() -> None:
     }
     for i, c in enumerate(notebook["cells"]):
         c["id"] = f"cell-{i}"
-    out = ROOT / "kaggle" / "flux_t4.ipynb"
+    out = args.tune or ROOT / "kaggle" / "flux_t4.ipynb"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(notebook, indent=1))
     print(f"{out} ({out.stat().st_size / 1024:.0f} KiB)")

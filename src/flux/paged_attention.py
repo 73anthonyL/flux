@@ -68,14 +68,14 @@ GROUPS = 4
 short ones. On an M1, 4 was best or close to it everywhere from 1 to 64 requests."""
 
 
-def kernel_defines(config: ModelConfig, block_size: int) -> list[str]:
+def kernel_defines(config: ModelConfig, block_size: int, groups: int = GROUPS) -> list[str]:
     if config.head_dim % 32:
         raise ValueError("the kernels need head_dim to be a multiple of 32")
     return [
         f"-DQUERIES={config.queries_per_kv_head}",
         f"-DDIM={config.head_dim}",
         f"-DBLOCK={block_size}",
-        f"-DGROUPS={GROUPS}",
+        f"-DGROUPS={groups}",
     ]
 
 
@@ -108,13 +108,28 @@ class MetalAttention:
 
 
 class CudaAttention:
-    """The same kernel for NVIDIA GPUs, compiled with nvcc the first time it is needed."""
+    """The same kernel for NVIDIA GPUs, compiled with nvcc the first time it is needed.
 
-    def __init__(self, config: ModelConfig, block_size: int) -> None:
+    With few requests, one thread block per KV head would leave most of the GPU idle. Long
+    histories are therefore split until there are about `target_blocks` blocks of work.
+    """
+
+    def __init__(
+        self,
+        config: ModelConfig,
+        block_size: int,
+        groups: int = GROUPS,
+        ahead: int = 8,
+        target_blocks: int = 320,
+    ) -> None:
+        self.target_blocks = target_blocks
+        self.split_tokens = groups * 32  # one chunk per warp, the least worth its own block
+        self.block_size = block_size
         source = HERE / "paged_attention.cu"
         flags = ["-O3", "-use_fast_math", "-shared", "-Xcompiler", "-fPIC", "-std=c++17"]
         major, minor = torch.cuda.get_device_capability()
-        flags += [f"-arch=sm_{major}{minor}", *kernel_defines(config, block_size)]
+        flags += [f"-arch=sm_{major}{minor}", f"-DAHEAD={ahead}"]
+        flags += kernel_defines(config, block_size, groups)
         version = hashlib.sha256(source.read_bytes() + " ".join(flags).encode()).hexdigest()[:16]
         library = Path(tempfile.gettempdir()) / f"flux_paged_attention_{version}.so"
         if not library.exists():
@@ -123,11 +138,16 @@ class CudaAttention:
             built.rename(library)
         self.library = ctypes.CDLL(str(library))
 
+    def splits(self, requests: int, kv_heads: int, longest: int) -> int:
+        wanted = self.target_blocks // (requests * kv_heads)
+        return max(1, min(wanted, longest // self.split_tokens))
+
     def __call__(
         self, q: Tensor, keys: Tensor, values: Tensor, blocks: Tensor, lengths: Tensor
     ) -> Tensor:
+        splits = self.splits(q.shape[0], q.shape[1], blocks.shape[1] * self.block_size)
         stream = torch.cuda.current_stream().cuda_stream
-        return self.call(self.library, q, keys, values, blocks, lengths, stream)
+        return self.call(self.library, q, keys, values, blocks, lengths, splits, stream)
 
     @staticmethod
     def call(
@@ -137,14 +157,19 @@ class CudaAttention:
         values: Tensor,
         blocks: Tensor,
         lengths: Tensor,
+        splits: int,
         stream: int | None,
     ) -> Tensor:
         for name, tensor in (("q", q), ("keys", keys), ("values", values)):
             if tensor.dtype != torch.float16:
                 raise TypeError(f"{name} must be float16, got {tensor.dtype}")
+        requests, kv_heads = q.shape[:2]
         q, out = q.contiguous(), torch.empty_like(q, memory_format=torch.contiguous_format)
-        pointers = [ctypes.c_void_p(t.data_ptr()) for t in (q, keys, values, blocks, lengths, out)]
-        sizes = [ctypes.c_int(n) for n in (q.shape[0], blocks.shape[1], keys.shape[1])]
+        size = requests * kv_heads * splits * library.partial_bytes() if splits > 1 else 0
+        partials = torch.empty(size, dtype=torch.uint8, device=q.device)
+        tensors = (q, keys, values, blocks, lengths, out, partials)
+        pointers = [ctypes.c_void_p(t.data_ptr()) for t in tensors]
+        sizes = [ctypes.c_int(n) for n in (requests, blocks.shape[1], kv_heads, splits)]
         error = library.paged_decode(*pointers, *sizes, ctypes.c_void_p(stream))
         if error:
             raise RuntimeError(f"paged_decode failed to launch, CUDA error {error}")
