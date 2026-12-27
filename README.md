@@ -28,9 +28,35 @@ same engine with one thing changed:
   prompts of random tokens, with 61 of 64 outputs identical. In the other 3 the engines split
   where the two likeliest tokens were at most 0.011 apart in float32, which float16 rounding can
   turn around. For scale, the median gap in the one that agreed for 41 tokens first was 0.71.
-- **Against vLLM:** no full comparison yet. Released vLLM 0.36.0 falls back to a slow attention
-  path on this GPU ([issue #60821](https://github.com/vllm-project/vllm/issues/60821)), so beating
-  it would prove nothing. A run with the unmerged fix is in progress.
+
+### Against vLLM
+
+vLLM 0.36.0 is faster on nearly every measure. Each cell is flux, then vLLM, in milliseconds:
+
+| | Median gap | 99th percentile gap | Median time to first token | 95th percentile |
+|---|---|---|---|---|
+| Light chat | 19.5 / **15.6** | 76 / **46** | **60** / 72 | 299 / **237** |
+| Heavy chat | 26.9 / **20.3** | 115 / **79** | 112 / **102** | 533 / **308** |
+| Shared-prompt chat | 27.3 / **18.7** | 123 / **78** | 100 / **95** | 443 / **280** |
+| Simulated agents | 29.4 / **21.0** | 164 / **100** | 144 / **113** | 804 / **412** |
+
+Both got the same requests at the same times, the same KV memory, and at most 512 tokens per step.
+With vLLM's own step size of 2048 its median gaps are the same, but its 99th percentile gap in
+heavy chat is 139 ms. vLLM's tokens are timed when its client receives them, flux's when the engine
+has them, which favors flux slightly. Each workload ran once.
+
+Released vLLM 0.36.0 falls back to a slow attention path on this GPU
+([issue #60821](https://github.com/vllm-project/vllm/issues/60821)). Beating that would prove
+nothing, so this is vLLM with the fix from its unmerged
+[PR #55380](https://github.com/vllm-project/vllm/pull/55380).
+
+Where flux loses the time:
+
+- **Between tokens**, to the CPU: see "What limits a step now" below.
+- **On long prompts.** In light chat, flux returns the first token sooner for prompts of up to 512
+  tokens (41 against 50 ms at 65 to 128 tokens) and later for longer ones (628 against 476 ms above
+  2048). Each 512-token chunk of a prompt costs more the more history it attends to. Prompt chunks
+  do not use the kernel described below; they go through PyTorch's attention.
 
 ### A weakness the first run exposed, and the fix
 

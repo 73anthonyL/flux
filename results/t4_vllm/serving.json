@@ -1,0 +1,357 @@
+{
+ "note": "vLLM 0.36.0 with the capability floor from PR 55380, so that it uses FlashInfer on this GPU. Files named 512 limit it to 512 tokens per step, like flux",
+ "runs": {
+  "t4_vllm_pr55380_512_agents": {
+   "engine": "vllm",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "agents",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "dtype": "half",
+    "kv_cache_memory_bytes": 8000000000,
+    "enable_prefix_caching": true,
+    "max_model_len": 16384,
+    "generation_config": "vllm",
+    "max_num_batched_tokens": 512,
+    "vllm": "0.36.0",
+    "label": "0.36.0 with the capability floor from PR 55380"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.14.0+cu132",
+    "cuda": "13.2",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 480,
+    "seconds": 215.02021840352216,
+    "output_tokens_per_s": 216.17036921044544,
+    "requests_per_s": 2.232348211549102,
+    "ttft_p50": 0.1125620151555573,
+    "ttft_p95": 0.41202810026164577,
+    "gap_p50": 0.020957212000212166,
+    "gap_p99": 0.09991738700000496,
+    "cached_prompt_fraction": 0.8765632590741897,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "met_target_fraction": 1.0,
+    "good_requests_per_s": 2.232348211549102,
+    "session_p50": 68.8059195012464,
+    "session_p95": 112.44578510063666
+   }
+  },
+  "t4_vllm_pr55380_512_chat-heavy": {
+   "engine": "vllm",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-heavy",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "dtype": "half",
+    "kv_cache_memory_bytes": 8000000000,
+    "enable_prefix_caching": true,
+    "max_model_len": 16384,
+    "generation_config": "vllm",
+    "max_num_batched_tokens": 512,
+    "vllm": "0.36.0",
+    "label": "0.36.0 with the capability floor from PR 55380"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.14.0+cu132",
+    "cuda": "13.2",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 400,
+    "seconds": 118.03432786400784,
+    "output_tokens_per_s": 604.2733609003683,
+    "requests_per_s": 3.388844645778441,
+    "ttft_p50": 0.10201372398267239,
+    "ttft_p95": 0.30815410324432585,
+    "gap_p50": 0.020321042999967176,
+    "gap_p99": 0.07893303188001483,
+    "cached_prompt_fraction": 0.0,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "met_target_fraction": 1.0,
+    "good_requests_per_s": 3.388844645778441
+   }
+  },
+  "t4_vllm_pr55380_512_chat-light": {
+   "engine": "vllm",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-light",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "dtype": "half",
+    "kv_cache_memory_bytes": 8000000000,
+    "enable_prefix_caching": true,
+    "max_model_len": 16384,
+    "generation_config": "vllm",
+    "max_num_batched_tokens": 512,
+    "vllm": "0.36.0",
+    "label": "0.36.0 with the capability floor from PR 55380"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.14.0+cu132",
+    "cuda": "13.2",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 200,
+    "seconds": 236.08947501903123,
+    "output_tokens_per_s": 160.4179940547839,
+    "requests_per_s": 0.8471364510589807,
+    "ttft_p50": 0.07165465455616227,
+    "ttft_p95": 0.23659318788123274,
+    "gap_p50": 0.01556409399995573,
+    "gap_p99": 0.046078907999981024,
+    "cached_prompt_fraction": 0.0,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "met_target_fraction": 1.0,
+    "good_requests_per_s": 0.8471364510589807
+   }
+  },
+  "t4_vllm_pr55380_512_chat-shared-prompt": {
+   "engine": "vllm",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-shared-prompt",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "dtype": "half",
+    "kv_cache_memory_bytes": 8000000000,
+    "enable_prefix_caching": true,
+    "max_model_len": 16384,
+    "generation_config": "vllm",
+    "max_num_batched_tokens": 512,
+    "vllm": "0.36.0",
+    "label": "0.36.0 with the capability floor from PR 55380"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.14.0+cu132",
+    "cuda": "13.2",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 300,
+    "seconds": 122.92312737501025,
+    "output_tokens_per_s": 485.69379314488026,
+    "requests_per_s": 2.440549686673435,
+    "ttft_p50": 0.09471072653406942,
+    "ttft_p95": 0.2799206930610221,
+    "gap_p50": 0.018663965999849097,
+    "gap_p99": 0.07788763683986416,
+    "cached_prompt_fraction": 0.714229728468788,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "met_target_fraction": 1.0,
+    "good_requests_per_s": 2.440549686673435
+   }
+  },
+  "t4_vllm_pr55380_agents": {
+   "engine": "vllm",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "agents",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "dtype": "half",
+    "kv_cache_memory_bytes": 8000000000,
+    "enable_prefix_caching": true,
+    "max_model_len": 16384,
+    "generation_config": "vllm",
+    "vllm": "0.36.0",
+    "label": "0.36.0 with the capability floor from PR 55380"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.14.0+cu132",
+    "cuda": "13.2",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 480,
+    "seconds": 214.9370511725221,
+    "output_tokens_per_s": 216.25401365859162,
+    "requests_per_s": 2.233211991052774,
+    "ttft_p50": 0.11381378097696171,
+    "ttft_p95": 0.3602754049624806,
+    "gap_p50": 0.02083817600009752,
+    "gap_p99": 0.14408052099997803,
+    "cached_prompt_fraction": 0.8765632590741897,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "met_target_fraction": 0.9,
+    "good_requests_per_s": 2.0098907919474964,
+    "session_p50": 68.67958908674629,
+    "session_p95": 112.3478188224362
+   }
+  },
+  "t4_vllm_pr55380_chat-heavy": {
+   "engine": "vllm",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-heavy",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "dtype": "half",
+    "kv_cache_memory_bytes": 8000000000,
+    "enable_prefix_caching": true,
+    "max_model_len": 16384,
+    "generation_config": "vllm",
+    "vllm": "0.36.0",
+    "label": "0.36.0 with the capability floor from PR 55380"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.14.0+cu132",
+    "cuda": "13.2",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 400,
+    "seconds": 118.03945447500776,
+    "output_tokens_per_s": 604.2471165020632,
+    "requests_per_s": 3.388697463733968,
+    "ttft_p50": 0.10183943539014706,
+    "ttft_p95": 0.3125212988276781,
+    "gap_p50": 0.02077842400001373,
+    "gap_p99": 0.13850149768002665,
+    "cached_prompt_fraction": 0.0,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "met_target_fraction": 0.9175,
+    "good_requests_per_s": 3.109129922975916
+   }
+  },
+  "t4_vllm_pr55380_chat-light": {
+   "engine": "vllm",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-light",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "dtype": "half",
+    "kv_cache_memory_bytes": 8000000000,
+    "enable_prefix_caching": true,
+    "max_model_len": 16384,
+    "generation_config": "vllm",
+    "vllm": "0.36.0",
+    "label": "0.36.0 with the capability floor from PR 55380"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.14.0+cu132",
+    "cuda": "13.2",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 200,
+    "seconds": 236.08560170503102,
+    "output_tokens_per_s": 160.42062593600735,
+    "requests_per_s": 0.8471503495155247,
+    "ttft_p50": 0.07241827611933616,
+    "ttft_p95": 0.21587640023590512,
+    "gap_p50": 0.015493031999994855,
+    "gap_p99": 0.031314538680048826,
+    "cached_prompt_fraction": 0.0,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "met_target_fraction": 1.0,
+    "good_requests_per_s": 0.8471503495155247
+   }
+  },
+  "t4_vllm_pr55380_chat-shared-prompt": {
+   "engine": "vllm",
+   "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+   "workload": "chat-shared-prompt",
+   "seed": 0,
+   "kv_gb": 8.0,
+   "settings": {
+    "dtype": "half",
+    "kv_cache_memory_bytes": 8000000000,
+    "enable_prefix_caching": true,
+    "max_model_len": 16384,
+    "generation_config": "vllm",
+    "vllm": "0.36.0",
+    "label": "0.36.0 with the capability floor from PR 55380"
+   },
+   "environment": {
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "torch": "2.14.0+cu132",
+    "cuda": "13.2",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+   },
+   "target": {
+    "ttft": 2.0,
+    "gap_p99": 0.2
+   },
+   "summary": {
+    "requests": 300,
+    "seconds": 122.91451970701051,
+    "output_tokens_per_s": 485.72780613969076,
+    "requests_per_s": 2.4407205976568553,
+    "ttft_p50": 0.0966225421576663,
+    "ttft_p95": 0.2693839728705619,
+    "gap_p50": 0.018673547000162216,
+    "gap_p99": 0.09049214096010473,
+    "cached_prompt_fraction": 0.714229728468788,
+    "preemptions": 0,
+    "recomputed_tokens": 0,
+    "met_target_fraction": 0.98,
+    "good_requests_per_s": 2.3919061857037183
+   }
+  }
+ }
+}
