@@ -47,13 +47,17 @@ class Stream:
 
     def __init__(self, request: Request) -> None:
         self.request = request
-        self.sent = 0
         self.events: queue.SimpleQueue[int | Exception | None] = queue.SimpleQueue()
+        self.sent = len(request.begun)
+        for token in request.begun:
+            self.events.put(token)
+        self.taken: list[int] = []  # by the iterator below, since somebody last looked
 
     def __iter__(self) -> Iterator[int]:
         while (event := self.events.get()) is not None:
             if isinstance(event, Exception):
                 raise event
+            self.taken.append(event)
             yield event
 
 
@@ -73,7 +77,12 @@ class Serving:
         arrival = self.engine.executor.now()
         request = Request(next(self._ids), prompt, max_new_tokens, arrival=arrival, **options)
         stream = Stream(request)
-        self._inbox.put(("submit", stream))
+        if request.begun and (
+            request.begun[-1] in request.stop_tokens or len(request.begun) >= max_new_tokens
+        ):  # the other server only failed to say that this was the end
+            stream.events.put(None)
+        else:
+            self._inbox.put(("submit", stream))
         return stream
 
     def cancel(self, stream: Stream) -> None:
@@ -101,7 +110,7 @@ class Serving:
                 return
             for stream in self._streams.values():
                 request = stream.request
-                self.monitor.tokens_arrived(request, stream.sent)
+                self.monitor.tokens_arrived(request, stream.sent - len(request.begun))
                 for token in request.output[stream.sent :]:
                     stream.events.put(token)
                     stream.sent += 1
@@ -293,6 +302,8 @@ def make_handler(
                 if not isinstance(limit, int) or limit < 1:
                     raise BadRequest("max_tokens must be a positive integer")
                 options = self.sampling(body)
+                if body.get("answer_so_far"):
+                    options["begun"] = tuple(text.encode(body["answer_so_far"]))
                 options["guide"] = formats.guide(body.get("response_format"), len(prompt))
                 if body.get("ignore_eos") and (usable or options["guide"]):
                     raise BadRequest("ignore_eos cannot be used with tools or response_format")
@@ -313,7 +324,7 @@ def make_handler(
                 pieces = itertools.chain([first], pieces)
                 pieces = tools.separate(pieces) if usable else pieces
                 if body.get("stream"):
-                    self.send_events(chat, stream, pieces)
+                    self.send_events(chat, stream, pieces, "answer_so_far" in body)
                 else:
                     self.send_whole(chat, stream, pieces)
             except ConnectionError:
@@ -390,7 +401,11 @@ def make_handler(
             }
             self.reply(200, self.envelope(chat, stream, choice, chunk=False) | {"usage": usage})
 
-        def send_events(self, chat: bool, stream: Stream, pieces: Iterator[str | list]) -> None:
+        def send_events(
+            self, chat: bool, stream: Stream, pieces: Iterator[str | list], report: bool
+        ) -> None:
+            """A router asks for a `report`: the tokens behind each event, in a comment before it.
+            Should this server fail, another one can then go on from there."""
             self.streaming = True
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -398,8 +413,11 @@ def make_handler(
             self.end_headers()
 
             def send(choice: dict) -> None:
-                event = self.envelope(chat, stream, choice, chunk=True)
-                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                event = f"data: {json.dumps(self.envelope(chat, stream, choice, chunk=True))}\n\n"
+                if report:
+                    event = f": {json.dumps(stream.taken)}\n{event}"
+                    stream.taken.clear()
+                self.wfile.write(event.encode())
 
             if chat:
                 send({"delta": {"role": "assistant", "content": ""}})
@@ -435,6 +453,11 @@ def main() -> None:
         "--graphs", action="store_true", help="record decode steps as CUDA graphs when starting"
     )
     parser.add_argument(
+        "--batch-invariant",
+        action="store_true",
+        help="give the same answer to the same seed whoever else is served; slower",
+    )
+    parser.add_argument(
         "--first-token-target",
         type=float,
         help="serve requests first that can still get their first token within this many seconds",
@@ -448,8 +471,8 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    if args.gpus > 1 and args.graphs:
-        parser.error("--graphs works with one GPU only")
+    if (args.gpus > 1) + args.graphs + args.batch_invariant > 1:
+        parser.error("--gpus, --graphs and --batch-invariant cannot be combined")
 
     device = args.device or (
         "cuda"
@@ -463,6 +486,8 @@ def main() -> None:
         model, others = parallel.load(args.model, device, dtype, args.gpus)
     else:
         model, others = Qwen2.load(args.model, device, dtype), None
+    if args.batch_invariant:
+        model.make_invariant()
     block = 16
     blocks, slots = (
         TorchExecutor.blocks_that_fit(model.config, block, int(size * 1e9), dtype.itemsize)

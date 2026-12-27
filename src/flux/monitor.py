@@ -58,7 +58,8 @@ class Monitor:
         with self.lock:
             for i in range(first, len(times)):
                 if i == 0:
-                    self.first_token.add(times[0] - request.arrival)
+                    if not request.begun:  # otherwise the client has had one for long
+                        self.first_token.add(times[0] - request.arrival)
                     self.tokens["prompt"] += len(request.prompt)
                     self.tokens["cached"] += request.cached_tokens
                 else:

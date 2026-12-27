@@ -1,0 +1,104 @@
+[flux](../README.md)
+
+# Predicting how long a step takes
+
+Partly. It predicts isolated steps well and served traffic less well.
+
+**On the T4**, with constants fitted on that GPU, the median error is 6.6% on unseen step shapes
+(3.5% for the three-parameter line) and 5 to 16% on served steps. With the first kernel, served
+steps were 7 to 35% off, because the model charges for the total history and that kernel made every
+step wait for the longest one.
+
+**A flaw that good averages hid.** Most steps only decode. In the few that also run part of a
+prompt behind more than 1,000 tokens of history, the model was 39 to 45% too fast. It assumed that
+a prompt's attention runs as fast as a plain matrix product, and it runs at about a ninth of that,
+3.7 against 35 TFLOP/s. With a rate of its own, fitted to the same single steps, attention is 4 to
+24% too fast on served steps that the fit never saw, and the time of the whole agents run is 3% too
+low instead of 18%. Heavy chat hardly improved: its total is still 19% too low. When the simulator
+also schedules for itself, the 99th percentile gap was 34 to 54% too low. Now it is between 33% too
+low and 11% too high.
+
+**On the M1:**
+
+- **Unseen step shapes:** median error 9.5%. A three-parameter line that knows nothing about
+  hardware does slightly better, at 7.3%.
+- **Three recorded serving runs:** median step error 12 to 13%. Total busy time was off by +3%,
+  +3% and -13%.
+- **Time to first token:** 37 to 48% too optimistic every time, and that has a cause.
+
+Calibration repeats each shape on a warm GPU. Real prompts nearly all have different lengths,
+and often arrive when the GPU is idle. [`first_use.py`](../bench/first_use.py) times the same kind
+of prompt step in each situation:
+
+| | Length seen before | New length |
+|---|---|---|
+| GPU busy | 41 ms | 48 ms |
+| GPU idle for 0.25 s | 52 ms | 59 ms |
+
+The model leaves out both effects. They may be much smaller on a T4, which the notebook checks.
+
+## Predictions for the T4, against what happened
+
+These were committed before any T4 run, from guessed hardware constants (`T4_GUESS`). One decode
+step with the kernel:
+
+| Requests x history | Predicted | Measured |
+|---|---|---|
+| 1 x 1024 | 18 ms | 20 ms |
+| 16 x 1024 | 20 ms | 23 ms |
+| 64 x 512 | 22 ms | 30 ms |
+
+All three were too optimistic, the largest batch by the most.
+
+`bench/make_notebook.py` packs the project into the Kaggle notebook that produced them.
+
+## Predicting capacity on real traffic
+
+The workloads in the [README](../README.md) are made up. Microsoft has published an hour of real chat traffic from Azure,
+with the time and the lengths of each request but not the text
+([dataset](https://github.com/Azure/AzurePublicDataset/blob/master/AzureLLMInferenceDataset2023.md),
+[Splitwise paper](https://arxiv.org/abs/2311.18677)). It is harder: the median prompt has 1,020
+tokens, against 300 in the light and heavy chat there. `--workload azure-chat` replays 300 requests
+of it in a row, faster or slower than they really came, with random tokens as text.
+
+**The question:** how many requests per second can one T4 take before more than 10% are slow? Slow
+means that the first token takes more than 2 s or the 99th percentile gap is above 0.2 s. The target
+is the one the older results used.
+
+**The prediction** needs no serving: the real scheduler runs on a virtual clock, whose step times
+come from single steps measured on the T4 ([`capacity.py`](../bench/capacity.py)). In requests per
+second:
+
+| Step times from | Requests 1 to 300 | 301 to 600 | 601 to 900 |
+|---|---|---|---|
+| Roofline cost model | 2.7 | 4.1 | 3.5 |
+| Three-parameter line | 2.6 | 3.7 | 3.5 |
+
+**Not measured on a T4 yet.** These numbers were
+[committed](../results/t4_capacity_prediction.json) before the run, with constants from before the
+joined weights. The run will calibrate and predict again before it serves anything. Both models are
+too fast on busy recorded runs, so the real capacity may be lower.
+
+**What fails first, and a better order.** In the simulation it is always the first token. A burst
+arrives, a queue forms, and requests that are too late already hold up those that could still be in
+time. With `--first-token-target 2`, requests that can still make it go first, judged by how long
+they have waited and by what prompts cost in the latest steps
+([`scheduler.py`](../src/flux/scheduler.py)). Predicted requests per second:
+
+| Order | Requests 1 to 300 | 301 to 600 | 601 to 900 |
+|---|---|---|---|
+| As they arrive | 2.7 | 4.1 | 3.5 |
+| Those that can be in time first | 3.5 | 5.2 | 4.0 |
+
+The price is paid by the late ones. At 4 per second the longest wait grows from 12 to 32 seconds in
+the first window, while the mean falls from 4.9 to 4.0. After 30 seconds a request goes first in any
+case. These numbers are simulated as well, and were
+[committed](../results/t4_capacity_prediction_in_time.json) before any run on a T4.
+[Niyama](https://arxiv.org/abs/2503.22562) moves requests back under overload in a similar way. Its
+other idea, chunks as long as the latency target allows, brought nothing here: the best fixed length
+is already the default of 512 tokens.
+
+A first try on the M1 failed. At 1 request per second, 100% were predicted to be served well and
+34% were. Steps took 0.9 times as long as predicted at the start of the run and 1.4 times at the
+end, on a laptop that was short of memory. Prompt steps there also take about 0.2 s, which is
+the limit itself, so small errors decide everything.

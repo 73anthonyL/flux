@@ -7,7 +7,9 @@ from itertools import chain
 
 import torch
 import torch.distributed as dist
+import torch.nn.functional as F
 
+from .invariant import Invariant
 from .model import Batch, DecodeGroup, KVPool, PromptChunk, Qwen2
 from .paged_attention import DecodeAttention, best_attention
 
@@ -91,8 +93,9 @@ class Worker:
     ) -> None:
         self.model = model
         self.block_size = block_size
+        self.invariant = isinstance(model.product, Invariant)
         self.decode_attention = decode_attention or best_attention(
-            model.config, block_size, model.device, model.dtype
+            model.config, block_size, model.device, model.dtype, self.invariant
         )
         self.pool = KVPool(model.config, num_blocks, block_size, model.dtype, model.device)
         self.slots = Slots(self.pool, num_slots) if num_slots else None
@@ -120,6 +123,17 @@ class Worker:
                 dist.broadcast(tokens, 0)
 
         num_decodes = len(layout.lengths)
+        if self.invariant:
+            # Tokens of a prompt become rows like decodes, because PyTorch's attention rounds
+            # differently for every size of a chunk.
+            histories = [tables.view(num_decodes, -1)] if num_decodes else []
+            for (first, last, _), table in zip(layout.chunks, chunk_blocks, strict=True):
+                histories.append(table.expand(last - first, -1))
+                lengths = torch.cat((lengths, torch.arange(first, last, device=device) + 1))
+            width = max(table.shape[1] for table in histories)
+            tables = torch.cat([F.pad(t, (0, width - t.shape[1])) for t in histories])
+            group = DecodeGroup(tables, lengths.int())
+            return Batch(tokens, positions, slots.long(), sample, len(tokens), group, [])
         prompt_chunks, begin = [], num_decodes
         for (first, last, _), table in zip(layout.chunks, chunk_blocks, strict=True):
             context = torch.arange(len(table) * size, device=device)

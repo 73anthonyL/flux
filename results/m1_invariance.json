@@ -1,0 +1,714 @@
+{
+ "environment": {
+  "device": "mps",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "model": "Qwen2.5-0.5B-Instruct",
+ "operations": {
+  "norm": [
+   [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    9,
+    12,
+    16,
+    17,
+    24,
+    32,
+    33,
+    48,
+    64,
+    65,
+    100,
+    128,
+    200,
+    256,
+    384,
+    512
+   ]
+  ],
+  "activation": [
+   [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    9,
+    12,
+    16,
+    17,
+    24,
+    32,
+    33,
+    48,
+    64,
+    65,
+    100,
+    128,
+    200,
+    256,
+    384,
+    512
+   ]
+  ],
+  "rotation": [
+   [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    9,
+    12,
+    16,
+    17,
+    24,
+    32,
+    33,
+    48,
+    64,
+    65,
+    100,
+    128,
+    200,
+    256,
+    384,
+    512
+   ]
+  ],
+  "softmax": [
+   [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    9,
+    12,
+    16,
+    17,
+    24,
+    32,
+    33,
+    48
+   ],
+   [
+    64,
+    65,
+    100
+   ],
+   [
+    128,
+    200,
+    256,
+    384,
+    512
+   ]
+  ],
+  "product for q, k, v": [
+   [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    9
+   ],
+   [
+    12,
+    16,
+    17,
+    24,
+    32,
+    33,
+    48,
+    64,
+    65,
+    100,
+    128,
+    200,
+    256,
+    384,
+    512
+   ]
+  ],
+  "product for o": [
+   [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    9
+   ],
+   [
+    12,
+    16,
+    17,
+    24,
+    32,
+    33,
+    48,
+    64,
+    65,
+    100,
+    128,
+    200,
+    256,
+    384,
+    512
+   ]
+  ],
+  "product for gate, up": [
+   [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    9
+   ],
+   [
+    12,
+    16,
+    17,
+    24,
+    32,
+    33,
+    48,
+    64,
+    65,
+    100,
+    128,
+    200,
+    256,
+    384,
+    512
+   ]
+  ],
+  "product for down": [
+   [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    9
+   ],
+   [
+    12
+   ],
+   [
+    16,
+    17,
+    24
+   ],
+   [
+    32,
+    33,
+    48
+   ],
+   [
+    64,
+    65,
+    100,
+    128,
+    200,
+    256,
+    384,
+    512
+   ]
+  ],
+  "product for logits": [
+   [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    9
+   ],
+   [
+    12,
+    16,
+    17,
+    24,
+    32,
+    33,
+    48,
+    64,
+    65,
+    100,
+    128,
+    200,
+    256,
+    384,
+    512
+   ]
+  ]
+ },
+ "modes": [
+  {
+   "invariant": false,
+   "answers": [
+    {
+     "temperature": 0.8,
+     "stories": 24,
+     "8 at once": {
+      "same": 2,
+      "parted_at": [
+       0,
+       null,
+       87,
+       65,
+       54,
+       79,
+       48,
+       47,
+       6,
+       27,
+       9,
+       32,
+       10,
+       23,
+       12,
+       62,
+       11,
+       null,
+       42,
+       25,
+       47,
+       8,
+       62,
+       39
+      ]
+     },
+     "24 at once": {
+      "same": 3,
+      "parted_at": [
+       0,
+       null,
+       35,
+       21,
+       54,
+       79,
+       48,
+       47,
+       13,
+       27,
+       9,
+       32,
+       11,
+       null,
+       12,
+       62,
+       11,
+       null,
+       77,
+       50,
+       47,
+       8,
+       19,
+       39
+      ]
+     },
+     "8 at once, short steps, guesses": {
+      "same": 2,
+      "parted_at": [
+       0,
+       null,
+       35,
+       24,
+       23,
+       79,
+       48,
+       47,
+       13,
+       27,
+       63,
+       96,
+       39,
+       23,
+       0,
+       64,
+       12,
+       null,
+       47,
+       50,
+       47,
+       8,
+       61,
+       58
+      ]
+     }
+    },
+    {
+     "temperature": 0.0,
+     "stories": 24,
+     "8 at once": {
+      "same": 20,
+      "parted_at": [
+       null,
+       91,
+       null,
+       null,
+       null,
+       null,
+       99,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       55,
+       null,
+       null,
+       32,
+       null,
+       null
+      ]
+     },
+     "24 at once": {
+      "same": 24,
+      "parted_at": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     "8 at once, short steps, guesses": {
+      "same": 21,
+      "parted_at": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       99,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       57,
+       47
+      ]
+     }
+    }
+   ],
+   "steps": [
+    {
+     "requests": 1,
+     "seconds": [
+      0.03503858303884044,
+      0.03495595802087337,
+      0.03432266600430012
+     ]
+    },
+    {
+     "requests": 4,
+     "seconds": [
+      0.03594904101919383,
+      0.036819250031840056,
+      0.0359625419951044
+     ]
+    },
+    {
+     "requests": 16,
+     "seconds": [
+      0.058820666978135705,
+      0.06059841701062396,
+      0.05967520800186321
+     ]
+    }
+   ],
+   "prompt_chunks": [
+    0.27005833300063387,
+    0.2868384590256028,
+    0.30964458402013406,
+    0.33599570795195177
+   ]
+  },
+  {
+   "invariant": true,
+   "answers": [
+    {
+     "temperature": 0.8,
+     "stories": 24,
+     "8 at once": {
+      "same": 24,
+      "parted_at": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     "24 at once": {
+      "same": 24,
+      "parted_at": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     "8 at once, short steps, guesses": {
+      "same": 24,
+      "parted_at": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     }
+    },
+    {
+     "temperature": 0.0,
+     "stories": 24,
+     "8 at once": {
+      "same": 24,
+      "parted_at": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     "24 at once": {
+      "same": 24,
+      "parted_at": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     "8 at once, short steps, guesses": {
+      "same": 24,
+      "parted_at": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     }
+    }
+   ],
+   "steps": [
+    {
+     "requests": 1,
+     "seconds": [
+      0.06522287498228252,
+      0.06564366701059043,
+      0.06466050003655255
+     ]
+    },
+    {
+     "requests": 4,
+     "seconds": [
+      0.06617474998347461,
+      0.066564415988978,
+      0.06656524998834357
+     ]
+    },
+    {
+     "requests": 16,
+     "seconds": [
+      0.06733620900195092,
+      0.0669484170502983,
+      0.06698862498160452
+     ]
+    }
+   ],
+   "prompt_chunks": [
+    0.3257217080099508,
+    0.3953812079853378,
+    0.45906449999893084,
+    0.524224332999438
+   ]
+  }
+ ],
+ "least_rows": {
+  "q, k, v": 16,
+  "gate, up": 16,
+  "self_attn.o_proj": 16,
+  "mlp.down_proj": 56,
+  "logits": 16
+ }
+}

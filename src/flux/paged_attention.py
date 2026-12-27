@@ -128,14 +128,19 @@ class CudaAttention:
         groups: int = CUDA_GROUPS,
         ahead: int = CUDA_AHEAD,
         target_blocks: int = CUDA_TARGET_BLOCKS,
+        always: int | None = None,
     ) -> None:
-        self.target_blocks = target_blocks
+        """`always` splits every history into so many parts, however many requests there are. The
+        parts are added up in the same order then, and the result has the same bits."""
+        self.target_blocks, self.always = target_blocks, always
         self.split_tokens = groups * 32  # one chunk per warp, the least worth its own block
         self.block_size = block_size
         defines = cuda_defines(config, block_size, groups, ahead)
         self.library = build("paged_attention", defines)
 
     def splits(self, requests: int, kv_heads: int, longest: int) -> int:
+        if self.always:
+            return self.always
         wanted = self.target_blocks // (requests * kv_heads)
         return max(1, min(wanted, longest // self.split_tokens))
 
@@ -173,11 +178,35 @@ class CudaAttention:
         return out
 
 
-def best_attention(config: ModelConfig, block_size: int, device: torch.device, dtype: torch.dtype):
-    """The kernel for this device if there is one, otherwise the portable version."""
+class OneByOne:
+    """Another attention, but for each request on its own, so that no other can change its bits."""
+
+    def __init__(self, attention: DecodeAttention, block_size: int) -> None:
+        self.attention, self.block_size = attention, block_size
+
+    def __call__(
+        self, q: Tensor, keys: Tensor, values: Tensor, blocks: Tensor, lengths: Tensor
+    ) -> Tensor:
+        rows = []
+        for i, length in enumerate(lengths.tolist()):
+            own = blocks[i : i + 1, : -(-length // self.block_size)]
+            rows.append(self.attention(q[i : i + 1], keys, values, own, lengths[i : i + 1]))
+        return torch.cat(rows)
+
+
+def best_attention(
+    config: ModelConfig,
+    block_size: int,
+    device: torch.device,
+    dtype: torch.dtype,
+    invariant: bool = False,
+) -> DecodeAttention:
+    """The kernel for this device if there is one, otherwise the portable version. An `invariant`
+    one gives a request the same bits in any batch, as the Metal kernel always does."""
     if dtype == torch.float16 and config.head_dim % 32 == 0:
         if device.type == "mps":
             return MetalAttention(config, block_size)
         if device.type == "cuda" and shutil.which("nvcc"):
-            return CudaAttention(config, block_size)
-    return GatherAttention(block_size)
+            return CudaAttention(config, block_size, always=8 if invariant else None)
+    portable = GatherAttention(block_size)
+    return OneByOne(portable, block_size) if invariant else portable

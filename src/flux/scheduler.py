@@ -55,6 +55,8 @@ class Request:
     session: int | None = None
     guide: Guide | None = None
     """Which tokens may follow the output so far, if it has to match a schema."""
+    begun: tuple[int, ...] = ()
+    """The beginning of the output, if another server wrote it before it failed."""
 
     tokens: list[int] = field(init=False)
     num_computed: int = field(default=0, init=False)
@@ -76,7 +78,7 @@ class Request:
     def __post_init__(self) -> None:
         if not self.prompt or self.max_new_tokens < 1:
             raise ValueError("a request needs a prompt and at least one new token")
-        self.tokens = list(self.prompt)
+        self.tokens = [*self.prompt, *self.begun]
 
     @property
     def output(self) -> list[int]:
@@ -273,7 +275,7 @@ class Scheduler:
                 raise AssertionError("admission promised blocks that are not there")
             request.num_computed = cached
             if request.preemptions == 0:
-                request.cached_tokens = cached
+                request.cached_tokens = min(cached, len(request.prompt))
             else:
                 self.recomputed_tokens += max(0, request.lost_tokens - cached)
             plan[request.id] = Chunk(request, cached, count)

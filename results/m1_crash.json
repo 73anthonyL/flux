@@ -1,0 +1,268 @@
+[
+ {
+  "model": "Qwen2.5-0.5B-Instruct",
+  "dtype": "float16",
+  "rows": [
+   {
+    "temperature": 0.8,
+    "events_before_the_crash": [
+     63,
+     63,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     60,
+     62,
+     62,
+     62
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 2,
+    "all_complete": 14,
+    "requests": 24
+   },
+   {
+    "temperature": 0.8,
+    "events_before_the_crash": [
+     61,
+     61,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 3,
+    "all_complete": 15,
+    "requests": 24
+   },
+   {
+    "temperature": 0.8,
+    "events_before_the_crash": [
+     61,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 3,
+    "all_complete": 15,
+    "requests": 24
+   },
+   {
+    "temperature": 0.0,
+    "events_before_the_crash": [
+     61,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 12,
+    "all_complete": 24,
+    "requests": 24
+   },
+   {
+    "temperature": 0.0,
+    "events_before_the_crash": [
+     60,
+     61,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 12,
+    "all_complete": 24,
+    "requests": 24
+   },
+   {
+    "temperature": 0.0,
+    "events_before_the_crash": [
+     61,
+     60,
+     61,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 12,
+    "all_complete": 24,
+    "requests": 24
+   }
+  ],
+  "version": "3477262, which wrote the answer again and compared"
+ },
+ {
+  "model": "Qwen2.5-0.5B-Instruct",
+  "dtype": "float16",
+  "rows": [
+   {
+    "temperature": 0.8,
+    "events_before_the_crash": [
+     62,
+     63,
+     60,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 12,
+    "all_complete": 24,
+    "requests": 24
+   },
+   {
+    "temperature": 0.8,
+    "events_before_the_crash": [
+     61,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 12,
+    "all_complete": 24,
+    "requests": 24
+   },
+   {
+    "temperature": 0.8,
+    "events_before_the_crash": [
+     63,
+     62,
+     62,
+     60,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     60
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 12,
+    "all_complete": 24,
+    "requests": 24
+   },
+   {
+    "temperature": 0.0,
+    "events_before_the_crash": [
+     113,
+     112,
+     112,
+     112,
+     112,
+     112,
+     112,
+     112,
+     112,
+     112,
+     112,
+     112
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 12,
+    "all_complete": 24,
+    "requests": 24
+   },
+   {
+    "temperature": 0.0,
+    "events_before_the_crash": [
+     61,
+     61,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 12,
+    "all_complete": 24,
+    "requests": 24
+   },
+   {
+    "temperature": 0.0,
+    "events_before_the_crash": [
+     61,
+     61,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60,
+     60
+    ],
+    "answers_on_the_killed_server": 12,
+    "of_these_complete": 12,
+    "all_complete": 24,
+    "requests": 24
+   }
+  ],
+  "version": "this one, which hands over the tokens"
+ }
+]

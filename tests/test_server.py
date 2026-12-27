@@ -495,6 +495,40 @@ def test_metrics_add_up(server):
     assert 0 < after["time_to_first_token_seconds_sum"] < 30
 
 
+@pytest.mark.parametrize("ending", ["stop", "length"])
+def test_any_part_of_an_answer_can_be_given(server, ending):
+    """As a router does when another server wrote it and failed."""
+    body = {"prompt": "a story", "max_tokens": 24, "temperature": 0.9, "stream": True}
+    for seed in range(100):
+        body["seed"] = seed
+        plain = post(server, body)[1]
+        if len(streamed(plain)) > 5 and streamed(plain)[-1]["finish_reason"] == ending:
+            break
+    assert not any(line.startswith(":") for line in plain.splitlines())
+    reported = post(server, body | {"answer_so_far": []})[1]
+    reports = [json.loads(x[2:]) for x in reported.splitlines() if x.startswith(": ")]
+    tokens = [token for report in reports for token in report]
+    assert len(tokens) > 5 and len(reports) == len(streamed(plain))
+    wait_until_idle(server.serving)
+    before = metrics_of(server)
+    for given in range(len(tokens) + 1):
+        again = post(server, body | {"answer_so_far": tokens[:given]})[1]
+        assert [json.loads(x[2:]) for x in again.splitlines() if x.startswith(": ")] == reports
+        events = "".join(f"{line}\n\n" for line in again.splitlines() if line.startswith("data"))
+        assert streamed(events) == streamed(plain)
+    wait_until_idle(server.serving)
+    after = metrics_of(server)
+    made = after["output_tokens_total"] - before["output_tokens_total"]
+    assert made == sum(range(len(tokens) + 1))  # what was given is not counted as made here
+    read, cached = (
+        after[name] - before[name] for name in ("prompt_tokens_total", "cached_prompt_tokens_total")
+    )
+    assert cached <= read  # the given tokens may be cached too, but are not part of the prompt
+    # Only the first of these gave a client its first token.
+    name = "time_to_first_token_seconds_count"
+    assert after[name] - before[name] == 1
+
+
 def test_a_value_on_a_bound_belongs_to_that_bucket():
     histogram = Histogram((1, 2))
     for value in (0.5, 1, 1.5, 2, 9):

@@ -135,6 +135,9 @@ for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
         sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} {flags} "
            f"--attention {ATTENTION} --out results/t4_flux_{name}_{workload}.json")"""
 
+INVARIANCE = """sh("python -m pytest -q -rs tests/test_invariant.py", check=False)
+sh(f"python bench/invariance.py --model {MODEL} --out results/t4_invariance.json")"""
+
 PARALLEL = """sh("python -m pytest -q -rs tests/test_parallel.py", check=False)
 sh(f"python bench/parallel.py run --model {MODEL} --out results/t4_parallel.json", check=False)
 BIG = next(p.parent for p in Path("/kaggle/input").rglob("config.json")
@@ -276,6 +279,7 @@ def main() -> None:
             "fourbit",
             "memory",
             "parallel",
+            "invariance",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -328,6 +332,7 @@ def main() -> None:
         "fourbit": [FOURBIT, FOURBIT_CALLS, SEVEN],
         "memory": [MAIN_MEMORY],
         "parallel": [PARALLEL],
+        "invariance": [INVARIANCE],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]

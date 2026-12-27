@@ -5,10 +5,10 @@
 Requests go where `routing.py` says. A worker that stops answering gets no more of them until its
 /health works again, and another worker takes over what it had not finished.
 
-That includes answers of which the client already has the beginning. The same seed gives the same
-output, so the other worker writes the answer again, and the router leaves out what was already
-sent. It compares the two on the way. In float16 a near tie can turn out differently on another
-worker. If that happens within the part already sent, the answer breaks off.
+That includes answers of which the client already has the beginning. Workers report the tokens
+behind every event they stream, and the other worker goes on after those. Writing the answer again
+with the same seed would not do. In float16 the rounding depends on what else is in the batch, and
+most sampled answers soon come out differently.
 """
 
 from __future__ import annotations
@@ -17,9 +17,9 @@ import argparse
 import http.client
 import itertools
 import json
-import secrets
 import threading
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 from .kv_cache import Key
 from .monitor import write
@@ -146,9 +146,13 @@ class ClientGone(Exception):
     pass
 
 
-def meaning(event: bytes) -> object:
-    """An event without its id and time, which are the worker's own."""
-    return None if event.strip() == b"[DONE]" else json.loads(event)["choices"]
+@dataclass
+class Answer:
+    """What a client has of a streamed answer."""
+
+    events: int = 0
+    tokens: list[int] | None = field(default_factory=list)
+    """The tokens behind these events, or None if a worker did not report them."""
 
 
 def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
@@ -162,22 +166,22 @@ def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
                 return self.reply(200 if up else 503, {"workers": workers})
             if self.path == "/metrics":
                 return self.reply_text(200, fleet.metrics(), "text/plain; version=0.0.4")
-            self.route(b"", {})
+            self.route({})
 
         def do_POST(self) -> None:
             try:
                 body = self.parse(self.read_raw())
             except BadRequest as error:
                 return self.fail(400, str(error))
-            if body.get("seed") is None:  # so that a second worker would write the same
-                body["seed"] = secrets.randbits(32)
-            self.route(json.dumps(body).encode(), body)
+            self.route(body)
 
-        def route(self, raw: bytes, body: dict) -> None:
+        def route(self, body: dict) -> None:
             keys, tokens = prompt_keys(body, fleet.router.key_tokens)
             request_id, failures = next(fleet.ids), 0
-            sent: list[bytes] = []  # the events that the client has
-            while failures < TRIES:
+            answer = Answer()
+            while failures < TRIES and answer.tokens is not None:
+                if body.get("stream"):
+                    body["answer_so_far"] = answer.tokens or body.get("answer_so_far", [])
                 worker = fleet.choose(request_id, keys, tokens)
                 if worker is None:
                     break
@@ -189,7 +193,7 @@ def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
                         fleet.failure(worker)
                         continue
                     connection.sock.settimeout(patience)
-                    if self.forward(connection, worker, request_id, raw, sent):
+                    if self.forward(connection, worker, request_id, body, answer):
                         return
                     failures += 1
                     fleet.failure(worker)
@@ -198,7 +202,7 @@ def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
                 finally:
                     connection.close()
                     fleet.finished(worker, request_id)
-            if not sent:
+            if not answer.events:
                 self.fail(503, "no worker could answer")
 
         def forward(
@@ -206,58 +210,71 @@ def make_handler(fleet: Fleet, patience: float = 600.0) -> type[JsonHandler]:
             connection: http.client.HTTPConnection,
             worker: int,
             request_id: int,
-            raw: bytes,
-            sent: list[bytes],
+            body: dict,
+            answer: Answer,
         ) -> bool:
             """Pass an answer on. False if the worker failed before the end of it."""
             try:
-                headers = {"Content-Type": "application/json"} if raw else {}
-                connection.request(self.command, self.path, raw or None, headers)
+                posted = self.command == "POST"
+                headers = {"Content-Type": "application/json"} if posted else {}
+                raw = json.dumps(body).encode() if posted else None
+                connection.request(self.command, self.path, raw, headers)
                 with connection.getresponse() as response:
                     if response.status >= 500:
                         return False
                     fleet.answering(worker, request_id)
                     kind = response.headers.get("Content-Type", "")
                     if kind == "text/event-stream":
-                        return self.pass_events_on(response, fleet.addresses[worker], sent)
+                        return self.pass_events_on(response, fleet.addresses[worker], answer)
                     text = response.read().decode()
             except TimeoutError:
-                if not sent:
+                if not answer.events:
                     self.fail(504, "the worker took too long")
                 return True
             except (OSError, http.client.HTTPException):
                 return False
-            if not sent:
+            if not answer.events:
                 self.reply_text(response.status, text, kind, fleet.addresses[worker])
             return True
 
+        def start_events(self, address: str) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Flux-Worker", address)
+            self.end_headers()
+
         def pass_events_on(
-            self, response: http.client.HTTPResponse, address: str, sent: list[bytes]
+            self, response: http.client.HTTPResponse, address: str, answer: Answer
         ) -> bool:
-            if not sent:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("X-Flux-Worker", address)
-                self.end_headers()
-            position = 0
+            """A worker that takes over goes through the tokens so far again. That makes the same
+            events, which the client already has."""
+            position, tokens, reported = 0, [], None
             for line in response:
-                if not line.startswith(b"data: "):
-                    continue  # an empty line ends each event
                 if not line.endswith(b"\n"):
                     return False
+                if line.startswith(b": ["):
+                    reported = json.loads(line[2:])
+                if not line.startswith(b"data: "):
+                    continue  # an empty line ends each event
+                end = line.strip() == b"data: [DONE]"
                 position += 1
-                if position <= len(sent):  # it has to repeat these first
-                    if meaning(line[6:]) != meaning(sent[position - 1]):
-                        return True  # it would not fit to what the client has
-                    continue
-                try:
-                    self.wfile.write(line + b"\n")
-                except OSError as error:
-                    raise ClientGone from error
-                sent.append(line[6:])
-                if line.strip() == b"data: [DONE]":
+                if position > answer.events:
+                    try:
+                        if not answer.events:  # so another worker can still start from nothing
+                            self.start_events(address)
+                        self.wfile.write(line + b"\n")
+                    except OSError as error:
+                        raise ClientGone from error
+                    answer.events = position
+                if end:
                     return True
+                if reported is None:
+                    answer.tokens = None
+                elif answer.tokens is not None:
+                    tokens += reported
+                    answer.tokens = max(answer.tokens, tokens, key=len)
+                reported = None
             return False
 
     return Handler

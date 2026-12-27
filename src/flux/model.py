@@ -7,6 +7,7 @@ attention needs to know which request a token belongs to.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from .config import ModelConfig
+from .invariant import Invariant
 from .paged_attention import DecodeAttention, gather
 from .quantized import FourBit, best_product, quantize
 
@@ -107,6 +109,7 @@ class Qwen2:
     ) -> None:
         self.config = config
         self.rank = rank  # which of `config.gpus` shares this is
+        self.product: Callable[..., Tensor] = F.linear
         self.w = weights
         self.embed = weights["model.embed_tokens.weight"]
         self.head = self.embed if config.tie_word_embeddings else weights["lm_head.weight"]
@@ -187,9 +190,15 @@ class Qwen2:
         # would overflow when squared.
         return F.rms_norm(x, (self.config.hidden_size,), self.w[name], self.config.rms_norm_eps)
 
+    def make_invariant(self) -> None:
+        """Give each token the same bits in any batch, see invariant.py."""
+        if self.config.gpus > 1 or any(isinstance(w, FourBit) for w in self.w.values()):
+            raise ValueError("only a model in 16 or 32 bits on one GPU can be batch-invariant")
+        self.product = Invariant()
+
     def linear(self, x: Tensor, weight: Tensor | FourBit, bias: Tensor | None = None) -> Tensor:
         if isinstance(weight, Tensor):
-            return F.linear(x, weight, bias)
+            return self.product(x, weight, bias)
         y = self.four_bit_product(x, weight)
         return y if bias is None else y + bias
 

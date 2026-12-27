@@ -189,7 +189,7 @@ class FakeWorker:
     """Answers with its name, or misbehaves in the way it is told to."""
 
     def __init__(self) -> None:
-        self.mood, self.healthy = "fine", True
+        self.mood, self.healthy, self.name = "fine", True, "w"
         self.seen: list[dict] = []
         self.proceed, self.gone = threading.Event(), threading.Event()
         worker = self
@@ -214,21 +214,27 @@ class FakeWorker:
                         self.send_header("Content-Length", "100")
                         self.end_headers()
                         self.wfile.write(b"beginning")
-                    case "streams again" | "streams a bit" | "streams else" | "streams less":
+                    case mood if mood == "writes" or mood.startswith("dies"):
                         self.send_response(200)
                         self.send_header("Content-Type", "text/event-stream")
                         self.end_headers()
-                        words = ["a", "b", "c", "d"]
-                        if worker.mood == "streams else":
-                            words[1] = "x"
-                        count = {"streams a bit": 2, "streams less": 1}.get(worker.mood, 4)
-                        for word in words[:count]:
-                            event = {"id": worker.address, "choices": [word]}
-                            self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
-                        if worker.mood == "streams a bit":
-                            self.wfile.write(b'data: {"id": "x", "cho')  # it dies here
-                        else:
-                            self.wfile.write(b"data: [DONE]\n\n")
+                        body = worker.seen[-1]
+                        tokens = [*body["answer_so_far"]]  # each is a word, but the first has none
+                        tokens += range(len(tokens), 5)
+                        lines = [f": {tokens[:1]}\ndata: hello\n\n"]
+                        lines += [f": {[t]}\ndata: {worker.name}{t}\n\n" for t in tokens[1:]]
+                        lines += ["data: [DONE]\n\n"]
+                        if "no tokens" in worker.mood:
+                            lines[1:] = [line.split("\n", 1)[1] for line in lines[1:]]
+                        count = {
+                            "writes": 6,
+                            "dies at the end": 5,
+                            "dies early": 1,
+                            "dies first": 0,
+                        }
+                        self.wfile.write("".join(lines[: count.get(worker.mood, 3)]).encode())
+                        if worker.mood != "writes":
+                            self.wfile.write(b": [77]\ndata: 7")  # it dies here
                     case "streams":
                         self.send_response(200)
                         self.send_header("Content-Type", "text/event-stream")
@@ -375,37 +381,63 @@ def test_a_whole_answer_that_breaks_off_is_asked_for_again(front, workers):
 
 
 def words_of(text: str) -> list[str]:
-    events = [line.removeprefix("data: ") for line in text.split("\n\n") if line]
-    return [e if e == "[DONE]" else json.loads(e)["choices"][0] for e in events]
+    assert "\n: " not in text and text[0] != ":"  # what the workers report is not for the client
+    return [line.removeprefix("data: ") for line in text.split("\n\n") if line]
 
 
 def test_another_worker_goes_on_with_a_stream(front, workers):
-    workers[0].mood = "streams a bit"
-    workers[1].mood = workers[2].mood = "streams again"
+    workers[0].mood, workers[1].mood, workers[2].mood = "dies", "writes", "writes"
+    workers[0].name = "a"
     _, text, _ = front.ask({"prompt": "x", "stream": True})
-    assert words_of(text) == ["a", "b", "c", "d", "[DONE]"]
+    assert words_of(text) == ["hello", "a1", "a2", "w3", "w4", "[DONE]"]
     (first,), (second,) = [worker.seen for worker in workers if worker.seen]
-    assert first == second and isinstance(first["seed"], int)  # both write the same
+    # Token 77 was reported, but nothing that the client has comes from it.
+    assert (first.pop("answer_so_far"), second.pop("answer_so_far")) == ([], [0, 1, 2])
+    assert first == second
     wait_for(lambda: busy(front) == 0)
 
 
-@pytest.mark.parametrize("mood", ["streams else", "streams less"])
-def test_a_stream_ends_if_the_other_worker_writes_something_else(front, workers, mood):
-    workers[0].mood = "streams a bit"
-    workers[1].mood = workers[2].mood = mood
+def test_only_the_end_may_be_missing(front, workers):
+    workers[0].mood, workers[1].mood, workers[2].mood = "dies at the end", "writes", "writes"
     _, text, _ = front.ask({"prompt": "x", "stream": True})
-    assert words_of(text) == ["a", "b"]  # without [DONE], the client knows that it is not whole
+    assert words_of(text) == ["hello", "w1", "w2", "w3", "w4", "[DONE]"]
 
 
-def test_streams_are_not_started_again_forever(front, workers):
+def test_nothing_is_sent_before_the_first_event(front, workers):
+    workers[0].mood, workers[1].mood, workers[2].mood = "dies first", "writes", "writes"
+    _, text, _ = front.ask({"prompt": "x", "stream": True})
+    assert words_of(text) == ["hello", "w1", "w2", "w3", "w4", "[DONE]"]
     for worker in workers:
-        worker.mood = "streams a bit"
+        worker.mood = "dies first"
+    front.fleet.check()
+    assert front.ask({"prompt": "x", "stream": True})[0] == 503
+
+
+def test_a_stream_ends_if_nobody_knows_its_tokens(front, workers):
+    for worker in workers:
+        worker.mood = "dies, no tokens"
     _, text, _ = front.ask({"prompt": "x", "stream": True})
-    assert words_of(text) == ["a", "b"]
+    assert words_of(text) == ["hello", "w1", "w2"]  # without [DONE], so it is not whole
+    assert sum(len(worker.seen) for worker in workers) == 1
+
+
+@pytest.mark.parametrize("second", ["dies", "dies early"])
+def test_streams_are_not_taken_over_forever(front, workers, second):
+    workers[0].mood, workers[1].mood, workers[2].mood = "dies", second, second
+    _, text, _ = front.ask({"prompt": "x", "stream": True})
+    assert words_of(text) == ["hello", "w1", "w2"]
     assert sum(len(worker.seen) for worker in workers) == TRIES
 
 
-def test_a_seed_is_kept(front, workers):
+def test_a_worker_that_dies_while_catching_up_loses_nothing(front, workers, monkeypatch):
+    monkeypatch.setattr("flux.router.TRIES", 3)
+    workers[0].mood, workers[1].mood, workers[2].mood = "dies", "dies early", "writes"
+    _, text, _ = front.ask({"prompt": "x", "stream": True})
+    assert words_of(text) == ["hello", "w1", "w2", "w3", "w4", "[DONE]"]
+    assert [w.seen[0]["answer_so_far"] for w in workers] == [[], [0, 1, 2], [0, 1, 2]]
+
+
+def test_a_request_is_passed_on_as_it_is(front, workers):
     front.ask({"prompt": "x", "seed": 0})
     assert [worker.seen for worker in workers if worker.seen] == [[{"prompt": "x", "seed": 0}]]
 
@@ -478,3 +510,90 @@ def test_answers_of_real_workers_are_the_same_through_the_router():
         serving.close()
     front.stop()
     direct.stop()
+
+
+SCHEMA = {"type": "object", "properties": {"n": {"type": "string", "maxLength": 9}}}
+KINDS = {
+    "text": ("/v1/completions", {"prompt": [5, *range(30)]}),
+    "schema": (
+        "/v1/completions",
+        {
+            "prompt": [6, *range(30)],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "x", "schema": SCHEMA | {"required": ["n"]}},
+            },
+        },
+    ),
+    "calls": (
+        "/v1/chat/completions",
+        {
+            "messages": [{"role": "user", "content": "go"}],
+            "tools": [{"type": "function", "function": {"name": "f", "parameters": SCHEMA}}],
+            "tool_choice": "required",
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("steps", [1, 2, 7, 20])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_different_model_can_finish_an_answer(kind, steps):
+    """The second worker has other weights and would never write the same beginning. So this only
+    works if it really goes on from the tokens of the first."""
+    pytest.importorskip("tokenizers")
+    import torch
+    from test_server import VOCAB, byte_tokenizer, make_engine
+
+    from flux.server import Formats, Serving, Text
+    from flux.server import make_handler as make_server
+
+    text, servers, requests = Text(byte_tokenizer()), [], []
+    for i in range(2):
+        engine = make_engine()
+        engine.executor.model.embed[:] = engine.executor.model.embed.roll(i, dims=0)
+        serving = Serving(engine)
+        formats = Formats(text, VOCAB, torch.device("cpu"))
+        server = HttpServer(("127.0.0.1", 0), make_server(serving, text, formats, "tiny"))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append((serving, server))
+        add = engine.scheduler.add
+        engine.scheduler.add = lambda request, add=add: requests.append(request) or add(request)
+    front = Front(["{}:{}".format(*server.server_address) for _, server in servers])
+
+    first, step, left = servers[0][0].engine, servers[0][0].engine.step, iter(range(steps))
+
+    def step_or_fail():
+        if next(left, None) is None:
+            raise RuntimeError("out of order")
+        return step()
+
+    first.step = step_or_fail
+    path, body = KINDS[kind]
+    settings = {"max_tokens": 48, "seed": 3, "temperature": 1.0, "stream": True}
+    _, response = front.open(body | settings, path)
+    events = [line[6:] for line in response.read().decode().split("\n\n") if line]
+    assert events.pop() == "[DONE]"
+    choices = [json.loads(event)["choices"][0] for event in events]
+
+    broken, whole = requests
+    assert not whole.closed or whole.output  # it ran
+    given = len(whole.begun)
+    assert whole.output[:given] == broken.output[:given] and len(whole.output) > given
+    assert given <= len(broken.output)
+    if kind == "text":
+        assert given >= steps - 3  # all but a few that only made half a character
+        got = "".join(choice["text"] for choice in choices)
+        assert got == "".join(text.pieces(whole.output))
+    elif kind == "schema":
+        assert len(json.loads("".join(choice["text"] for choice in choices))["n"]) <= 9
+    else:
+        calls = [c["delta"]["tool_calls"][0] for c in choices if "tool_calls" in c["delta"]]
+        assert calls and all(set(json.loads(c["function"]["arguments"])) <= {"n"} for c in calls)
+    assert choices[-1]["finish_reason"] in ("stop", "length", "tool_calls")
+    assert front.fleet.failed == [1, 0]
+    for serving, server in servers:
+        server.shutdown()
+        server.server_close()
+        serving.close()
+    front.stop()

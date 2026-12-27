@@ -14,6 +14,7 @@ from .config import ModelConfig
 from .constrain import allowed
 from .cost_model import CostModel, StepShape
 from .graphs import DecodeGraphs, Work
+from .invariant import Invariant
 from .kv_cache import KVCache
 from .model import Batch, Qwen2
 from .paged_attention import DecodeAttention
@@ -160,6 +161,21 @@ def choose(
     return torch.where(temperature > 0, drawn, greedy[:, None])[:, 0]
 
 
+def choose_invariantly(
+    logits: torch.Tensor, requests: list[Request], positions: list[int], rows: int = 32
+) -> torch.Tensor:
+    """`choose` for so many rows at a time, filled up at the end. The softmax and the sums of the
+    probabilities round differently for other numbers of rows, too."""
+    chosen = []
+    for at in range(0, len(requests), rows):
+        part, who, where = (x[at : at + rows] for x in (logits, requests, positions))
+        missing = rows - len(who)
+        filled = torch.nn.functional.pad(part, (0, 0, 0, missing))
+        tokens = choose(filled, who + who[-1:] * missing, where + where[-1:] * missing)
+        chosen.append(tokens[: len(who)])
+    return torch.cat(chosen)
+
+
 class TorchExecutor(Executor):
     def __init__(
         self,
@@ -176,6 +192,8 @@ class TorchExecutor(Executor):
         the GPUs with the other shares of the model, see parallel.py."""
         if record and others:
             raise ValueError("sums over several GPUs cannot be recorded")
+        if record and isinstance(model.product, Invariant):
+            raise ValueError("recorded steps are padded, so they are not batch-invariant")
         blocks = num_blocks + bool(record)
         self.worker = Worker(model, blocks, block_size, num_slots, decode_attention)
         self.model, self.pool, self.slots = model, self.worker.pool, self.worker.slots
@@ -286,7 +304,8 @@ class TorchExecutor(Executor):
             return lambda: reached() or {}
         logits = constrain(logits, sampling)
         histories = [(c.request, n) for c in sampling for n in rows(c)]
-        chosen = choose(logits, [r for r, _ in histories], [n for _, n in histories]).int()
+        choose_ = choose_invariantly if self.worker.invariant else choose
+        chosen = choose_(logits, [r for r, _ in histories], [n for _, n in histories]).int()
         self._chosen = chosen
         self._latest = {request.id: i for i, (request, _) in enumerate(histories)}
         on_host = chosen.to("cpu", non_blocking=True)
