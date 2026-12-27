@@ -1,0 +1,179 @@
+{
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ },
+ "one_layer": [
+  {
+   "requests": 1,
+   "longest": 256,
+   "entries": 256,
+   "copying_s": 0.0001718307000032837,
+   "in_place_s": 6.481679999978951e-05,
+   "floor_s": 8.192e-07,
+   "max_difference": 0.000244140625
+  },
+  {
+   "requests": 1,
+   "longest": 1024,
+   "entries": 1024,
+   "copying_s": 0.00022645299999908276,
+   "in_place_s": 0.0002261081999961334,
+   "floor_s": 3.2768e-06,
+   "max_difference": 6.103515625e-05
+  },
+  {
+   "requests": 1,
+   "longest": 2048,
+   "entries": 2048,
+   "copying_s": 0.0003689512999983435,
+   "in_place_s": 0.0004426526999964153,
+   "floor_s": 6.5536e-06,
+   "max_difference": 6.103515625e-05
+  },
+  {
+   "requests": 4,
+   "longest": 256,
+   "entries": 539,
+   "copying_s": 0.0001765677000037158,
+   "in_place_s": 4.682070000399108e-05,
+   "floor_s": 1.7248e-06,
+   "max_difference": 0.00048828125
+  },
+  {
+   "requests": 4,
+   "longest": 1024,
+   "entries": 2542,
+   "copying_s": 0.000195299500001056,
+   "in_place_s": 0.00016431170000146266,
+   "floor_s": 8.1344e-06,
+   "max_difference": 0.000244140625
+  },
+  {
+   "requests": 4,
+   "longest": 2048,
+   "entries": 5236,
+   "copying_s": 0.0003488979999985986,
+   "in_place_s": 0.0003791239999998197,
+   "floor_s": 1.67552e-05,
+   "max_difference": 0.0001220703125
+  },
+  {
+   "requests": 16,
+   "longest": 256,
+   "entries": 2403,
+   "copying_s": 0.00021662839999976314,
+   "in_place_s": 5.303660000208765e-05,
+   "floor_s": 7.6896e-06,
+   "max_difference": 0.00048828125
+  },
+  {
+   "requests": 16,
+   "longest": 1024,
+   "entries": 9126,
+   "copying_s": 0.00030958709999708847,
+   "in_place_s": 0.000202582099996107,
+   "floor_s": 2.92032e-05,
+   "max_difference": 0.00048828125
+  },
+  {
+   "requests": 16,
+   "longest": 2048,
+   "entries": 16820,
+   "copying_s": 0.0004892326999993202,
+   "in_place_s": 0.0002610355999991043,
+   "floor_s": 5.3824e-05,
+   "max_difference": 0.000244140625
+  },
+  {
+   "requests": 64,
+   "longest": 256,
+   "entries": 8451,
+   "copying_s": 0.0002639617999989241,
+   "in_place_s": 7.841809999717953e-05,
+   "floor_s": 2.70432e-05,
+   "max_difference": 0.001953125
+  },
+  {
+   "requests": 64,
+   "longest": 1024,
+   "entries": 31076,
+   "copying_s": 0.0008970097000030819,
+   "in_place_s": 0.00026872850000358994,
+   "floor_s": 9.94432e-05,
+   "max_difference": 0.0009765625
+  }
+ ],
+ "whole_step": [
+  {
+   "requests": 1,
+   "longest": 256,
+   "copying_s": 0.023437626999992744,
+   "in_place_s": 0.018346495499997673
+  },
+  {
+   "requests": 1,
+   "longest": 1024,
+   "copying_s": 0.02312983650000433,
+   "in_place_s": 0.019765172000006714
+  },
+  {
+   "requests": 1,
+   "longest": 2048,
+   "copying_s": 0.023867670500010263,
+   "in_place_s": 0.022997138499988523
+  },
+  {
+   "requests": 4,
+   "longest": 256,
+   "copying_s": 0.02378612149999526,
+   "in_place_s": 0.018665880000014567
+  },
+  {
+   "requests": 4,
+   "longest": 1024,
+   "copying_s": 0.023888275499984957,
+   "in_place_s": 0.020032300499991607
+  },
+  {
+   "requests": 4,
+   "longest": 2048,
+   "copying_s": 0.023212245999985726,
+   "in_place_s": 0.023521089500007974
+  },
+  {
+   "requests": 16,
+   "longest": 256,
+   "copying_s": 0.024637353499997516,
+   "in_place_s": 0.0199576914999966
+  },
+  {
+   "requests": 16,
+   "longest": 1024,
+   "copying_s": 0.026007835999990903,
+   "in_place_s": 0.022939989000008154
+  },
+  {
+   "requests": 16,
+   "longest": 2048,
+   "copying_s": 0.031213409999992336,
+   "in_place_s": 0.026630712000013546
+  },
+  {
+   "requests": 64,
+   "longest": 256,
+   "copying_s": 0.030100939999982756,
+   "in_place_s": 0.025409371499989675
+  },
+  {
+   "requests": 64,
+   "longest": 1024,
+   "copying_s": 0.045548359999997956,
+   "in_place_s": 0.030193700500007026
+  }
+ ]
+}

@@ -69,6 +69,8 @@ def serve_vllm(args: argparse.Namespace) -> tuple[Run, dict]:
         "max_model_len": args.max_model_len,
         "generation_config": "vllm",  # ignore the checkpoint's repetition penalty
     }
+    if args.vllm_step_tokens:
+        options["max_num_batched_tokens"] = args.vllm_step_tokens
     if args.attention_backend:
         options["attention_backend"] = args.attention_backend
     vocab = ModelConfig.from_hf(args.model).vocab_size
@@ -134,6 +136,7 @@ def main() -> None:
     flux.add_argument("--max-running", type=int, default=64)
     other = parser.add_argument_group("vllm only")
     other.add_argument("--attention-backend")
+    other.add_argument("--vllm-step-tokens", type=int, help="vLLM chooses if left out")
     other.add_argument("--max-model-len", type=int, default=16_384)
     other.add_argument("--label", default="stock", help="say here if vLLM was patched")
     args = parser.parse_args()

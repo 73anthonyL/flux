@@ -5,9 +5,34 @@ kernel that attends over paged KV memory in place, prefix caching, continuous ba
 chunked prefill and preemption, and a cost model that lets the real scheduler run on a
 simulated GPU.
 
-**Status:** works on CPU and on an Apple M1. **It has not run on an NVIDIA GPU yet**, so there
-are no T4 results, only predictions. The techniques are established ones; see
+**Status:** runs on CPU, Apple M1 and NVIDIA T4. The techniques are established ones; see
 [prior art](docs/planning/PRIOR_ART.md) for who did them first.
+
+## Results on a Tesla T4
+
+Qwen2.5-1.5B-Instruct in float16 on one Kaggle T4. The shared-prompt chat workload is 300
+requests arriving at 3 per second, each starting with the same 1024 tokens. Every row is the
+same engine with one thing changed:
+
+| | Median gap between tokens | 99th percentile gap | Median time to first token |
+|---|---|---|---|
+| flux | 34 ms | 126 ms | 0.11 s |
+| Copying attention instead of the kernel | 56 ms | 187 ms | 0.16 s |
+| Whole prompts first, up to 2048 tokens per step | 35 ms | 282 ms | 0.09 s |
+| No prefix cache | 125 ms | 149 ms | 2.5 s |
+| Static batching | 37 ms | 48 ms | 10.7 s |
+
+- **Offline, against Hugging Face's continuous batching:** 1096 against 357 tokens/s for 64
+  prompts, with 61 of 64 outputs identical. The other 3 have not been investigated.
+- **Against vLLM:** no fair result yet. Released vLLM 0.36.0 falls back to a slow attention path
+  on this GPU ([issue #60821](https://github.com/vllm-project/vllm/issues/60821)), so beating it
+  would prove nothing. A run with the unmerged fix is in progress.
+- **A weakness these runs exposed:** the kernel gave each request one thread block, so every step
+  waited for the longest history in the batch. With one request of 2048 tokens it was slower
+  than copying, 443 against 369 us. Long histories are now split between blocks. That version
+  passes its tests under emulation and has not been timed yet.
+
+Raw numbers are in [`results/t4_run1`](results/t4_run1).
 
 ## The kernel
 
@@ -55,24 +80,33 @@ disconnects gives its memory back. A seeded output does not depend on who else i
 It listens on this machine only by default and has no authentication. Tested so far with a tiny
 model and the real tokenizer, not yet with the full 1.5B weights.
 
-## Predictions for the T4, written before running on one
+## Predictions for the T4, against what happened
 
-Time for one decode step of Qwen2.5-1.5B, from guessed hardware constants (`T4_GUESS`):
+These were committed before any T4 run, from guessed hardware constants (`T4_GUESS`). One decode
+step with the kernel:
 
-| Requests x history | Copying | In place |
+| Requests x history | Predicted | Measured |
 |---|---|---|
-| 1 x 1024 | 18 ms | 18 ms |
-| 16 x 1024 | 24 ms | 20 ms |
-| 64 x 512 | 30 ms | 22 ms |
-| 64 x 2048 | 68 ms | 35 ms |
+| 1 x 1024 | 18 ms | 20 ms |
+| 16 x 1024 | 20 ms | 23 ms |
+| 64 x 512 | 22 ms | 30 ms |
 
-`bench/make_notebook.py` packs the project into a Kaggle notebook that tests these and also runs
-vLLM, as released and with the change from
-[PR #55380](https://github.com/vllm-project/vllm/pull/55380) that restores its faster T4 path.
+All three were too optimistic, the largest batch by the most.
+
+`bench/make_notebook.py` packs the project into the Kaggle notebook that produced them.
 
 ## Does the cost model work?
 
-Partly. On the M1:
+Partly. It predicts isolated steps well and served traffic less well.
+
+**On the T4**, with constants fitted on that GPU, the median error was 9.8% on unseen step shapes
+(3.3% for the three-parameter line) and 7 to 35% on served steps, where it was too fast overall
+on every workload. The model charges for the total history, but the time followed the longest
+one: a line through the number of requests and the longest history predicts decode steps of an
+unseen workload to 2.5 to 5.3%, against 7 to 27% with the total (`bench/explain_steps.py`). That
+fits the kernel weakness above.
+
+**On the M1:**
 
 - **Unseen step shapes:** median error 9.5%. A three-parameter line that knows nothing about
   hardware does slightly better, at 7.3%.

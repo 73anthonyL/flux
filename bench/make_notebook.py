@@ -1,7 +1,7 @@
 """Pack the project into one Kaggle notebook, so nothing has to be published to run it.
 
 python bench/make_notebook.py                # writes kaggle/flux_t4.ipynb, the full run
-python bench/make_notebook.py --tune kernel.ipynb    # only the kernel: minutes, not hours
+python bench/make_notebook.py --only tune --out kernel.ipynb    # or flux, or vllm
 """
 
 from __future__ import annotations
@@ -117,15 +117,27 @@ sh("uv pip install -q -p /kaggle/temp/vllm vllm==0.36.0 --torch-backend=auto")
 VPY = "/kaggle/temp/vllm/bin/python"
 sh(f"{VPY} -c 'import torch; assert torch.cuda.is_available(), \\"driver too old?\\"'")
 
-def vllm(tag, label):
+# FlashInfer compiles its kernels on first use and links them against libcuda.so, which this image
+# only has under its versioned name.
+import ctypes
+ctypes.CDLL("libcuda.so.1")
+driver = next(line.split()[-1] for line in open("/proc/self/maps") if "libcuda.so" in line)
+Path("/kaggle/temp/lib").mkdir(parents=True, exist_ok=True)
+link = Path("/kaggle/temp/lib/libcuda.so")
+if not link.exists():
+    link.symlink_to(driver)
+os.environ["LIBRARY_PATH"] = "/kaggle/temp/lib"
+
+def vllm(tag, label, flags=""):
     for workload in ["chat-light", "chat-heavy", "chat-shared-prompt", "agents"]:
         log = f"results/t4_vllm_{tag}_{workload}.log"
         sh(f"set -o pipefail; {VPY} bench/serve.py vllm --model {MODEL} --workload {workload} "
-           f"--label '{label}' --out results/t4_vllm_{tag}_{workload}.json "
+           f"--label '{label}' {flags} --out results/t4_vllm_{tag}_{workload}.json "
            f"2>&1 | tee {log} | tail -20")
         sh(f"grep -iE 'attention backend|_ATTN|FLASHINFER' {log} | head -5", check=False)
+"""
 
-vllm("stock", "stock 0.36.0")"""
+STOCK = """vllm("stock", "stock 0.36.0")"""
 
 PATCH = """import re
 backend = next(Path("/kaggle/temp/vllm").rglob("vllm/v1/attention/backends/flashinfer.py"))
@@ -133,7 +145,9 @@ source = backend.read_text()
 old = "return capability >= DeviceCapability(8, 0) and capability <= DeviceCapability("
 assert source.count(old) == 1, "vLLM changed; read PR #55380 again before patching"
 backend.write_text(source.replace(old, old.replace("(8, 0)", "(7, 5)")))
-vllm("pr55380", "0.36.0 with the capability floor from PR 55380")"""
+label = "0.36.0 with the capability floor from PR 55380"
+vllm("pr55380", label)
+vllm("pr55380_512", label, "--vllm-step-tokens 512")  # as many tokens per step as flux"""
 
 TUNE = """sh("pip install -q pytest")
 sh("python -m pytest -q -rs tests/test_paged_attention.py -k test_cuda_kernel_matches")
@@ -156,7 +170,8 @@ shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tune", type=Path, help="write only the kernel's measurements, here")
+    parser.add_argument("--only", choices=["tune", "flux", "vllm"])
+    parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
     args = parser.parse_args()
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -180,10 +195,14 @@ def main() -> None:
         body = textwrap.indent(source, "    ")
         return f"import traceback\ntry:\n{body}\nexcept Exception:\n    traceback.print_exc()"
 
-    measurements = [CALIBRATE, SERVER, FLUX, ABLATION, HUGGING_FACE, VLLM, PATCH]
-    code = [SETUP, MODEL, TESTS, *map(survives, measurements), COLLECT]
-    if args.tune:
-        code = [SETUP, MODEL, TUNE]
+    flux = [CALIBRATE, SERVER, FLUX, ABLATION, HUGGING_FACE]
+    parts = {
+        None: [TESTS, *map(survives, [*flux, VLLM, STOCK, PATCH]), COLLECT],
+        "flux": [TESTS, *map(survives, flux), COLLECT],
+        "vllm": [VLLM, survives(PATCH), COLLECT],
+        "tune": [TUNE],
+    }
+    code = [SETUP, MODEL, *parts[args.only]]
     notebook = {
         "nbformat": 4,
         "nbformat_minor": 5,
@@ -204,10 +223,9 @@ def main() -> None:
     }
     for i, c in enumerate(notebook["cells"]):
         c["id"] = f"cell-{i}"
-    out = args.tune or ROOT / "kaggle" / "flux_t4.ipynb"
-    out.parent.mkdir(exist_ok=True)
-    out.write_text(json.dumps(notebook, indent=1))
-    print(f"{out} ({out.stat().st_size / 1024:.0f} KiB)")
+    args.out.parent.mkdir(exist_ok=True)
+    args.out.write_text(json.dumps(notebook, indent=1))
+    print(f"{args.out} ({args.out.stat().st_size / 1024:.0f} KiB)")
 
 
 if __name__ == "__main__":
