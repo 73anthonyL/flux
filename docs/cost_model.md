@@ -74,10 +74,21 @@ second:
 | Roofline cost model | 2.7 | 4.1 | 3.5 |
 | Three-parameter line | 2.6 | 3.7 | 3.5 |
 
-**Not measured on a T4 yet.** These numbers were
-[committed](../results/t4_capacity_prediction.json) before the run, with constants from before the
-joined weights. The run will calibrate and predict again before it serves anything. Both models are
-too fast on busy recorded runs, so the real capacity may be lower.
+These numbers were [committed](../results/t4_capacity_prediction.json) before any run, with constants
+from before the joined weights. **The run on the T4** calibrated and predicted again, and then served
+the first two parts at seven rates each ([`t4_run4`](../results/t4_run4)):
+
+| | Requests 1 to 300 | 301 to 600 |
+|---|---|---|
+| Predicted with the roofline model | 2.23 | 3.52 |
+| Predicted with the line | 2.09 | 3.11 |
+| **Measured** | **2.03** | **2.62** |
+| vLLM on the same requests, measured | 3.18 | 4.21 |
+
+- **The prediction is good for one part and poor for the other:** 10% and 35% too high with the
+  roofline model, 3% and 19% with the simpler line. As feared, both are too fast on busy steps.
+- **vLLM takes 1.6 times as many requests.** Prompts dominate this traffic, and that is where flux is
+  furthest behind. Its kernel covers only the decode part of a step.
 
 **What fails first, and a better order.** In the simulation it is always the first token. A burst
 arrives, a queue forms, and requests that are too late already hold up those that could still be in
@@ -94,6 +105,21 @@ The price is paid by the late ones. At 4 per second the longest wait grows from 
 the first window, while the mean falls from 4.9 to 4.0. After 30 seconds a request goes first in any
 case. These numbers are simulated as well, and were
 [committed](../results/t4_capacity_prediction_in_time.json) before any run on a T4.
+
+**On the T4 it did not raise the capacity that much, but helps a lot beyond it.** The lowest rates
+that were tried with this order already had more than 10% slow requests, so its capacity is below 2.5
+and 4.0, where 2.9 and 4.3 were predicted right before. Above the capacity it serves about twice as
+many in time:
+
+| Part served in time | 2.5 per second | 3 | 3.5 | 4 | 4.5 | 5 |
+|---|---|---|---|---|---|---|
+| Requests 1 to 300, as they arrive | 42% | 41% | 39% | 34% | | |
+| Those that can be in time first | 84% | 75% | 66% | 63% | 60% | |
+| Requests 301 to 600, as they arrive | 98% | 65% | 50% | 29% | 28% | 25% |
+| Those that can be in time first | | | | 71% | 63% | 55% |
+
+The late ones do pay: 95% of first tokens came within 28 to 44 s, against 10 to 34 s.
+
 [Niyama](https://arxiv.org/abs/2503.22562) moves requests back under overload in a similar way. Its
 other idea, chunks as long as the latency target allows, brought nothing here: the best fixed length
 is already the default of 512 tokens.

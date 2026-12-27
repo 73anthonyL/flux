@@ -44,5 +44,8 @@ better ([`quality.py`](../bench/quality.py)):
 | 4 bits, each weight to the nearest number | 15.51 | +12.2% | 80% |
 | 4 bits, GPTQ | 14.45 | +4.6% | 88% |
 
+On multiple-choice tests GPTQ costs up to two points: 63.6 instead of 65.5% on ARC-Easy, 29.8 instead
+of 30.7% on ARC-Challenge, 40.2 instead of 40.6% on HellaSwag ([accuracy](accuracy.md)).
+
 The smallest model of the family is the hardest one to round. T4 results, for the 1.5B model
 and for the 7B model, whose float16 weights alone would fill the GPU, are not measured yet.

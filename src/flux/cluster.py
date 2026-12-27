@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from .engine import Engine, Run
-from .routing import Router, prefix_keys
+from .routing import Full, Router, prefix_keys
 from .scheduler import Request
 
 
@@ -34,7 +34,10 @@ def simulate(engines: Sequence[Engine], router: Router, requests: Iterable[Reque
                 router.finished(worker, i)
                 del sent[i]
         keys = prefix_keys(request.prompt, router.key_tokens)
-        chosen = router.choose(request.id, keys, len(request.prompt))
+        try:
+            chosen = router.choose(request.id, keys, len(request.prompt))
+        except Full:
+            continue  # it never starts
         engine = engines[chosen]
         if not engine.has_work:
             engine.executor.wait_until(request.arrival)

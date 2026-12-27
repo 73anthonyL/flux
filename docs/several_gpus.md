@@ -32,12 +32,23 @@ one worker gets nearly everything. On the conversation trace no routing reaches 
 longest prompts alone take over 2 seconds to read. There, at 1 request per second on each of 4 GPUs,
 95% of first tokens come within 1.3 s, against 3.5 s with the fewest requests and 4.1 s in turn.
 
+**On two T4s** the order is the same ([`t4_run4`](../results/t4_run4/routing.json)). The first 600
+requests of that traffic were served twice with each routing, in opposite orders. The part that was
+served in time:
+
+| Routing | 2 per second and GPU | 3 per second and GPU | 95% of first tokens, at 3 |
+|---|---|---|---|
+| Each worker in turn | 85, 87% | 51, 57% | 12.1, 6.9 s |
+| Fewest unfinished requests | 88, 89% | 55, 60% | 4.7, 4.7 s |
+| **Least left to read** | **90, 94%** | **64, 65%** | **3.3, 3.7 s** |
+
+The [prediction](../results/t4_routing_prediction.json), committed before the run, had the order right
+and said 74, 75 and 79% for the first column, and 58, 60 and 64% for the second. So it was too low at
+the lower rate and close at the higher one.
+
 - **Changed in the traces:** prompts are shrunk to an eighth to suit a T4, and the tokens are
   random. All recorded times are 3 seconds apart, with up to 47 requests at each, so every group is
   spread at random over its 3 seconds ([`routing.py`](../bench/routing.py)).
-- **Not measured yet.** A run on two T4s is prepared, and its
-  [prediction](../results/t4_routing_prediction.json) was committed first. With two GPUs the gain
-  should be small.
 - **When a worker fails,** its clients do not notice. Another worker takes over its unfinished
   requests, also those whose answer is already half sent. For that, workers report the tokens behind
   every event they stream. The router passes them on, and the next worker goes on after them, as it

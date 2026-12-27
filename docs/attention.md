@@ -83,14 +83,24 @@ changes, among them a CUDA kernel for the norm, gained about 1% at best and were
 runs the one before, and new tokens go from one step to the next without passing through the CPU.
 On the T4, decode steps got 1.01 to 1.04 times faster ([`launching.py`](../bench/launching.py)). In
 served chat the median gap fell by about 3.5%, but the first token came 17 to 23% later, because a new
-request has to wait for the step that is already launched. The reason fits the numbers above:
-launching is itself the limit, so not waiting for the GPU saves little. It stays off by default.
+request has to wait for the step that is already launched. It stays off by default.
 
-**The third answer is not measured yet.** With `--graphs`, decode steps are recorded as CUDA graphs
-when the server starts, and then launched with a single call
+**Neither did a third, which shows that the limit had moved.** With `--graphs`, decode steps are
+recorded as CUDA graphs when the server starts, and then launched with a single call
 ([`graphs.py`](../src/flux/graphs.py)). A graph repeats the same work on the same addresses, so each
 step is padded to one of 50 shapes. The rows that pad it write into a spare block that belongs to
-nobody.
+nobody. If launching were still the limit, small batches would get much faster. They did not:
+
+| Requests x longest history | As before | Overlapped | Recorded | Both |
+|---|---|---|---|---|
+| 1 x 256 | 16.6 ms | 16.1 ms | 16.1 ms | 15.9 ms |
+| 16 x 256 | 18.8 ms | 18.5 ms | 18.8 ms | 18.8 ms |
+| 64 x 256 | 29.3 ms | 29.3 ms | 30.0 ms | 29.8 ms |
+
+Served chat did not change either ([numbers](../results/t4_run4)). Since the weights are joined, one
+request takes 11 ms to launch, and then the CPU waits 8 ms more for the GPU. So the GPU is the limit
+even there. Its memory explains most of that: the weights are 3.1 GB, which takes at least 9.6 ms at the 320 GB/s of the data
+sheet. Only smaller weights can change that, or more tokens per step. `--graphs` stays off by default.
 
 ## Against Hugging Face, on the M1
 

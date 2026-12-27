@@ -64,6 +64,10 @@ class Worker:
             self.keys.popitem(last=False)
 
 
+class Full(Exception):
+    """Every worker that is up has as many requests as it may have."""
+
+
 class Router:
     def __init__(
         self,
@@ -73,17 +77,22 @@ class Router:
         key_tokens: int = 64,
         cache_tokens: int = 262_144,
         answering_tokens: int = 64,
+        most_each: int | None = None,
     ) -> None:
         """`answering_tokens` is how much prompt would slow a worker down as much as one more
-        request that is being answered."""
+        request that is being answered. `most_each` is how many unfinished requests a worker may
+        have, because whoever waits behind too many others is better told so at once."""
         self.workers = [Worker(cache_tokens // key_tokens) for _ in range(workers)]
         self.routing, self.key_tokens = routing, key_tokens
         self.answering_tokens = answering_tokens
+        self.most_each = most_each
         self.turn = 0
 
-    def choose(self, request_id: int, keys: Sequence[Key], tokens: int) -> int | None:
+    def choose(
+        self, request_id: int, keys: Sequence[Key], tokens: int, begun: bool = False
+    ) -> int | None:
         """Pick a worker for a prompt of so many tokens, and note that it got it. None if all are
-        down."""
+        down. Raises Full if none has room, but not for a request that has `begun` elsewhere."""
         new = [tokens - self.key_tokens * worker.cached(keys) for worker in self.workers]
 
         def rank(i: int) -> tuple[float, ...]:
@@ -104,6 +113,10 @@ class Router:
         up = [i for i, worker in enumerate(self.workers) if worker.up]
         if not up:
             return None
+        if self.most_each is not None and not begun:
+            up = [i for i in up if len(self.workers[i].unfinished) < self.most_each]
+            if not up:
+                raise Full
         chosen = min(up, key=rank)
         self.turn = chosen + 1
         worker = self.workers[chosen]

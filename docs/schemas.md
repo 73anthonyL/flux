@@ -51,8 +51,22 @@ the offered functions and the arguments must match its schema. `tool_choice` can
 certain function. If a schema is not supported, the arguments are still a JSON object, and a
 function marked `strict` is refused instead. OpenAI's Python client was tried by hand with a 0.5B
 model: calls to two functions in one reply, streamed or not, their results sent back, and the
-answer. [`calls.py`](../bench/calls.py) will show on the Berkeley Function Calling Leaderboard's tasks
-whether the rules also make more calls right. That has not run on the T4 yet.
+answer.
+
+**The rules make calls valid, but hardly more often right.** The 1.5B model did 2,551 tasks of the
+Berkeley Function Calling Leaderboard on the T4, judged by its official checker
+([`calls.py`](../bench/calls.py), [numbers](../results/t4_run4/calls.json)):
+
+| | Calls that match the schema | Tasks done right | Time to generate |
+|---|---|---|---|
+| Without rules | 2,814 of 2,962 (95.0%) | 1,793 (70.3%) | 380 s |
+| With rules | 3,041 of 3,045 (99.9%) | 1,799 (70.5%) | 388 s |
+| With rules, and guessing | 3,088 of 3,092 (99.9%) | 1,825 (71.5%) | 323 s |
+
+Most mistakes are wrong values, which no schema can prevent. Guessing should not change what is right
+at all, except by rounding. 14 of its 26 extra tasks come from one category of 200, and the run
+stopped before it saved the answers, so that is unexplained until it is repeated. When no
+function fits, the model calls one anyway in 35 to 37% of 240 tasks, with rules or without.
 
 The tests do the same with random schemas made of parts that are easy to combine wrongly. They also
 let an untrained model write at a high temperature, where every answer has to be valid. The idea is

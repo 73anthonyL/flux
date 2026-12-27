@@ -37,6 +37,7 @@ from flux.kv_cache import KVCache
 from flux.model import Model
 from flux.scheduler import Request, SchedulerConfig
 from flux.server import Formats
+from flux.web import BadRequest
 
 PACKAGE = (
     "https://files.pythonhosted.org/packages/ba/41/"
@@ -164,9 +165,10 @@ def main() -> None:
     executor = TorchExecutor(model, args.blocks, BLOCK)
     formats = Formats(text, model.config.vocab_size, model.device)
 
-    def run(tasks: list[dict], mode: str) -> tuple[list[Request], float, float]:
-        """The answers, and the seconds for compiling the schemas and for generating."""
-        done, compiling, generating = [], 0.0, 0.0
+    def run(tasks: list[dict], mode: str) -> tuple[list[Request], float, float, int]:
+        """The answers, the seconds for compiling the schemas and for generating, and how many
+        tasks had a schema that is not supported. Those are answered freely."""
+        done, compiling, generating, refused = [], 0.0, 0.0, 0
         for i in range(0, len(tasks), 2 * args.concurrency):  # the masks of all would not fit
             began, requests = time.perf_counter(), []
             for task in tasks[i : i + 2 * args.concurrency]:
@@ -174,7 +176,10 @@ def main() -> None:
                 guide = None
                 if mode != "free":
                     formats.rules.clear()
-                    guide = formats.calls(task["tools"], required=False, prompt_tokens=len(prompt))
+                    try:
+                        guide = formats.calls(task["tools"], False, prompt_tokens=len(prompt))
+                    except BadRequest:
+                        refused += 1
                 requests.append(
                     Request(
                         len(requests),
@@ -192,13 +197,14 @@ def main() -> None:
             done += sorted(finished, key=lambda r: r.id)
             for request in finished:
                 request.guide = None  # frees its masks
-        return done, compiling, generating
+        return done, compiling, generating, refused
 
+    args.out.parent.mkdir(exist_ok=True)
     rows, answers = [], {}
     for category in args.categories:
         tasks = load(data, category)[: args.tasks]
         for mode in args.modes:
-            done, compiling, generating = run(tasks, mode)
+            done, compiling, generating, refused = run(tasks, mode)
             written = ["".join(text.pieces(r.output)) for r in done]
             verdicts = [judge(w, task, category) for w, task in zip(written, tasks, strict=True)]
             calls = [(c, t) for w, t in zip(written, tasks, strict=True) for c in read(w) or ()]
@@ -206,6 +212,7 @@ def main() -> None:
                 "category": category,
                 "mode": mode,
                 "tasks": len(tasks),
+                "schemas_not_supported": refused,
                 "right": verdicts.count("right"),
                 "verdicts": dict(Counter(verdicts).most_common()),
                 "calls": len(calls),
@@ -220,9 +227,8 @@ def main() -> None:
             rows.append(row)
             answers[f"{category}, {mode}"] = written
             print(f"{category:18}{mode:9}{row['right']:5} of {len(tasks)} right", row, flush=True)
-    args.out.parent.mkdir(exist_ok=True)
-    result = {"environment": environment(args.device), "rows": rows, "answers": answers}
-    args.out.write_text(json.dumps(result, indent=1, ensure_ascii=False))
+        result = {"environment": environment(args.device), "rows": rows, "answers": answers}
+        args.out.write_text(json.dumps(result, indent=1, ensure_ascii=False))
 
 
 if __name__ == "__main__":

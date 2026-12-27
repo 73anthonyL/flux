@@ -1,0 +1,103 @@
+{
+ "environment": {
+  "device": "mps",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "model": "Qwen2.5-0.5B-Instruct",
+ "rows": [
+  {
+   "run": "Hugging Face",
+   "test_set": "arc_challenge",
+   "questions": 1172,
+   "accuracy": 0.30716723549488056,
+   "standard_error": 0.013475281533253317,
+   "same_answer_as_the_first": 1.0,
+   "median_difference_in_log_probability": 0.0,
+   "largest_difference_in_log_probability": 0.0
+  },
+  {
+   "run": "flux",
+   "test_set": "arc_challenge",
+   "questions": 1172,
+   "accuracy": 0.30716723549488056,
+   "standard_error": 0.013475281533253317,
+   "same_answer_as_the_first": 0.9982935153583617,
+   "median_difference_in_log_probability": 0.01636481285095215,
+   "largest_difference_in_log_probability": 0.16975002828985453
+  },
+  {
+   "run": "flux, 4 bits",
+   "test_set": "arc_challenge",
+   "questions": 1172,
+   "accuracy": 0.2977815699658703,
+   "standard_error": 0.013357377917905545,
+   "same_answer_as_the_first": 0.856655290102389,
+   "median_difference_in_log_probability": 1.364803671836853,
+   "largest_difference_in_log_probability": 8.891065008938313
+  },
+  {
+   "run": "Hugging Face",
+   "test_set": "arc_easy",
+   "questions": 2376,
+   "accuracy": 0.6544612794612794,
+   "standard_error": 0.009755895074174896,
+   "same_answer_as_the_first": 1.0,
+   "median_difference_in_log_probability": 0.0,
+   "largest_difference_in_log_probability": 0.0
+  },
+  {
+   "run": "flux",
+   "test_set": "arc_easy",
+   "questions": 2376,
+   "accuracy": 0.6548821548821548,
+   "standard_error": 0.00975308632191035,
+   "same_answer_as_the_first": 0.9974747474747475,
+   "median_difference_in_log_probability": 0.015778541564941406,
+   "largest_difference_in_log_probability": 0.1976121230982244
+  },
+  {
+   "run": "flux, 4 bits",
+   "test_set": "arc_easy",
+   "questions": 2376,
+   "accuracy": 0.6363636363636364,
+   "standard_error": 0.00986877192846863,
+   "same_answer_as_the_first": 0.8762626262626263,
+   "median_difference_in_log_probability": 1.4344395454972982,
+   "largest_difference_in_log_probability": 11.730677366256714
+  },
+  {
+   "run": "Hugging Face",
+   "test_set": "hellaswag",
+   "questions": 1000,
+   "accuracy": 0.406,
+   "standard_error": 0.015529455882290275,
+   "same_answer_as_the_first": 1.0,
+   "median_difference_in_log_probability": 0.0,
+   "largest_difference_in_log_probability": 0.0
+  },
+  {
+   "run": "flux",
+   "test_set": "hellaswag",
+   "questions": 1000,
+   "accuracy": 0.406,
+   "standard_error": 0.015529455882290275,
+   "same_answer_as_the_first": 0.997,
+   "median_difference_in_log_probability": 0.016936358530074358,
+   "largest_difference_in_log_probability": 0.1992170736193657
+  },
+  {
+   "run": "flux, 4 bits",
+   "test_set": "hellaswag",
+   "questions": 1000,
+   "accuracy": 0.402,
+   "standard_error": 0.015504708962118573,
+   "same_answer_as_the_first": 0.949,
+   "median_difference_in_log_probability": 0.8995938862208277,
+   "largest_difference_in_log_probability": 10.218038961291313
+  }
+ ]
+}

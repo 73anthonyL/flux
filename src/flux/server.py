@@ -257,10 +257,12 @@ def make_handler(
 
         def do_POST(self) -> None:
             chat = self.path == "/v1/chat/completions"
-            if not chat and self.path != "/v1/completions":
-                return self.fail(404, "not found")
             try:
                 body = self.read_body()
+                if not chat and self.path != "/v1/completions":
+                    return self.fail(404, "not found")
+                if self.server.refusing:
+                    return self.fail(503, "this server is leaving")
                 usable, required = self.wanted_tools(body) if chat else ([], False)
                 prompt = (
                     text.chat_prompt(body.get("messages"), usable, body.get("chat_template_kwargs"))
@@ -279,6 +281,9 @@ def make_handler(
                 if options["echo"] and (chat or body.get("stream")):
                     raise BadRequest("echo is only for texts in one piece")
                 ends = self.wanted_ends(body)
+                more = body.get("stream_options") or {}
+                if not isinstance(more, dict):
+                    raise BadRequest("stream_options must be an object")
                 if body.get("answer_so_far"):
                     options["begun"] = tuple(text.known(body["answer_so_far"]))
                 choice = formats.choice(body.get("structured_outputs"), len(prompt))
@@ -310,13 +315,13 @@ def make_handler(
                 pieces = itertools.chain([first], pieces)
                 pieces = Until(tools.separate(pieces) if usable else pieces, ends)
                 if body.get("stream"):
-                    usage = (body.get("stream_options") or {}).get("include_usage")
-                    self.send_events(chat, stream, pieces, "answer_so_far" in body, bool(usage))
+                    usage = bool(more.get("include_usage"))
+                    self.send_events(chat, stream, pieces, "answer_so_far" in body, usage)
                 else:
                     self.send_whole(chat, stream, pieces)
             except ConnectionError:
                 pass  # the client has left
-            except (ValueError, RuntimeError) as error:
+            except Exception as error:
                 if not self.streaming:  # otherwise the missing [DONE] tells the client
                     self.fail(400 if isinstance(error, ValueError) else 500, str(error))
             finally:
@@ -504,6 +509,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--model", type=Path, required=True, help="the directory of a snapshot")
     parser.add_argument("--device", default=None, help="cuda, mps or cpu; found if left out")
+    parser.add_argument(
+        "--dtype",
+        choices=["float16", "float32", "float64"],
+        help="float16 if left out, and float32 on a CPU; more bits hardly ever round differently "
+        "in another batch",
+    )
     parser.add_argument("--gpus", type=int, default=1, help="split the model over this many")
     parser.add_argument("--kv-gb", type=float, default=2.0, help="on each GPU")
     parser.add_argument(
@@ -558,7 +569,7 @@ def main() -> None:
         if torch.backends.mps.is_available()
         else "cpu"
     )
-    dtype = torch.float32 if device == "cpu" else torch.float16
+    dtype = getattr(torch, args.dtype or ("float32" if device == "cpu" else "float16"))
     if args.gpus > 1:
         model, others = parallel.load(args.model, device, dtype, args.gpus)
     else:

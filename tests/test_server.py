@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 import random
+import signal
 import subprocess
 import sys
 import threading
@@ -27,7 +28,7 @@ from flux.scheduler import Request, SchedulerConfig
 
 tokenizers = pytest.importorskip("tokenizers")
 transformers = pytest.importorskip("transformers")
-from flux import tools  # noqa: E402
+from flux import tools, web  # noqa: E402
 from flux.chat import Text, Until  # noqa: E402
 from flux.compiler import Compiler, compile_now  # noqa: E402
 from flux.constrain import MARKS, token_bytes  # noqa: E402
@@ -234,11 +235,65 @@ def test_disconnecting_frees_the_memory(server):
         {"prompt": "\ud800"},  # half a character
         {"prompt": "x", "stream": True, "answer_so_far": "\ud800"},
         {"prompt": "x", "response_format": "json_schema"},
+        {"prompt": "x", "stream": True, "stream_options": "include_usage"},
+        "[" * 200_000,
+        " " * (9 * 2**20),
     ],
 )
 def test_bad_requests_are_refused(server, body):
     status, reply = post(server, body)
     assert status == 400 and json.loads(reply)["error"]["message"]
+
+
+def test_the_answer_about_an_unknown_path_arrives_after_a_long_body(server):
+    for _ in range(5):  # an unread body resets the connection, sometimes before the answer is read
+        assert post(server, json.dumps({"input": "x" * 7_000_000}), "/v1/embeddings")[0] == 404
+
+
+LEAVING = """
+import time
+from flux import web
+web.NOTICE = 0.3
+class Handler(web.JsonHandler):
+    def do_GET(self):
+        self.reply(503 if self.server.leaving else 200, {})
+    def do_POST(self):
+        self.read_raw()
+        if self.server.refusing:
+            return self.fail(503, "leaving")
+        print("began", flush=True)
+        time.sleep(2)
+        self.reply(200, {"answer": "whole"})
+server = web.HttpServer(("127.0.0.1", 0), Handler)
+print(server.server_address[1], flush=True)
+server.serve_until_told()
+"""
+
+
+def test_a_server_that_is_leaving_still_says_so_until_its_last_answer_is_done():
+    source = f"import sys; sys.path.insert(0, {str(Path(web.__file__).parent.parent)!r})"
+    command = [sys.executable, "-c", source + LEAVING]
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    try:
+        port = int(process.stdout.readline())
+
+        def ask(method: str) -> tuple[int, str]:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            connection.request(method, "/", "{}")
+            response = connection.getresponse()
+            return response.status, response.read().decode()
+
+        with ThreadPoolExecutor(1) as pool:
+            slow = pool.submit(ask, "POST")
+            assert process.stdout.readline() == "began\n"
+            process.send_signal(signal.SIGTERM)
+            time.sleep(1)  # the notice is over
+            assert ask("GET")[0] == 503 and ask("POST")[0] == 503
+            assert slow.result() == (200, '{"answer": "whole"}')
+        assert process.wait(10) == 0
+    finally:
+        process.kill()
+        process.wait()
 
 
 def test_an_engine_failure_reaches_the_client(server):

@@ -146,8 +146,18 @@ def main() -> None:
     config, base = replace(TINY, vocab_size=VOCAB), folder / "base"
     hf_model(config).save_pretrained(base)
     write_snapshot(base)
-    options = ["--model", str(base), "--device", "cpu", "--kv-gb", "0.0006"]
-    options += ["--main-memory-gb", "0.0006", "--adapters-at-once", "2", "--adapters"]
+    # In float32 two tokens at the cut of top_p can be so close that rounding, which depends on the
+    # batch, decides which of them may be drawn. That happened to 3 of 14,551 answers.
+    options = ["--model", str(base), "--device", "cpu", "--dtype", "float64"]
+    options += [
+        "--kv-gb",
+        "0.0012",
+        "--main-memory-gb",
+        "0.0012",
+        "--adapters-at-once",
+        "2",
+        "--adapters",
+    ]
     for seed, name in enumerate(("poet", "judge", "clerk")):
         write_adapter(folder / name, config, seed, 4, strength=0.4)
         options.append(f"{name}={folder / name}")

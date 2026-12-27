@@ -1,8 +1,10 @@
 """Routing between several workers: the choice itself, in simulation, and over HTTP."""
 
 import asyncio
+import errno
 import http.client
 import json
+import socket
 import threading
 import time
 from collections import Counter
@@ -205,6 +207,10 @@ class FakeWorker:
                 match worker.mood:
                     case "fine":
                         self.reply(200, {"worker": worker.address})
+                    case "slow":
+                        worker.proceed.wait(20)
+                    case "large":
+                        self.reply(200, {"text": "x" * 20_000_000})
                     case "refuses":
                         self.fail(400, "no")
                     case "fails":
@@ -284,7 +290,13 @@ class Front:
         return response.status, response.read().decode(), response.headers["X-Flux-Worker"]
 
     def stop(self) -> None:
-        self.loop.call_soon_threadsafe(self.server.close)
+        async def end() -> None:
+            self.server.close()
+            for task in self.gateway.open:
+                task.cancel()
+            await asyncio.gather(*self.gateway.open, return_exceptions=True)
+
+        self.do(end())
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.fleet.close()
 
@@ -493,11 +505,154 @@ def test_what_a_frozen_worker_has_goes_to_another(front, workers):
     wait_for(lambda: busy(front) == 0)
 
 
+def test_whoever_would_wait_too_long_is_turned_away(front, workers):
+    front.fleet.router.most_each = 1
+    for worker in workers:
+        worker.mood = "streams"
+    opened = [front.open({"prompt": f"{i}" * 400, "stream": True}) for i in range(3)]
+    assert [w["unfinished"] for w in front.fleet.state()] == [1, 1, 1]
+    connection, response = front.open({"prompt": "0" * 400})  # although one of them has it cached
+    assert response.status == 429 and response.headers["Retry-After"] == "1"
+    assert "busy" in json.loads(response.read())["error"]["message"]
+    assert "flux_router_turned_away_total 1" in front.ask({}, "/metrics", "GET")[1]
+    workers[1].mood = "fine"
+    workers[1].proceed.set()
+    assert opened[1][1].read().startswith(b"data: 1")
+    wait_for(lambda: [w["unfinished"] for w in front.fleet.state()] == [1, 0, 1])
+    front.fleet.heard(1, True)  # its answer had no end, so it counted as down
+    assert front.ask({"prompt": "0" * 400})[2] == workers[1].address  # the only one with room
+    for worker in workers:
+        worker.healthy = False
+    front.fleet.check()
+    assert front.ask({"prompt": "x"})[0] == 503  # nobody is there, which is not the same
+
+
+def test_an_answer_that_has_begun_is_never_turned_away(front, workers):
+    front.fleet.router.most_each = 1
+    workers[0].mood, workers[0].name = "freezes", "a"
+    workers[1].mood = workers[2].mood = "streams"
+    begun = front.open({"prompt": "x", "stream": True})[1]
+    others = [front.open({"prompt": "y" * 400, "stream": True}) for _ in range(2)]
+    assert [w["unfinished"] for w in front.fleet.state()] == [1, 1, 1]
+    workers[1].mood = workers[2].mood = "writes"
+    for _ in range(SILENT):
+        front.fleet.heard(0, None)
+    assert words_of(begun.read().decode()) == ["hello", "a1", "a2", "w3", "w4", "[DONE]"]
+    assert len(others) == 2 and front.fleet.turned_away == 0
+    workers[0].proceed.set()
+
+
 def test_bad_requests_never_reach_a_worker(front, workers):
     connection = http.client.HTTPConnection(*front.address, timeout=20)
     connection.request("POST", "/v1/completions", "{")
     assert connection.getresponse().status == 400
     assert not any(worker.seen for worker in workers)
+
+
+def test_a_worker_stops_for_a_client_that_left_before_the_answer_began(front, workers):
+    front.gateway.patience = 1000
+    workers[0].mood = "slow"
+    connection = http.client.HTTPConnection(*front.address, timeout=20)
+    connection.request("POST", "/v1/completions", json.dumps({"prompt": "0" * 400}))
+    wait_for(lambda: front.fleet.state()[0]["unfinished"] == 1)
+    connection.close()
+    wait_for(lambda: front.fleet.state()[0]["unfinished"] == 0)
+    assert not front.gateway.to_workers[0] and front.fleet.failed == [0, 0, 0]
+    workers[0].proceed.set()
+
+
+def test_a_client_that_does_not_read_is_given_up(front, workers):
+    front.gateway.patience = 0.5
+    workers[0].mood = "large"
+    connection = socket.socket()
+    connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    connection.connect(front.address)
+    connection.sendall(b"POST /v1/completions HTTP/1.1\r\nContent-Length: 15\r\n\r\n")
+    connection.sendall(b'{"prompt": "0"}')
+    wait_for(lambda: workers[0].seen)
+    wait_for(lambda: not front.gateway.open)
+    connection.close()
+
+
+def test_running_out_of_files_is_not_the_fault_of_the_workers(front, workers, monkeypatch):
+    def full(*_: object, **__: object) -> None:
+        raise OSError(errno.EMFILE, "too many open files")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(http.client.HTTPConnection, "connect", full)
+        for _ in range(SILENT):
+            front.fleet.check()
+    monkeypatch.setattr(asyncio, "open_connection", full)
+    status, _ = front.do(raw_request(front.address, b'{"prompt": "0"}'))
+    assert status == 503 and front.fleet.failed == [0, 0, 0]
+    assert all(worker["up"] for worker in front.fleet.state())
+
+
+def test_too_many_connections_are_refused(front, workers):
+    front.gateway.most_open = 2
+    idle = [socket.create_connection(front.address) for _ in range(2)]
+    wait_for(lambda: len(front.gateway.open) == 2)
+    assert front.ask({"prompt": "0"})[0] == 503
+    for connection in idle:
+        connection.close()
+    wait_for(lambda: not front.gateway.open)
+    assert front.ask({"prompt": "0"})[0] == 200
+
+
+async def raw_request(address: tuple[str, int], body: bytes) -> tuple[int, bytes]:
+    """Without `asyncio.open_connection`, which a test may have replaced."""
+    loop = asyncio.get_running_loop()
+    with socket.socket() as connection:
+        connection.setblocking(False)
+        await loop.sock_connect(connection, address)
+        head = b"POST /v1/completions HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % len(body)
+        await loop.sock_sendall(connection, head + body)
+        reply = b""
+        while data := await loop.sock_recv(connection, 65_536):
+            reply += data
+    return int(reply.split()[1]), reply.partition(b"\r\n\r\n")[2]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b" " * (9 * 2**20), b"[" * 200_000, '{"prompt": "0"}'.encode("utf-16")],
+    ids=["too long", "too deep", "not UTF-8"],
+)
+def test_bodies_nobody_can_use_get_an_answer(front, workers, body):
+    status, reply = front.do(raw_request(front.address, body))
+    assert status == 400 and b"body" in reply
+    assert not any(worker.seen for worker in workers)
+
+
+def test_a_long_prompt_is_passed_on_without_growing(front, workers):
+    workers[0].mood = "writes"
+    prompt = "\u4f60" * 2_000_000  # three bytes each, and six if they are escaped
+    body = json.dumps({"prompt": prompt, "stream": True}, ensure_ascii=False).encode()
+    status, reply = front.do(raw_request(front.address, body))
+    assert status == 200 and reply.endswith(b"[DONE]\n\n")
+    assert workers[0].seen == [{"prompt": prompt, "stream": True, "answer_so_far": []}]
+
+
+def test_a_worker_may_have_an_address_of_the_newer_kind():
+    class Server(HttpServer):
+        address_family = socket.AF_INET6
+
+    class Handler(JsonHandler):
+        def do_GET(self) -> None:
+            self.reply(200, {})
+
+        def do_POST(self) -> None:
+            self.reply(200, {"got": self.parse(self.read_raw())})
+
+    server = Server(("::1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    front = Front([f"[::1]:{server.server_address[1]}"], check_every=1000)
+    try:
+        assert front.ask({"prompt": "0"})[:2] == (200, '{"got": {"prompt": "0"}}')
+    finally:
+        front.stop()
+        server.shutdown()
+        server.server_close()
 
 
 def test_health_and_models_through_the_router(front, workers):
