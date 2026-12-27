@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 562" width="760" height="562" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Reading the KV cache in place, against copying it first">
+<rect width="760" height="562" fill="#ffffff"/>
+<text x="16.0" y="28.0" fill="#191919" font-size="16" font-weight="600">Reading the KV cache in place, against copying it first</text>
+<text x="16.0" y="48.0" fill="#666666" font-size="12" >Attention on a Tesla T4, for batches of requests × tokens of the longest history</text>
+<rect x="16.0" y="62" width="10" height="10" rx="2" fill="#f47230"/>
+<text x="32.0" y="71.0" fill="#191919" font-size="12" >Copying the blocks, then PyTorch</text>
+<rect x="276.0" y="62" width="10" height="10" rx="2" fill="#257de0"/>
+<text x="292.0" y="71.0" fill="#191919" font-size="12" >flux's CUDA kernel</text>
+<line x1="128.0" y1="92.0" x2="128.0" y2="510.0" stroke="#c2c2c2" stroke-width="1"/>
+<text x="128.0" y="528.0" fill="#666666" font-size="12" text-anchor="middle">0</text>
+<line x1="243.2" y1="92.0" x2="243.2" y2="510.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="243.2" y="528.0" fill="#666666" font-size="12" text-anchor="middle">200</text>
+<line x1="358.4" y1="92.0" x2="358.4" y2="510.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="358.4" y="528.0" fill="#666666" font-size="12" text-anchor="middle">400</text>
+<line x1="473.6" y1="92.0" x2="473.6" y2="510.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="473.6" y="528.0" fill="#666666" font-size="12" text-anchor="middle">600</text>
+<line x1="588.8" y1="92.0" x2="588.8" y2="510.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="588.8" y="528.0" fill="#666666" font-size="12" text-anchor="middle">800</text>
+<line x1="704.0" y1="92.0" x2="704.0" y2="510.0" stroke="#e7e7e7" stroke-width="1"/>
+<text x="704.0" y="528.0" fill="#666666" font-size="12" text-anchor="middle">1,000</text>
+<text x="128.0" y="548.0" fill="#666666" font-size="12" >Microseconds for one layer</text>
+<text x="118.0" y="115.0" fill="#191919" font-size="12" text-anchor="end">1 × 256</text>
+<path d="M128.0 97.0h92.7a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-92.7z" fill="#f47230"/>
+<text x="230.7" y="107.5" fill="#666666" font-size="11" >168</text>
+<path d="M128.0 112.0h19.3a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-19.3z" fill="#257de0"/>
+<text x="157.3" y="122.5" fill="#666666" font-size="11" >40</text>
+<text x="118.0" y="153.0" fill="#191919" font-size="12" text-anchor="end">1 × 1,024</text>
+<path d="M128.0 135.0h113.9a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-113.9z" fill="#f47230"/>
+<text x="251.9" y="145.5" fill="#666666" font-size="11" >205</text>
+<path d="M128.0 150.0h26.3a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-26.3z" fill="#257de0"/>
+<text x="164.3" y="160.5" fill="#666666" font-size="11" >53</text>
+<text x="118.0" y="191.0" fill="#191919" font-size="12" text-anchor="end">1 × 2,048</text>
+<path d="M128.0 173.0h159.5a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-159.5z" fill="#f47230"/>
+<text x="297.5" y="183.5" fill="#666666" font-size="11" >284</text>
+<path d="M128.0 188.0h24.5a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-24.5z" fill="#257de0"/>
+<text x="162.5" y="198.5" fill="#666666" font-size="11" >50</text>
+<text x="118.0" y="229.0" fill="#191919" font-size="12" text-anchor="end">4 × 256</text>
+<path d="M128.0 211.0h100.4a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-100.4z" fill="#f47230"/>
+<text x="238.4" y="221.5" fill="#666666" font-size="11" >181</text>
+<path d="M128.0 226.0h20.8a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-20.8z" fill="#257de0"/>
+<text x="158.8" y="236.5" fill="#666666" font-size="11" >43</text>
+<text x="118.0" y="267.0" fill="#191919" font-size="12" text-anchor="end">4 × 1,024</text>
+<path d="M128.0 249.0h118.1a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-118.1z" fill="#f47230"/>
+<text x="256.1" y="259.5" fill="#666666" font-size="11" >212</text>
+<path d="M128.0 264.0h25.3a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-25.3z" fill="#257de0"/>
+<text x="163.3" y="274.5" fill="#666666" font-size="11" >51</text>
+<text x="118.0" y="305.0" fill="#191919" font-size="12" text-anchor="end">4 × 2,048</text>
+<path d="M128.0 287.0h204.2a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-204.2z" fill="#f47230"/>
+<text x="342.2" y="297.5" fill="#666666" font-size="11" >361</text>
+<path d="M128.0 302.0h39.5a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-39.5z" fill="#257de0"/>
+<text x="177.5" y="312.5" fill="#666666" font-size="11" >75</text>
+<text x="118.0" y="343.0" fill="#191919" font-size="12" text-anchor="end">16 × 256</text>
+<path d="M128.0 325.0h96.8a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-96.8z" fill="#f47230"/>
+<text x="234.8" y="335.5" fill="#666666" font-size="11" >175</text>
+<path d="M128.0 340.0h19.6a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-19.6z" fill="#257de0"/>
+<text x="157.6" y="350.5" fill="#666666" font-size="11" >41</text>
+<text x="118.0" y="381.0" fill="#191919" font-size="12" text-anchor="end">16 × 1,024</text>
+<path d="M128.0 363.0h181.6a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-181.6z" fill="#f47230"/>
+<text x="319.6" y="373.5" fill="#666666" font-size="11" >322</text>
+<path d="M128.0 378.0h50.8a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-50.8z" fill="#257de0"/>
+<text x="188.8" y="388.5" fill="#666666" font-size="11" >95</text>
+<text x="118.0" y="419.0" fill="#191919" font-size="12" text-anchor="end">16 × 2,048</text>
+<path d="M128.0 401.0h333.2a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-333.2z" fill="#f47230"/>
+<text x="471.2" y="411.5" fill="#666666" font-size="11" >585</text>
+<path d="M128.0 416.0h81.1a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-81.1z" fill="#257de0"/>
+<text x="219.1" y="426.5" fill="#666666" font-size="11" >148</text>
+<text x="118.0" y="457.0" fill="#191919" font-size="12" text-anchor="end">64 × 256</text>
+<path d="M128.0 439.0h149.4a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-149.4z" fill="#f47230"/>
+<text x="287.4" y="449.5" fill="#666666" font-size="11" >266</text>
+<path d="M128.0 454.0h34.9a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-34.9z" fill="#257de0"/>
+<text x="172.9" y="464.5" fill="#666666" font-size="11" >68</text>
+<text x="118.0" y="495.0" fill="#191919" font-size="12" text-anchor="end">64 × 1,024</text>
+<path d="M128.0 477.0h511.9a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-511.9z" fill="#f47230"/>
+<text x="649.9" y="487.5" fill="#666666" font-size="11" >896</text>
+<path d="M128.0 492.0h112.8a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-112.8z" fill="#257de0"/>
+<text x="250.8" y="502.5" fill="#666666" font-size="11" >203</text>
+</svg>

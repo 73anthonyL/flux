@@ -93,6 +93,11 @@ history once, with a softmax that is computed on the way. The first version was 
 for a single long request, because it used 2 of the T4's 40 processors. Splitting long histories
 made that case five times faster.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/attention_dark.svg">
+  <img alt="Bars for 11 batch shapes. The kernel takes 40 to 203 microseconds per layer, copying takes 168 to 896." src="docs/images/attention_light.svg">
+</picture>
+
 **[Guessing ahead](docs/guessing.md).** Text that repeats itself is guessed from the prompt, and one
 step checks up to 8 tokens. It makes code edits 3.8 times faster for one user and does nothing for
 chat.
@@ -140,7 +145,7 @@ curl http://127.0.0.1:8000/v1/chat/completions -d '{"stream": true,
 `/metrics` has counters and latency histograms for Prometheus.
 
 The API follows OpenAI's chat and text completions, with streaming, `temperature`, `top_p`, `seed`,
-`response_format`, `tools` and `tool_choice`. As in vLLM, `structured_outputs` can limit an answer
+`stop`, `logprobs`, `response_format`, `tools` and `tool_choice`. As in vLLM, `structured_outputs` can limit an answer
 to a list of texts. Clients that arrive while others are running join the next step, and a client
 that disconnects gives its memory back. The random numbers of a request depend only on its `seed`
 and the position. In float16 the rounding still depends on who else is being served, and that is

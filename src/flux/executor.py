@@ -19,7 +19,7 @@ from .invariant import Invariant
 from .kv_cache import KVCache
 from .model import Batch, Model
 from .paged_attention import DecodeAttention
-from .scheduler import PENDING, Chunk, Request
+from .scheduler import PENDING, Chunk, Likely, Request
 from .worker import NOTHING, Copies, Layout, Worker, upload
 
 if TYPE_CHECKING:
@@ -319,21 +319,48 @@ class TorchExecutor(Executor):
         if not sampling:
             reached = self._mark()
             return lambda: reached() or {}
-        logits = constrain(logits, sampling)
+        free, logits = logits, constrain(logits, sampling)
         histories = [(c.request, n) for c in sampling for n in rows(c)]
         choose_ = choose_invariantly if self.worker.invariant else choose
         chosen = choose_(logits, [r for r, _ in histories], [n for _, n in histories]).int()
         self._chosen = chosen
         self._latest = {request.id: i for i, (request, _) in enumerate(histories)}
         on_host = chosen.to("cpu", non_blocking=True)
+        report = self._logprobs(free, chosen, histories)
         reached = self._mark()
 
         def wait() -> dict[int, list[int]]:
             reached()
+            report()
             following = iter(on_host.tolist())
             return {c.request.id: list(islice(following, len(rows(c)))) for c in sampling}
 
         return wait
+
+    def _logprobs(
+        self, logits: torch.Tensor, chosen: torch.Tensor, histories: list[tuple[Request, int]]
+    ) -> Callable[[], None]:
+        """Work out the logarithms of the probabilities for those who asked. Calling the result
+        after the step has ended hands them over."""
+        asked = [(i, r, n) for i, (r, n) in enumerate(histories) if r.alternatives is not None]
+        if not asked:
+            return lambda: None
+        where = self._upload([i for i, _, _ in asked])
+        logits, chosen = logits[where].float(), chosen[where].long()
+        # Row by row if the rounding may not depend on their number.
+        parts = logits.split(1) if self.worker.invariant else [logits]
+        logprobs = torch.cat([part.log_softmax(-1) for part in parts])
+        own = logprobs.gather(-1, chosen[:, None])[:, 0]
+        values, tokens = logprobs.topk(max(1, *(r.alternatives for _, r, _ in asked)))
+        results = [x.to("cpu", non_blocking=True) for x in (own, values, tokens)]
+
+        def report() -> None:
+            rows = zip(asked, *(x.tolist() for x in results), strict=True)
+            for (_, request, position), logprob, values, tokens in rows:
+                top = zip(tokens, values, strict=True)
+                request.likely[position] = Likely(logprob, [*islice(top, request.alternatives)])
+
+        return report
 
     def _mark(self) -> Callable[[], None]:
         """Mark this point in the device's queue. Calling the result waits until it gets there."""

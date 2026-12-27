@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 
 from jinja2 import TemplateError
@@ -17,6 +18,7 @@ from tokenizers import Tokenizer
 from tokenizers.decoders import DecodeStream
 
 from . import tools
+from .constrain import token_bytes
 from .web import BadRequest
 
 ROLES = ("system", "user", "assistant", "tool")
@@ -39,6 +41,53 @@ def compiled(source: str):
     env.globals["raise_exception"] = refuse
     env.globals["strftime_now"] = lambda form: datetime.now().strftime(form)
     return env.from_string(source)
+
+
+FILES = (
+    "config.json",
+    "generation_config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "chat_template.jinja",
+)
+"""What `Text.load` may read from the snapshot of a model."""
+
+
+class Until:
+    """Passes the pieces of a text on up to the first of the texts `ends`, which is left out. What
+    could be the beginning of one is held back. The rest of the pieces is not read."""
+
+    def __init__(self, pieces: Iterable[str | list], ends: Sequence[str]) -> None:
+        self.pieces, self.ends, self.reached = pieces, ends, False
+
+    def __iter__(self) -> Iterator[str | list]:
+        held = ""
+        for piece in self.pieces:
+            if isinstance(piece, list):  # calls, which come last
+                if held:
+                    yield held
+                yield piece
+                return
+            held += piece
+            found = [(at + len(end), at) for end in self.ends if (at := held.find(end)) >= 0]
+            # The one that is complete first, so that it does not matter how the text is cut.
+            keep = min(found)[1] if found else self._certain(held)
+            if keep:
+                yield held[:keep]
+            if found:
+                self.reached = True
+                return
+            held = held[keep:]
+        if held:
+            yield held
+
+    def _certain(self, text: str) -> int:
+        """The length of the text without what could be the beginning of an end."""
+        longest = max(map(len, self.ends), default=1) - 1
+        for at in range(max(0, len(text) - longest), len(text)):
+            if any(end.startswith(text[at:]) for end in self.ends):
+                return at
+        return len(text)
 
 
 class Text:
@@ -146,6 +195,14 @@ class Text:
         if not isinstance(text, str) or not text:
             raise BadRequest("the prompt must be a non-empty string")
         return self.tokenizer.encode(text, add_special_tokens=begin).ids
+
+    @cached_property
+    def token_bytes(self) -> list[bytes]:
+        """What each token stands for, which need not be a whole character."""
+        table = [data or b"" for data in token_bytes(self.tokenizer, self.vocab_size)]
+        for i, token in self.tokenizer.get_added_tokens_decoder().items():
+            table[i] = token.content.encode()
+        return table
 
     def pieces(self, tokens: Iterable[int]) -> Iterator[str]:
         """Printable text as soon as it is complete. A character can span several tokens."""

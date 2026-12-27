@@ -28,6 +28,7 @@ def main() -> None:
     lines = (
         zlib.decompressobj(wbits=31).decompress(data).split(b"\n")[:-1]
     )  # the last one is cut off
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("\n\n".join(json.loads(line)["text"] for line in lines))
 
 

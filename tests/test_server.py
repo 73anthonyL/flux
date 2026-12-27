@@ -1,8 +1,10 @@
 """The HTTP server, over real sockets, with a tiny random model and a byte-level tokenizer."""
 
 import http.client
+import itertools
 import json
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -26,7 +28,7 @@ from flux.scheduler import Request, SchedulerConfig
 tokenizers = pytest.importorskip("tokenizers")
 transformers = pytest.importorskip("transformers")
 from flux import tools  # noqa: E402
-from flux.chat import Text  # noqa: E402
+from flux.chat import Text, Until  # noqa: E402
 from flux.compiler import Compiler, compile_now  # noqa: E402
 from flux.constrain import MARKS, token_bytes  # noqa: E402
 from flux.grammar import Grammar  # noqa: E402
@@ -120,10 +122,14 @@ def post(server, body, path="/v1/completions") -> tuple[int, str]:
     return response.status, response.read().decode()
 
 
-def streamed(body: str) -> list[dict]:
+def events_of(body: str) -> list[dict]:
     events = [line.removeprefix("data: ") for line in body.split("\n\n") if line]
     assert events[-1] == "[DONE]"
-    return [json.loads(e)["choices"][0] for e in events[:-1]]
+    return [json.loads(e) for e in events[:-1]]
+
+
+def streamed(body: str) -> list[dict]:
+    return [event["choices"][0] for event in events_of(body)]
 
 
 def wait_until_idle(serving: Serving) -> None:
@@ -216,6 +222,12 @@ def test_disconnecting_frees_the_memory(server):
         {"prompt": "x", "temperature": -1},
         {"prompt": "x", "top_p": "high"},
         {"prompt": "x", "n": 2},
+        {"prompt": "x", "echo": True},
+        {"prompt": "x", "stop": 5},
+        {"prompt": "x", "stop": ["end", ""]},
+        {"prompt": "x", "stop": ["x"] * 17},
+        {"prompt": "x", "logprobs": 21},
+        {"prompt": "x", "logprobs": True},  # that is how a chat says it
         {"prompt": "\ud800"},  # half a character
         {"prompt": "x", "stream": True, "answer_so_far": "\ud800"},
         {"prompt": "x", "response_format": "json_schema"},
@@ -655,6 +667,113 @@ def test_any_part_of_an_answer_can_be_given(server, ending):
     # Only the first of these gave a client its first token.
     name = "time_to_first_token_seconds_count"
     assert after[name] - before[name] == 1
+
+
+def test_text_ends_before_the_first_end_however_it_is_cut():
+    rng = random.Random(0)
+    for _ in range(3000):
+        whole = "".join(rng.choices("ab<", k=rng.randrange(1, 14)))
+        ends = ["".join(rng.choices("ab<", k=rng.randrange(1, 5))) for _ in range(rng.randrange(4))]
+        # Letter by letter, the first moment at which the text ends in one of them.
+        expected, reached = whole, False
+        for n in range(1, len(whole) + 1):
+            if found := [end for end in ends if whole[:n].endswith(end)]:
+                expected, reached = whole[: n - max(map(len, found))], True
+                break
+        cuts = sorted(rng.choices(range(len(whole) + 1), k=rng.randrange(6)))
+        cuts = [0, *cuts, len(whole)]
+        pieces = iter([whole[a:b] for a, b in itertools.pairwise(cuts)])
+        text, so_far = Until(pieces, ends), ""
+        for piece in text:
+            assert piece
+            so_far += piece
+            assert expected.startswith(so_far)
+        assert (so_far, text.reached) == (expected, reached)
+
+
+def test_text_is_only_held_back_while_it_could_be_an_end():
+    read = []
+
+    def pieces():
+        for piece in ("one\n", "\r", "two", "\n", "\nthree", "four", ["a call"]):
+            read.append(piece)
+            yield piece
+
+    text = iter(Until(pieces(), ["\n\n", "never"]))
+    assert [next(text), next(text), read[-1]] == ["one", "\n\r", "\r"]
+    assert [*text] == ["two"] and read[-1] == "\nthree"
+    assert [*Until(["n", ["a call"], "after"], ["never"])] == ["n", ["a call"]]
+
+
+@pytest.mark.parametrize("path", ["/v1/completions", "/v1/chat/completions"])
+def test_an_answer_ends_at_a_text(server, path):
+    body = {"prompt": "a story", "max_tokens": 60, "ignore_eos": True, "temperature": 1.2}
+    body |= {"messages": [{"role": "user", "content": "a story"}], "seed": 4}
+
+    def ask(**more) -> tuple[str, str, int]:
+        reply = json.loads(post(server, body | more, path)[1])
+        choice = reply["choices"][0]
+        text = choice["message"]["content"] if "message" in choice else choice["text"]
+        return text, choice["finish_reason"], reply["usage"]["completion_tokens"]
+
+    whole, reason, made = ask()
+    assert reason == "length" and made == 60
+    end = whole[20:23]
+    assert end.isprintable() and len(end) == 3
+    text, reason, made = ask(stop=end)
+    assert text == whole[: whole.index(end)] and reason == "stop" and made < 60
+    assert ask(stop=["never", end]) == (text, reason, made)
+    assert ask(stop=[]) == ask(stop=None) == ask(stop="never") == (whole, "length", 60)
+    wait_until_idle(server.serving)  # although nobody read the answer to its end
+    options = {"stream": True, "stop": end, "stream_options": {"include_usage": True}}
+    events = events_of(post(server, body | options, path)[1])
+    parts = [e["choices"][0] for e in events[:-1]]
+    said = "".join(p.get("text") or p.get("delta", {}).get("content") or "" for p in parts)
+    assert said == text and parts[-1]["finish_reason"] == "stop"
+    assert events[-1]["choices"] == [] and events[-1]["usage"]["completion_tokens"] == made
+
+
+def test_logprobs_are_those_of_the_model(server):
+    body = {"prompt": "a story", "max_tokens": 30, "ignore_eos": True, "temperature": 1.5}
+    body |= {"seed": 1, "top_p": 0.9}
+    plain = json.loads(post(server, body)[1])
+    assert "logprobs" not in plain["choices"][0]
+    reply = json.loads(post(server, body | {"logprobs": 3})[1])
+    assert reply["choices"][0]["text"] == plain["choices"][0]["text"]
+    found = reply["choices"][0]["logprobs"]
+    reported = post(server, body | {"stream": True, "answer_so_far": []})[1]
+    reports = [json.loads(x[2:]) for x in reported.splitlines() if x.startswith(": ")]
+    output = [token for report in reports for token in report]
+    prompt = server.text.prompt("a story")
+    tokens = [*prompt, *output]
+    with torch.inference_mode():
+        logits = hf_model(replace(TINY, vocab_size=VOCAB))(torch.tensor([tokens])).logits[0]
+    expected = logits.log_softmax(-1)[len(prompt) - 1 : -1]
+    own = expected.gather(-1, torch.tensor(output)[:, None])[:, 0]
+    assert found["token_logprobs"] == pytest.approx(own.tolist(), abs=1e-4)
+    top = expected.topk(3)
+    for row, values in zip(found["top_logprobs"], top.values, strict=True):
+        assert [*row.values()] == pytest.approx(values.tolist(), abs=1e-4)
+    # The same for a chat, whole and in events.
+    chat = {"messages": [{"role": "user", "content": "x"}], "max_tokens": 30, "ignore_eos": True}
+    chat |= {"logprobs": True, "top_logprobs": 2, "temperature": 1.0, "seed": 3}
+    path = "/v1/chat/completions"
+    whole = json.loads(post(server, chat, path)[1])["choices"][0]["logprobs"]["content"]
+    assert len(whole) == 30 and all(len(e["top_logprobs"]) == 2 for e in whole)
+    assert all(e["logprob"] <= e["top_logprobs"][0]["logprob"] <= 0 for e in whole)
+    names = [e["token"] for e in whole]
+    assert any(name.startswith("bytes:\\x") for name in names)  # half a character
+    special = {t.content for t in server.text.tokenizer.get_added_tokens_decoder().values()}
+    data = b"".join(bytes(e["bytes"]) for e in whole if e["token"] not in special)
+    said = json.loads(post(server, chat, path)[1])["choices"][0]["message"]["content"]
+    assert said and data.decode(errors="replace").startswith(said)
+    events = streamed(post(server, chat | {"stream": True}, path)[1])
+    assert "logprobs" not in events[0]
+    pieces = [entry for e in events[1:] for entry in e["logprobs"]["content"]]
+    for a, b in zip(pieces, whole, strict=True):
+        assert a["token"] == b["token"] and a["logprob"] == pytest.approx(b["logprob"], abs=1e-4)
+    none = json.loads(post(server, chat | {"top_logprobs": 0}, path)[1])["choices"][0]["logprobs"]
+    assert all(e["top_logprobs"] == [] for e in none["content"])
 
 
 def test_a_value_on_a_bound_belongs_to_that_bucket():

@@ -23,6 +23,7 @@ from pathlib import Path
 import torch
 from torch import Tensor
 
+from .chat import FILES
 from .config import ModelConfig
 from .model import Batch, KVPool, Model, PromptChunk, rope, rope_speeds
 from .paged_attention import GatherAttention
@@ -182,7 +183,7 @@ def save(weights: dict[str, Tensor | FourBit], source: Path, out: Path) -> None:
         else:
             flat[name] = w.half()
     save_file({n: w.contiguous().cpu().clone() for n, w in flat.items()}, out / "model.safetensors")
-    for file in ("config.json", "tokenizer.json", "tokenizer_config.json"):
+    for file in FILES:
         if (source / file).exists():
             shutil.copy(source / file, out / file)
 
@@ -191,7 +192,7 @@ def main() -> None:
     from tokenizers import Tokenizer
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", type=Path, required=True, help="a Qwen2.5 snapshot directory")
+    parser.add_argument("--model", type=Path, required=True, help="the snapshot directory")
     parser.add_argument("--text", type=Path, required=True, help="like what the model will read")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", default="cuda")

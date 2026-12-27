@@ -36,6 +36,11 @@ A decode step for 16 requests on an M1, with adapters of rank 16 that change eve
 | 8 | 77 ms | 292 ms | 3.8x |
 | 16 | 86 ms | 569 ms | 6.6x |
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/adapters_dark.svg">
+  <img alt="Two lines from 1 to 16 versions. One after the other rises from 59 to 569 ms, one batch from 73 to 86 ms." src="images/adapters_light.svg">
+</picture>
+
 The last row is the point: sixteen customers with sixteen models get 6.6 times the speed. With a
 single version, building it into the weights would be better, since the change costs 14 ms per
 step.

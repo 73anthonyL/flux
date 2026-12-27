@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from .kv_cache import KVCache
 from .speculation import guess
@@ -42,6 +42,14 @@ class Policy(StrEnum):
     """Decodes always run. Prompts are cut into chunks that fill the rest of the budget."""
 
 
+class Likely(NamedTuple):
+    """What the model thought of the token that was chosen, before temperature and rules."""
+
+    logprob: float
+    top: list[tuple[int, float]]
+    """The likeliest tokens and the logarithms of their probabilities."""
+
+
 @dataclass(eq=False)
 class Request:
     id: int
@@ -59,6 +67,8 @@ class Request:
     """The fine-tuned version of the model that should answer, see adapters.py."""
     begun: tuple[int, ...] = ()
     """The beginning of the output, if another server wrote it before it failed."""
+    alternatives: int | None = None
+    """How many of the likeliest tokens to report for each place. None reports nothing at all."""
 
     tokens: list[int] = field(init=False)
     num_computed: int = field(default=0, init=False)
@@ -71,6 +81,9 @@ class Request:
     """KV entries thrown away by the last preemption."""
     guessed_tokens: int = field(default=0, init=False)
     accepted_tokens: int = field(default=0, init=False)
+    likely: dict[int, Likely] = field(default_factory=dict, init=False, repr=False)
+    """By the position in `tokens`, if `alternatives` is set. It may hold more than the output, for
+    guesses that turned out wrong."""
     seen: dict[tuple[int, ...], int] = field(default_factory=dict, init=False, repr=False)
     indexed: int = field(default=0, init=False)
     """These two belong to `speculation.guess`."""

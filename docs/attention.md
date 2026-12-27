@@ -38,6 +38,11 @@ starts several memory loads before it waits for the first. One layer of attentio
 | 16 x 2048 | 585 us | 261 us | 148 us |
 | 64 x 1024 | 896 us | 269 us | 203 us |
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/attention_dark.svg">
+  <img alt="Bars for 11 batch shapes. The kernel takes 40 to 203 microseconds per layer, copying takes 168 to 896." src="images/attention_light.svg">
+</picture>
+
 "First kernel" comes from an earlier run than the other two columns. The kernel is now 3.4 to 5.7
 times faster than copying on all 11 shapes measured, and a whole decode step is 1.20 to 1.59
 times faster. Its settings are the best of 30 that [`tune_cuda.py`](../bench/tune_cuda.py) compared.

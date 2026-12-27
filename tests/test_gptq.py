@@ -4,10 +4,11 @@ from dataclasses import replace
 
 import pytest
 import torch
-from test_model import engine, hf_model, prompts
+from test_model import LLAMA3, QWEN3, engine, hf_model, prompts
 from test_quantized import EVEN, matrix, save
 
 from flux import gptq
+from flux.chat import FILES
 from flux.gptq import compensate, round_model, text_batch
 from flux.model import KVPool, Model
 from flux.paged_attention import GatherAttention
@@ -80,17 +81,30 @@ def test_every_matrix_sees_the_inputs_that_it_has_in_the_model(tmp_path, monkeyp
     assert torch.allclose(seen[0], sum(x.T @ x for x in first), rtol=1e-3, atol=1e-2)
 
 
-@pytest.mark.parametrize("tied", [True, False])
-def test_a_rounded_model_can_be_saved_and_loaded(tmp_path, tied):
-    config = replace(EVEN, tie_word_embeddings=tied)
+KINDS = {
+    "Qwen2.5": EVEN,
+    "Qwen2.5 with an output matrix": replace(EVEN, tie_word_embeddings=False),
+    "Qwen3": replace(QWEN3, hidden_size=96, intermediate_size=160, own_head_dim=32),
+    "Llama 3": replace(LLAMA3, hidden_size=96, intermediate_size=160),
+}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_rounded_model_can_be_saved_and_loaded(tmp_path, kind):
+    config = KINDS[kind]
     source, out = tmp_path / "source", tmp_path / "out"
     source.mkdir()
     save(source, hf_model(config))
+    others = [name for name in FILES if name != "config.json"]
+    for name in others:
+        (source / name).write_text(name)
     texts = torch.randint(97, (6, 40), generator=torch.Generator().manual_seed(2))
     weights = round_model(source, texts, "cpu", say=lambda _: None)
     gptq.save(weights, source, out)
+    assert [(out / name).read_text() for name in others] == others
     model = Model.load(out, "cpu", torch.float16)
     whole = Model.load(source, "cpu", torch.float16)
+    assert model.config == whole.config == config
     assert model.w.keys() == whole.w.keys()
     for name, w in whole.w.items():
         rounded = model.w[name]

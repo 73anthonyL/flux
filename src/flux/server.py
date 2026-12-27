@@ -25,7 +25,7 @@ import torch
 
 from . import parallel, tools
 from .adapters import Adapter, Bank
-from .chat import Text
+from .chat import Text, Until
 from .compiler import Compiler, compile_now
 from .constrain import Guide, Rules, Vocabulary, token_bytes
 from .engine import Engine
@@ -48,6 +48,7 @@ class Stream:
         self.events: queue.SimpleQueue[int | Exception | None] = queue.SimpleQueue()
         self.sent = len(request.begun)
         self.taken: list[int] = []  # by the iterator below, since somebody last looked
+        self.read = 0  # tokens that the iterator has given out
 
     def replay(self) -> None:
         for token in self.request.begun:
@@ -58,6 +59,7 @@ class Stream:
             if isinstance(event, Exception):
                 raise event
             self.taken.append(event)
+            self.read += 1
             yield event
 
 
@@ -221,7 +223,7 @@ class Formats:
         return Guide(rules, prompt_tokens, trigger)
 
 
-UNSUPPORTED = {"n": 1, "stop": None, "logprobs": None}
+UNSUPPORTED = {"n": 1, "echo": None}
 
 
 def make_handler(
@@ -265,6 +267,10 @@ def make_handler(
                 if not isinstance(limit, int) or limit < 1:
                     raise BadRequest("max_tokens must be a positive integer")
                 options = self.sampling(body) | {"adapter": self.wanted_adapter(body)}
+                options["alternatives"] = self.wanted_logprobs(body, chat)
+                if usable and options["alternatives"] is not None:
+                    raise BadRequest("logprobs cannot be used with tools")
+                ends = self.wanted_ends(body)
                 if body.get("answer_so_far"):
                     options["begun"] = tuple(text.known(body["answer_so_far"]))
                 choice = formats.choice(body.get("structured_outputs"), len(prompt))
@@ -294,9 +300,10 @@ def make_handler(
                 # Wait for the first piece before answering, so that errors get a proper status.
                 first = next(pieces, "")
                 pieces = itertools.chain([first], pieces)
-                pieces = tools.separate(pieces) if usable else pieces
+                pieces = Until(tools.separate(pieces) if usable else pieces, ends)
                 if body.get("stream"):
-                    self.send_events(chat, stream, pieces, "answer_so_far" in body)
+                    usage = (body.get("stream_options") or {}).get("include_usage")
+                    self.send_events(chat, stream, pieces, "answer_so_far" in body, bool(usage))
                 else:
                     self.send_whole(chat, stream, pieces)
             except ConnectionError:
@@ -315,6 +322,30 @@ def make_handler(
             if name not in adapters:
                 raise BadRequest(f"there is no model called {name}")
             return name
+
+        def wanted_logprobs(self, body: dict, chat: bool) -> int | None:
+            """How many alternatives to report. Chats say with `logprobs` whether they want any and
+            with `top_logprobs` how many, and the older kind says how many with `logprobs`."""
+            wanted, name = body.get("logprobs"), "top_logprobs" if chat else "logprobs"
+            if wanted is None or wanted is False:
+                return None
+            if chat and wanted is not True:
+                raise BadRequest("logprobs must be true or false")
+            count = body.get(name) or 0
+            if type(count) is not int or not 0 <= count <= 20:
+                raise BadRequest(f"{name} must be a number from 0 to 20")
+            return count
+
+        def wanted_ends(self, body: dict) -> list[str]:
+            ends = body.get("stop") or []
+            ends = [ends] if isinstance(ends, str) else ends
+            if (
+                not isinstance(ends, list)
+                or len(ends) > 16
+                or not all(isinstance(end, str) and end for end in ends)
+            ):
+                raise BadRequest("stop must be a text or a list of at most 16")
+            return ends
 
         def wanted_tools(self, body: dict) -> tuple[list[dict], bool]:
             """The tools that may be called, and whether one has to be."""
@@ -355,13 +386,54 @@ def make_handler(
                 "choices": [{"index": 0, "finish_reason": None} | choice],
             }
 
-        def why_finished(self, stream: Stream, called: bool) -> dict:
+        def logprobs(self, chat: bool, stream: Stream, first: int, end: int) -> dict:
+            """What the model thought of the tokens from `first` to `end` of the output."""
             request = stream.request
-            stopped = request.tokens[-1] in request.stop_tokens
+            if request.alternatives is None:
+                return {}
+
+            def describe(token: int, logprob: float | None) -> dict:
+                data = text.token_bytes[token]
+                try:
+                    name = data.decode()
+                except UnicodeDecodeError:  # part of a character, for which OpenAI writes this
+                    name = "bytes:" + "".join(f"\\x{b:02x}" for b in data)
+                return {"token": name, "logprob": logprob, "bytes": [*data]}
+
+            entries = []
+            for i in range(first, end):
+                at = len(request.prompt) + i
+                likely = request.likely.get(at)  # another server may have chosen this token
+                entry = describe(request.tokens[at], likely and likely.logprob)
+                entry["top_logprobs"] = [describe(*pair) for pair in likely.top] if likely else []
+                entries.append(entry)
+            if chat:
+                return {"logprobs": {"content": entries}}
+            older = {
+                "tokens": [e["token"] for e in entries],
+                "token_logprobs": [e["logprob"] for e in entries],
+                "top_logprobs": [
+                    {t["token"]: t["logprob"] for t in e["top_logprobs"]} for e in entries
+                ],
+            }
+            return {"logprobs": older}
+
+        def usage(self, stream: Stream) -> dict:
+            request = stream.request
+            return {
+                "prompt_tokens": len(request.prompt),
+                "completion_tokens": stream.read,
+                "total_tokens": len(request.prompt) + stream.read,
+                "prompt_tokens_details": {"cached_tokens": request.cached_tokens},
+            }
+
+        def why_finished(self, stream: Stream, pieces: Until, called: bool) -> dict:
+            request = stream.request
+            stopped = pieces.reached or request.tokens[-1] in request.stop_tokens
             reason = "tool_calls" if called else "stop"
             return {"finish_reason": reason if stopped else "length"}
 
-        def send_whole(self, chat: bool, stream: Stream, pieces: Iterator[str | list]) -> None:
+        def send_whole(self, chat: bool, stream: Stream, pieces: Until) -> None:
             parts = list(pieces)
             calls = parts.pop() if parts and isinstance(parts[-1], list) else []
             text = "".join(parts)
@@ -369,19 +441,13 @@ def make_handler(
             if calls:
                 message |= {"content": text.rstrip() or None, "tool_calls": calls}
             choice = {"message": message} if chat else {"text": text}
-            choice |= self.why_finished(stream, bool(calls))
-            request = stream.request
-            made = len(request.output)
-            usage = {
-                "prompt_tokens": len(request.prompt),
-                "completion_tokens": made,
-                "total_tokens": len(request.prompt) + made,
-                "prompt_tokens_details": {"cached_tokens": request.cached_tokens},
-            }
-            self.reply(200, self.envelope(chat, stream, choice, chunk=False) | {"usage": usage})
+            choice |= self.why_finished(stream, pieces, bool(calls))
+            choice |= self.logprobs(chat, stream, 0, stream.read)
+            usage = {"usage": self.usage(stream)}
+            self.reply(200, self.envelope(chat, stream, choice, chunk=False) | usage)
 
         def send_events(
-            self, chat: bool, stream: Stream, pieces: Iterator[str | list], report: bool
+            self, chat: bool, stream: Stream, pieces: Until, report: bool, with_usage: bool
         ) -> None:
             """A router asks for a `report`: the tokens behind each event, in a comment before it.
             Should this server fail, another one can then go on from there."""
@@ -391,15 +457,19 @@ def make_handler(
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
 
-            def send(choice: dict) -> None:
-                event = f"data: {json.dumps(self.envelope(chat, stream, choice, chunk=True))}\n\n"
-                if report:
-                    event = f": {json.dumps(stream.taken)}\n{event}"
-                    stream.taken.clear()
-                self.wfile.write(event.encode())
+            def write(tokens: list[int], choice: dict, **more: object) -> None:
+                envelope = self.envelope(chat, stream, choice, chunk=True) | more
+                start = f": {json.dumps(tokens)}\n" if report else ""
+                self.wfile.write(f"{start}data: {json.dumps(envelope)}\n\n".encode())
 
-            if chat:
-                send({"delta": {"role": "assistant", "content": ""}})
+            def send(choice: dict, **more: object) -> None:
+                tokens, end = [*stream.taken], stream.read
+                stream.taken.clear()
+                choice |= self.logprobs(chat, stream, end - len(tokens), end)
+                write(tokens, choice, **more)
+
+            if chat:  # the first token has been read, but belongs to the next event
+                write([], {"delta": {"role": "assistant", "content": ""}})
             called = False
             for piece in pieces:
                 if isinstance(piece, str):
@@ -408,8 +478,10 @@ def make_handler(
                 for i, call in enumerate(piece):
                     send({"delta": {"tool_calls": [{"index": i} | call]}})
                     called = True
-            finish = self.why_finished(stream, called)
+            finish = self.why_finished(stream, pieces, called)
             send(({"delta": {}} if chat else {"text": ""}) | finish)
+            if with_usage:
+                write([], {}, choices=[], usage=self.usage(stream))
             self.wfile.write(b"data: [DONE]\n\n")
 
     return Handler

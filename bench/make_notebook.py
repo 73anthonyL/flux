@@ -32,6 +32,7 @@ from pathlib import Path
 os.environ["CUDA_VISIBLE_DEVICES"] = "0"  # Kaggle gives two T4s; every engine gets one
 os.environ["PYTHONPATH"] = "/kaggle/working/flux/src"
 ROOT = Path("/kaggle/working/flux")
+Path("/kaggle/temp").mkdir(exist_ok=True)  # for what should not be kept
 zipfile.ZipFile(io.BytesIO(base64.b64decode(PROJECT))).extractall(ROOT)
 os.chdir(ROOT)
 Path("results").mkdir(exist_ok=True)
