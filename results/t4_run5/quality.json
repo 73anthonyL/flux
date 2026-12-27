@@ -1,0 +1,39 @@
+{
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ },
+ "model": "1",
+ "window": 2048,
+ "windows": 146,
+ "rows": [
+  {
+   "weights": "float16",
+   "gigabytes": 3.087428608,
+   "perplexity": 9.649587771341118,
+   "times_the_first": 1.0,
+   "standard_error": 0.0,
+   "same_likeliest_token": 1.0
+  },
+  {
+   "weights": "nearest",
+   "gigabytes": 0.965020672,
+   "perplexity": 10.570317686699367,
+   "times_the_first": 1.0954165024824802,
+   "standard_error": 0.0012160422061258758,
+   "same_likeliest_token": 0.8311227255388774
+  },
+  {
+   "weights": "gptq",
+   "gigabytes": 0.965020672,
+   "perplexity": 9.959757832561598,
+   "times_the_first": 1.0321433483625277,
+   "standard_error": 0.0006729893161184235,
+   "same_likeliest_token": 0.9064484611626771
+  }
+ ]
+}

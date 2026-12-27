@@ -13,6 +13,8 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | [Prefix cache](#results-on-a-tesla-t4) | First token after 0.10 s, not 2.1 s, when chats share 1,024 tokens |
 | [Guessing ahead](docs/guessing.md) | Code edits 3.8 times faster for one user, 1.7 times for eight |
 | [JSON schemas](docs/schemas.md) | 200 of 200 answers valid, against 154 without the rules; 82% of 2,855 real schemas supported |
+| [Many versions of one model](docs/adapters.md) | 16 requests for 16 LoRA versions in one batch, 10 to 12 times faster than one version after the other |
+| [The same answer in any batch](docs/batch_invariance.md) | 24 of 24 sampled answers the same bit for bit, against 6 to 8 without, for steps that take 2.3 to 3.3 times as long |
 | [Cost model](docs/cost_model.md) | 6.6% median error on steps it was not fitted to, worse on served traffic |
 | [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat, and takes 1.6 times the load on recorded traffic, [partly because of a setting](docs/cost_model.md) |
 
@@ -115,17 +117,18 @@ Where the schema leaves no choice, the text is guessed, so valid answers also co
 calls use the same rules.
 
 **[Weights in 4 bits](docs/four_bits.md).** GPTQ rounds the weights, and kernels multiply with the
-packed numbers. On an M1 that is 1.8 times faster for one user and slower from 8 users on. GPTQ
-loses 4.6% in perplexity on a 0.5B model, where rounding to the nearest number loses 12.2%.
+packed numbers. On an M1 that is 1.8 times faster for one user and slower from 8 users on. On a T4 it
+is only 1.1 times faster, probably because the CPU cannot launch the work any sooner. GPTQ loses 3.2%
+in perplexity on a 1.5B model, where rounding to the nearest number loses 9.5%.
 
 **[More cached prompts than fit on the GPU](docs/cached_prompts.md).** Blocks that are evicted go to
-main memory and come back when a prompt returns. In the simulator, 16 GB of it let one T4 take 25%
-more requests of a recorded trace.
+main memory and come back when a prompt returns. On a T4 with 16 GB of it, 80% of the requests of a
+recorded chat trace were served in time, and 74% without.
 
 **[Several GPUs](docs/several_gpus.md).** A router sends each request where the least is left to
 read, given what each GPU has cached. When a server is killed, another one goes on with its
 half-sent answers: 36 of 36 were completed on an M1, where the first design managed 8. A model too
-large for one GPU can be divided over two.
+large for one GPU can be divided over two: a 7B model takes 40 ms per step on two T4s.
 
 **[When servers die, freeze or restart](docs/reliability.md).** Clients do not notice. A test kills,
 freezes and restarts servers under a random mix of everything the API offers, and compares every
@@ -134,14 +137,14 @@ an event loop, turns requests away when all servers are full, and finishes what 
 replaced.
 
 **[Many versions of one model](docs/adapters.md).** LoRA adapters for different customers share the
-model and the batch. On an M1, sixteen requests for sixteen versions take 86 ms per step, and 569 ms
+model and the batch. On a T4, sixteen requests for sixteen versions take 27 ms per step, and 322 ms
 one version after the other. Two published adapters reach the accuracy that their authors report.
 
-**[The same answer in any batch](docs/batch_invariance.md).** In float16, only 2 of 24 sampled
-stories came out in a batch as they did alone. The GPU library picks another kernel for another
-number of rows, and that one rounds differently. flux measures from which size on this stops, and
-fills smaller batches up to it. Then all 24 are the same, bit for bit, while a step takes 1.1 to 1.9
-times as long.
+**[The same answer in any batch](docs/batch_invariance.md).** In float16 on a T4, only 6 to 8 of 24
+sampled stories came out in a batch as they did alone. The GPU library picks another kernel for
+another number of rows, and that one rounds differently. flux measures from which size on this
+stops, and fills smaller batches up to it. Then all 24 are the same, bit for bit, while a step takes
+2.3 to 3.3 times as long.
 
 **[Predicting how long a step takes](docs/cost_model.md).** The scheduler also runs on a virtual
 clock. The model behind it is 6.6% off on single steps of new shapes and 5 to 16% on served ones.

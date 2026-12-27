@@ -1,5 +1,7 @@
 """Rounding that looks at real inputs, and models that were rounded with it."""
 
+import gc
+import weakref
 from dataclasses import replace
 
 import pytest
@@ -79,6 +81,30 @@ def test_every_matrix_sees_the_inputs_that_it_has_in_the_model(tmp_path, monkeyp
         assert torch.allclose(found, expected, rtol=1e-3, atol=1e-3 * expected.abs().max().item())
     first = [model.norm(model.embed[t], "model.layers.0.input_layernorm.weight") for t in texts]
     assert torch.allclose(seen[0], sum(x.T @ x for x in first), rtol=1e-3, atol=1e-2)
+
+
+def test_no_layer_stays_in_memory_when_the_next_one_comes(tmp_path, monkeypatch):
+    """A 7B model filled a T4 after seven layers, because each waited for the garbage collector."""
+    config, alive, left = replace(EVEN, num_layers=4), [], []
+
+    class Watched(Model):
+        def __init__(self, *args) -> None:
+            super().__init__(*args)
+            alive.append(weakref.ref(self))
+
+    save(tmp_path, hf_model(config))
+    monkeypatch.setattr(gptq, "Model", Watched)
+    gc.disable()
+    try:
+        round_model(
+            tmp_path,
+            torch.randint(97, (2, 20)),
+            "cpu",
+            say=lambda _: left.append(sum(model() is not None for model in alive)),
+        )
+    finally:
+        gc.enable()
+    assert left == [0] * config.num_layers
 
 
 KINDS = {

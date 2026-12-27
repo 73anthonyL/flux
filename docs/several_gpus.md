@@ -90,8 +90,35 @@ cache, guessing ahead, overlapping and the cache in main memory all work as befo
 compare each of them with a model in one process. If one process dies the other one ends too, so
 that a router notices and no GPU keeps its memory occupied.
 
-**Not measured on T4s yet.** The cost model expects 39 ms for a step of the 7B model on two T4s. One
-T4 would need 64 ms if it had the memory. It is not half, because each step still has to be launched
-(4.7 ms), the output matrix is not divided (4.6 ms), and the sums take time (2.9 ms, a guess). The
-[prediction](../results/t4_parallel_7b_prediction.json) is committed. On a CPU, Qwen2.5-0.5B gives
-the same 8 answers in two processes as in one.
+**On two T4s** a step of the 7B model takes as long as expected for few requests, and longer for many
+([numbers](../results/t4_run5/parallel_7b.json),
+[prediction](../results/t4_parallel_7b_prediction.json), committed before):
+
+| Qwen2.5-7B on two T4s | Measured | Predicted |
+|---|---|---|
+| Decode step, 4 requests | 40 ms | 40 ms |
+| Decode step, 16 requests | 46 ms | 41 ms |
+| Decode step, 32 requests | 57 ms | 43 ms |
+| 512 tokens of a prompt | 283 to 309 ms | 171 to 220 ms |
+
+One T4 would need 64 ms, by the same model, if it had the memory. Two do not halve that, because each
+step still has to be launched, the output matrix is not divided, and the GPUs wait for each other at
+the sums. These take 3.2 ms per step for one request, and 2.9 were guessed.
+
+A single request took 49 to 126 ms in five rounds and was still getting faster, so that number is
+not used. It was the first shape to be measured.
+
+**A model that fits on one GPU should stay there.** Qwen2.5-1.5B got slower on two, except for large
+batches and prompts ([numbers](../results/t4_run5/parallel.json)):
+
+| Qwen2.5-1.5B | One T4 | Two | Two, predicted |
+|---|---|---|---|
+| Decode step, 1 request | 17 ms | 23 ms | 15 ms |
+| Decode step, 16 requests | 20 ms | 24 ms | 16 ms |
+| Decode step, 64 requests | 31 ms | 26 ms | 18 ms |
+| 512 tokens of a prompt | 86 to 106 ms | 56 to 68 ms | 57 to 79 ms |
+
+The cost model adds a fixed 4.7 ms for launching a step. But the CPU [needs 11 ms](attention.md),
+which only goes unnoticed while the GPU is busy for longer. Half a small model does not keep it busy.
+[4-bit weights](four_bits.md) probably meet the same limit. 7 of 8 answers were the same on one GPU
+and on two, in float16. On a CPU, Qwen2.5-0.5B gives the same 8 answers in two processes as in one.

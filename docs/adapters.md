@@ -45,8 +45,20 @@ The last row is the point: sixteen customers with sixteen models get 6.6 times t
 single version, building it into the weights would be better, since the change costs 14 ms per
 step.
 
-**Not measured on a T4 yet.** The [prediction](../results/t4_adapters_prediction.json) for
-Qwen2.5-1.5B with 16 requests for 16 versions is 24 ms mixed and 282 ms one after the other.
+**On a T4 the gain is larger,** 11.8 times for sixteen versions. Qwen2.5-1.5B, 16 requests
+([numbers](../results/t4_run5/adapters.json)):
+
+| Versions in the batch | Mixed | Predicted | One version after the other | Predicted | |
+|---|---|---|---|---|---|
+| 1 | 27 ms | 21 ms | 19 ms | 18 ms | 0.7x |
+| 4 | 28 ms | 21 ms | 71 ms | 71 ms | 2.6x |
+| 8 | 27 ms | 22 ms | 140 ms | 141 ms | 5.1x |
+| 16 | 27 ms | 24 ms | 322 ms | 282 ms | 11.8x |
+
+32 requests for 32 versions take 37 ms mixed and 645 ms one after the other. The
+[prediction](../results/t4_adapters_prediction.json) was committed before the run. It was close for one
+version after the other, and too low for mixed steps: the adapters cost 8 ms of a step, not 3 to 6.
+The 322 ms may be a slow moment, since 32 requests for 16 versions took 281. That would make it 10x.
 
 ## Does it give the right answers?
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import shutil
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -38,12 +39,13 @@ def compensate(weight: Tensor, moments: Tensor, damping: float = 0.01) -> FourBi
     best change to the later columns is that error times row j of U, over U[j, j], where
     U^T U = H^-1 and U is upper triangular.
     """
-    # float64 is slow on NVIDIA's GPUs and missing on Apple's. In place, because for a model of 7B
-    # each of these takes 1.4 GB.
+    # float64 is slow on NVIDIA's GPUs and missing on Apple's. In place and one step at a time, so
+    # that no more than two of these exist at once: for a model of 7B each takes 1.4 GB.
     h = moments.float() if moments.device.type == "cuda" else moments.cpu().double()
     del moments
     h.diagonal().add_(damping * h.diagonal().mean().clamp(min=1e-12))
-    h = torch.cholesky_inverse(torch.linalg.cholesky(h))
+    h = torch.linalg.cholesky(h)
+    h = torch.cholesky_inverse(h)
     u = torch.linalg.cholesky(h, upper=True)
     del h
     importance = u.diagonal().pow(-2).to(device=weight.device, dtype=torch.float32)
@@ -96,6 +98,19 @@ def text_batch(length: int, device: str, dtype: torch.dtype) -> Batch:
     return Batch(places, places, places, None, 0, None, [chunk])
 
 
+def round_layer(model: Model, here: dict[str, Tensor | FourBit], run: Callable) -> None:
+    """Replaces the matrices of `here`, the weights of the only layer of `model`."""
+    moments = Moments(model)
+    run(model)
+    del model.linear  # it leads back to `moments`, and a circle would not be freed at once
+    # Matrices that share their input are joined in the model and rounded together.
+    for key, joined in moments.weights.items():
+        parts = {n: w for n, w in model.w.items() if n in here and inside(w, joined)}
+        names = sorted(parts, key=lambda n: parts[n].storage_offset())
+        rounded = compensate(joined, moments.sums.pop(key))
+        here.update(zip(names, rounded.split([len(here[n]) for n in names]), strict=True))
+
+
 @torch.inference_mode()
 def round_model(path: Path, texts: Tensor, device: str, say=print) -> dict[str, Tensor | FourBit]:
     """All weights of the model, in main memory. `texts` [texts, tokens] should be like what the
@@ -123,16 +138,7 @@ def round_model(path: Path, texts: Tensor, device: str, say=print) -> dict[str, 
         began, prefix = time.perf_counter(), f"model.layers.{i}."
         weights = files.starting(prefix, device, dtype)
         here = {f"model.layers.0.{name}": w for name, w in weights.items()}
-        model = Model(single, here | outside)
-        moments = Moments(model)
-        run(model)
-        # Matrices that share their input are joined in the model and rounded together.
-        for key, joined in moments.weights.items():
-            names = [n for n, w in model.w.items() if n in here and inside(w, joined)]
-            names.sort(key=lambda n: model.w[n].storage_offset())
-            sizes = [len(here[n]) for n in names]
-            rounded = compensate(joined, moments.sums.pop(key))
-            here.update(zip(names, rounded.split(sizes), strict=True))
+        round_layer(Model(single, here | outside), here, run)
         states = run(Model(single, here | outside))
         for name, w in here.items():
             result[prefix + name.removeprefix("model.layers.0.")] = w.to("cpu")

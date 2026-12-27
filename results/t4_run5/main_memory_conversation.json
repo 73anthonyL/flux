@@ -1,0 +1,62 @@
+{
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ },
+ "bytes_per_second": {
+  "to_main_memory": 8119663853.431983,
+  "to_gpu": 7313865731.533437
+ },
+ "rows": [
+  {
+   "trace": "conversation",
+   "rate": 1.0,
+   "main_memory_gb": 0,
+   "blocks_saved": 0,
+   "blocks_loaded": 0,
+   "requests": 1000,
+   "seconds": 1013.9910905389997,
+   "output_tokens_per_s": 344.53655782546855,
+   "requests_per_s": 0.9862019591004861,
+   "ttft_p50": 0.4983431159061382,
+   "ttft_p95": 5.060074655298893,
+   "gap_p50": 0.03357367900025565,
+   "gap_p99": 0.17534214200077258,
+   "cached_prompt_fraction": 0.06900907830180983,
+   "preemptions": 0,
+   "recomputed_tokens": 0,
+   "mean_decode_batch": 13.670904952515501,
+   "planning_ms_per_step": 0.1013406685125683,
+   "met_target_fraction": 0.741,
+   "good_requests_per_s": 0.7307756516934603
+  },
+  {
+   "trace": "conversation",
+   "rate": 1.0,
+   "main_memory_gb": 16,
+   "blocks_saved": 93234,
+   "blocks_loaded": 11220,
+   "requests": 1000,
+   "seconds": 1013.6518332360001,
+   "output_tokens_per_s": 344.6518701443143,
+   "requests_per_s": 0.9865320292546428,
+   "ttft_p50": 0.4003669804191077,
+   "ttft_p95": 4.015652590122593,
+   "gap_p50": 0.03078721800011408,
+   "gap_p99": 0.16822599900024215,
+   "cached_prompt_fraction": 0.17634513862182288,
+   "preemptions": 0,
+   "recomputed_tokens": 0,
+   "mean_decode_batch": 12.510684144370623,
+   "planning_ms_per_step": 0.10373558778625729,
+   "met_target_fraction": 0.795,
+   "good_requests_per_s": 0.784292963257441
+  }
+ ],
+ "requests": 1000,
+ "kv_gb": 8
+}

@@ -24,6 +24,14 @@ alone ([`invariance.py`](../bench/invariance.py)):
 | All 24 at once | 3 | **24** | 24 | **24** |
 | In batches of 8, with shorter steps and guesses | 2 | **24** | 21 | **24** |
 
+And Qwen2.5-1.5B on a T4 ([numbers](../results/t4_run5/invariance.json)):
+
+| Written | Temperature 0.8 | with the flag | Temperature 0 | with the flag |
+|---|---|---|---|---|
+| In batches of 8 | 7 | **24** | 22 | **24** |
+| All 24 at once | 8 | **24** | 21 | **24** |
+| In batches of 8, with shorter steps and guesses | 6 | **24** | 21 | **24** |
+
 ## How
 
 **Which operations depend on the batch?** Each one was computed with 22 different numbers of rows.
@@ -65,9 +73,18 @@ compares 260,000 numbers per size.
 | Decode step, 16 requests | 60 ms | 67 ms | 1.1x |
 | Reading a prompt of 2,048 tokens | 1.2 s | 1.7 s | 1.4x |
 
-A single request pays the most, because one token now takes a product with up to 56 rows.
+| Qwen2.5-1.5B on a T4 | Ordinary | Invariant | |
+|---|---|---|---|
+| Decode step, 1 request | 20 ms | 56 ms | 2.9x |
+| Decode step, 4 requests | 17 ms | 57 ms | 3.3x |
+| Decode step, 16 requests | 19 ms | 61 ms | 3.2x |
+| Decode step, 64 requests | 30 ms | 69 ms | 2.3x |
+| Reading a prompt of 2,048 tokens | 0.43 s | 0.71 s | 1.6x |
+
+On the M1 a single request pays the most, because one token now takes a product with up to 56 rows.
+The T4 pays more, because NVIDIA's library settles much later: only from 200 to 512 rows on,
+depending on the matrix. The product for down rounds in seven different ways before that.
 It is off by default. It does not work together with several GPUs, 4-bit weights or recorded steps.
 
-**Not measured on a T4 yet.** NVIDIA's library may switch kernels at other sizes. vLLM has
-[a mode](https://docs.vllm.ai/en/latest/features/batch_invariance.html) with the same goal for
-NVIDIA GPUs from compute capability 8.0 on, which a T4 does not have.
+vLLM has [a mode](https://docs.vllm.ai/en/latest/features/batch_invariance.html) with the same goal
+for NVIDIA GPUs from compute capability 8.0 on, which a T4 does not have.

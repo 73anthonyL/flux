@@ -171,19 +171,27 @@ for trace, rates in {"toolagent": "1 1.5", "conversation": "1"}.items():
     sh(f"python bench/main_memory.py run --model {MODEL} --requests 1000 --traces {trace} "
        f"--rates {rates} --out results/t4_main_memory_{trace}.json")"""
 
-FOURBIT = """sh("python -m pytest -q -rs tests/test_quantized.py", check=False)
+ROUND = """sh("python -m pytest -q -rs tests/test_quantized.py tests/test_gptq.py", check=False)
 sh("python bench/calibration_text.py --out /kaggle/temp/c4.txt")
 def rounded(model, name):
     out = f"/kaggle/temp/{name}"
-    sh(f"python -m flux.gptq --model {model} --text /kaggle/temp/c4.txt --out {out}")
+    sh("PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True "  # a 7B model leaves little to waste
+       f"python -m flux.gptq --model {model} --text /kaggle/temp/c4.txt --out {out}")
     return out
-SMALL4 = rounded(MODEL, "qwen2.5-1.5b-gptq")
-sh(f"python bench/fourbit.py --models {MODEL} {SMALL4} --out results/t4_fourbit.json")
+SMALL4 = rounded(MODEL, "qwen2.5-1.5b-gptq")"""
+
+FOURBIT = """sh(f"python bench/fourbit.py --models {MODEL} {SMALL4} --out results/t4_fourbit.json")
 sh(f"python bench/quality.py --model {MODEL} --rounded {SMALL4} --out results/t4_quality.json")"""
 
 FOURBIT_CALLS = """sh("pip install -q jsonschema")
 for name, model in {"float16": MODEL, "gptq": SMALL4}.items():
     sh(f"python bench/calls.py --model {model} --modes held --out results/t4_calls_{name}.json")"""
+
+# Is launching the limit once there is less to read? Both models, with and without graphs.
+RECORDED = """for name, model in {"float16": MODEL, "gptq": SMALL4}.items():
+    sh(f"python bench/launching.py --model {model} --out results/t4_launching_{name}.json")
+    sh(f"python bench/step_parts.py --model {model} --out results/t4_step_parts_{name}.json",
+       check=False)"""
 
 # In float16 its weights take 15 GB, which leaves no room on a T4 for anything else.
 SEVEN = """BIG = next(p.parent for p in Path("/kaggle/input").rglob("config.json")
@@ -316,6 +324,7 @@ def main() -> None:
             "launching",
             "routing",
             "fourbit",
+            "recorded",
             "memory",
             "parallel",
             "invariance",
@@ -364,7 +373,8 @@ def main() -> None:
         "structured": [STRUCTURED],
         "calls": [CALLS],
         "routing": [ROUTING],
-        "fourbit": [FOURBIT, FOURBIT_CALLS, SEVEN],
+        "fourbit": [ROUND, FOURBIT, FOURBIT_CALLS, SEVEN],
+        "recorded": [ROUND, RECORDED, SEVEN],
         "memory": [MAIN_MEMORY],
         "parallel": [PARALLEL],
         "invariance": [INVARIANCE],

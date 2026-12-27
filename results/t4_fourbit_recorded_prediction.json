@@ -1,0 +1,48 @@
+{
+ "predicted": true,
+ "note": "Decode steps of Qwen2.5-1.5B with GPTQ weights, launched as recorded CUDA graphs (bench/launching.py). From the recorded float16 steps in t4_run4/launching.json, less what a single product saves in t4_run5/fourbit.json, times the size of all weights over that of this product. It assumes that launching no longer limits a step once it is recorded.",
+ "rows": [
+  {
+   "requests": 1,
+   "prompt": 256,
+   "float16_recorded_s": 0.01608,
+   "four_bit_recorded_s": 0.00799
+  },
+  {
+   "requests": 3,
+   "prompt": 256,
+   "float16_recorded_s": 0.01664,
+   "four_bit_recorded_s": 0.01063
+  },
+  {
+   "requests": 4,
+   "prompt": 256,
+   "float16_recorded_s": 0.01705,
+   "four_bit_recorded_s": 0.01104
+  },
+  {
+   "requests": 10,
+   "prompt": 600,
+   "float16_recorded_s": 0.01851,
+   "four_bit_recorded_s": 0.03126
+  },
+  {
+   "requests": 16,
+   "prompt": 256,
+   "float16_recorded_s": 0.01879,
+   "four_bit_recorded_s": 0.03684
+  },
+  {
+   "requests": 16,
+   "prompt": 1024,
+   "float16_recorded_s": 0.0214,
+   "four_bit_recorded_s": 0.03945
+  },
+  {
+   "requests": 64,
+   "prompt": 256,
+   "float16_recorded_s": 0.03004,
+   "four_bit_recorded_s": 0.05321
+  }
+ ]
+}
