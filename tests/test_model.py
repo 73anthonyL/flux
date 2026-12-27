@@ -1,17 +1,19 @@
-"""Numerical tests against Hugging Face's Qwen2, and of the engine against itself."""
+"""Numerical tests against Hugging Face's Model, and of the engine against itself."""
 
+import json
 import os
-from dataclasses import replace
+import random
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 import torch
 
-from flux.config import ModelConfig
+from flux.config import ModelConfig, RopeScaling
 from flux.engine import Engine
 from flux.executor import TorchExecutor, choose
 from flux.kv_cache import KVCache
-from flux.model import Qwen2
+from flux.model import Model
 from flux.paged_attention import GatherAttention, MetalAttention
 from flux.scheduler import Chunk, Policy, Request, SchedulerConfig
 
@@ -30,34 +32,46 @@ TINY = ModelConfig(
 )
 
 
+QWEN3 = replace(TINY, qkv_bias=False, qk_norm=True, own_head_dim=12)  # 72 for all heads, not 48
+LLAMA3 = replace(TINY, qkv_bias=False, rope_scaling=RopeScaling(8.0, 1.0, 4.0, 128))
+
+
 def hf_model(config: ModelConfig):
     torch.manual_seed(0)
-    model = transformers.Qwen2ForCausalLM(
-        transformers.Qwen2Config(
+    rope = {"rope_type": "default", "rope_theta": config.rope_theta}
+    if config.rope_scaling:
+        rope |= {"rope_type": "llama3", **asdict(config.rope_scaling)}
+    kind = "Qwen3" if config.qk_norm else "Qwen2" if config.qkv_bias else "Llama"
+    own = {"head_dim": config.own_head_dim} if config.own_head_dim else {}
+    model = getattr(transformers, f"{kind}ForCausalLM")(
+        getattr(transformers, f"{kind}Config")(
             vocab_size=config.vocab_size,
             hidden_size=config.hidden_size,
             num_hidden_layers=config.num_layers,
             num_attention_heads=config.num_heads,
             num_key_value_heads=config.num_kv_heads,
             intermediate_size=config.intermediate_size,
-            rope_parameters={"rope_type": "default", "rope_theta": config.rope_theta},
+            rope_parameters=rope,
             rms_norm_eps=config.rms_norm_eps,
             tie_word_embeddings=config.tie_word_embeddings,
+            **own,
         )
     )
     for name, w in model.named_parameters():
         if name.endswith(".bias"):  # they start as zeros, which would hide a missing one
             torch.nn.init.normal_(w, std=0.2)
+        elif name.endswith(("q_norm.weight", "k_norm.weight")):  # and these as ones
+            torch.nn.init.uniform_(w, 0.5, 2.0)
     return model.eval()
 
 
 @pytest.fixture(scope="module")
 def tiny():
     reference = hf_model(TINY)
-    return reference, Qwen2(TINY, dict(reference.state_dict()))
+    return reference, Model(TINY, dict(reference.state_dict()))
 
 
-def engine(model: Qwen2, num_blocks=200, prefix_caching=True, **config) -> Engine:
+def engine(model: Model, num_blocks=200, prefix_caching=True, **config) -> Engine:
     config = {"max_running": 16, "max_step_tokens": 32, **config}
     cache = KVCache(num_blocks, block_size=4, prefix_caching=prefix_caching)
     return Engine(TorchExecutor(model, num_blocks, 4), cache, SchedulerConfig(**config))
@@ -70,7 +84,7 @@ def prompts(count: int, shared: int = 0) -> list[list[int]]:
     return [prefix + torch.randint(97, (n,), generator=g).tolist() for n in lengths]
 
 
-def logits_through_engine(model: Qwen2, tokens: list[int], step_tokens: int) -> torch.Tensor:
+def logits_through_engine(model: Model, tokens: list[int], step_tokens: int) -> torch.Tensor:
     """Final-position logits after feeding `tokens` in chunks through the paged cache."""
     e = engine(model, max_running=1, max_step_tokens=step_tokens)
     seen = []
@@ -93,6 +107,52 @@ def test_logits_match_hugging_face_for_any_chunking(tiny, step_tokens):
     torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
 
 
+@pytest.mark.parametrize("config", [QWEN3, LLAMA3], ids=["qwen3", "llama3"])
+@pytest.mark.parametrize("tied", [True, False])
+def test_other_architectures_match_hugging_face_from_their_files(config, tied, tmp_path):
+    config = replace(config, tie_word_embeddings=tied)
+    reference = hf_model(config)
+    reference.save_pretrained(tmp_path)
+    model = Model.load(tmp_path, "cpu", torch.float32)
+    assert model.config == config
+    matrices = [w for name, w in model.w.items() if "layers" in name and w.ndim == 2]
+    assert config.block_params == sum(w.numel() for w in matrices)
+    tokens = torch.randint(97, (300,), generator=torch.manual_seed(2)).tolist()
+    with torch.inference_mode():
+        expected = reference(torch.tensor([tokens])).logits[0, -1]
+    for step_tokens in (7, 64):
+        actual = logits_through_engine(model, tokens, step_tokens)
+        torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
+
+    # And one token at a time, which goes through the decode attention.
+    requests = [Request(i, p, 12) for i, p in enumerate(prompts(6))]
+    outputs = {r.id: r.output for r in engine(model).run(requests).requests}
+    for request in requests:
+        with torch.inference_mode():
+            whole = torch.tensor([request.prompt + outputs[request.id]])
+            best = reference(whole).logits[0, len(request.prompt) - 1 : -1].argmax(-1)
+        assert outputs[request.id] == best.tolist()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"model_type": "mixtral"},
+        {"attention_bias": True},
+        {"use_sliding_window": True},
+        {"hidden_act": "gelu"},
+        {"rope_parameters": {"rope_type": "yarn", "rope_theta": 1e4, "factor": 4.0}},
+    ],
+)
+def test_a_model_that_would_be_computed_wrongly_is_refused(change, tmp_path):
+    hf_model(QWEN3).config.save_pretrained(tmp_path)
+    assert ModelConfig.from_hf(tmp_path) == QWEN3
+    file = tmp_path / "config.json"
+    file.write_text(json.dumps(json.loads(file.read_text()) | change))
+    with pytest.raises(ValueError, match="supported"):
+        ModelConfig.from_hf(tmp_path)
+
+
 def test_each_guess_is_judged_on_exactly_the_text_before_it(tiny):
     reference, model = tiny
     tokens, draft = list(range(30, 40)), (3, 90, 41, 7, 7, 60)  # crosses two block boundaries
@@ -110,7 +170,7 @@ def test_each_guess_is_judged_on_exactly_the_text_before_it(tiny):
 
 def test_norm_survives_values_whose_squares_overflow_float16(tiny):
     x = torch.full((1, TINY.hidden_size), 1000.0)
-    model = Qwen2(TINY, {k: v.half() for k, v in tiny[1].w.items()})
+    model = Model(TINY, {k: v.half() for k, v in tiny[1].w.items()})
     name = "model.norm.weight"
     torch.testing.assert_close(model.norm(x.half(), name).float(), tiny[1].norm(x, name))
 
@@ -143,7 +203,7 @@ def test_batched_output_equals_one_at_a_time(tiny, policy, num_blocks, prefix_ca
 
 
 def test_sampling_follows_the_requested_distribution():
-    logits = torch.tensor([2.0, 1.0, 0.0, -1.0, 0.5])
+    logits = torch.tensor([0.5, 1.0, 0.0, -1.0, 2.0])
     draws = 20_000
     for temperature, top_p in ((1.0, 1.0), (0.5, 1.0), (1.0, 0.8), (2.0, 0.0)):
         requests = [
@@ -169,6 +229,24 @@ def test_tokens_that_are_nearly_equally_likely_do_not_trade_places():
     one, other = (1e-6 * torch.randn(300, 200, generator=torch.manual_seed(i)) for i in range(2))
     assert (one.argmax(-1) != other.argmax(-1)).sum() > 290  # their order is nothing but rounding
     assert choose(one, requests).equal(choose(other, requests))
+
+
+def test_a_draw_that_rounds_to_one_takes_the_last_token_that_is_possible(monkeypatch):
+    monkeypatch.setattr(random.Random, "random", lambda _: 1 - 2**-53)
+    logits = torch.randn(200, 50, generator=torch.manual_seed(0))
+    logits[:, 40:] = float("-inf")  # as a schema does
+    requests = [Request(i, [0], 1, temperature=1.0) for i in range(200)]
+    assert choose(logits, requests).tolist() == [39] * 200
+
+
+def test_a_neighbour_with_a_limit_changes_nothing():
+    """The running sum of many rounded probabilities can reach 1 before the last of them."""
+    logits = torch.randn(64, 100_000, generator=torch.manual_seed(0))
+    limited = Request(64, [0], 1, temperature=1.0, top_p=0.9)
+    for seed in range(4):
+        requests = [Request(i, [0], 1, temperature=1.0, seed=64 * seed + i) for i in range(64)]
+        beside = choose(logits, [*requests[:-1], limited])
+        assert beside[:-1].equal(choose(logits, requests)[:-1])
 
 
 def test_sampled_outputs_do_not_depend_on_batching_or_preemption(tiny):
@@ -226,7 +304,7 @@ DEVICES = (
 @pytest.mark.parametrize("num_blocks", [400, 40])
 def test_overlapping_steps_never_changes_the_output(tiny, num_blocks, device):
     """The tokens of a launched step go into the next one without passing through the CPU."""
-    model = Qwen2(TINY, {k: v.to(device) for k, v in tiny[1].w.items()})
+    model = Model(TINY, {k: v.to(device) for k, v in tiny[1].w.items()})
     settings = [
         {},
         {"temperature": 0.6, "seed": 5},
@@ -247,7 +325,7 @@ def test_overlapping_steps_never_changes_the_output(tiny, num_blocks, device):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs an NVIDIA GPU")
 def test_launching_a_step_never_waits_for_the_gpu(tiny):
-    model = Qwen2(TINY, {k: v.to("cuda", torch.float16) for k, v in tiny[1].w.items()})
+    model = Model(TINY, {k: v.to("cuda", torch.float16) for k, v in tiny[1].w.items()})
     e = engine(model, overlap=True)
     launch = e.executor.launch
 
@@ -267,7 +345,7 @@ def test_launching_a_step_never_waits_for_the_gpu(tiny):
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs Metal")
 def test_in_place_kernel_does_not_change_the_output():
     config = replace(TINY, hidden_size=192)  # the kernel needs 32 channels per head
-    model = Qwen2(config, {k: v.half().to("mps") for k, v in hf_model(config).state_dict().items()})
+    model = Model(config, {k: v.half().to("mps") for k, v in hf_model(config).state_dict().items()})
     outputs = []
     for attention in (GatherAttention(4), None):
         cache, settings = KVCache(200, 4), SchedulerConfig(max_running=16, max_step_tokens=32)
@@ -296,13 +374,13 @@ def test_real_weights_match_hugging_face_on_the_first_layers(tmp_path):
 
     # The checkpoint is bfloat16, so this load stays memory-mapped. Only the kept part of the
     # vocabulary and the first layers are ever converted to float32.
-    loaded = Qwen2.load(tmp_path, "cpu", torch.bfloat16)
+    loaded = Model.load(tmp_path, "cpu", torch.bfloat16)
     config = replace(loaded.config, vocab_size=20_000)
     weights = {
         name: (w[: config.vocab_size] if "embed_tokens" in name else w).float()
         for name, w in loaded.w.items()
     }
-    model = Qwen2(config, weights)
+    model = Model(config, weights)
     reference = hf_model(config)
     missing, unexpected = reference.load_state_dict(weights, strict=False)
     assert not unexpected and set(missing) <= {"lm_head.weight"}

@@ -20,7 +20,8 @@ from .tools import calls_grammar
 
 
 def compile_now(kind: str, wanted: object) -> Grammar:
-    return calls_grammar(wanted) if kind == "tools" else Grammar(wanted)
+    kinds = {"tools": calls_grammar, "choice": Grammar.of_texts, "schema": Grammar}
+    return kinds[kind](wanted)
 
 
 class Compiler:

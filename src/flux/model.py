@@ -1,4 +1,4 @@
-"""Qwen2 forward pass over a mixed batch of decodes and prompt chunks.
+"""Forward pass of Qwen2.5, Qwen3 and Llama 3 over a mixed batch of decodes and prompt chunks.
 
 Everything except attention treats tokens independently, so all tokens of a step are
 packed into one [tokens, hidden] tensor and share one pass over the weights. Only
@@ -7,6 +7,7 @@ attention needs to know which request a token belongs to.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,7 @@ import torch.distributed as dist
 import torch.nn.functional as F
 from torch import Tensor
 
+from .adapters import InUse
 from .config import ModelConfig
 from .invariant import Invariant
 from .paged_attention import DecodeAttention, gather
@@ -49,6 +51,7 @@ class Batch:
     num_decodes: int
     decodes: DecodeGroup | None
     chunks: list[PromptChunk]
+    adapters: InUse | None = None
 
 
 class KVPool:
@@ -74,10 +77,22 @@ class KVPool:
         self.v[layer].index_copy_(0, slots, v)
 
 
-def rope(config: ModelConfig, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:
+def rope_speeds(config: ModelConfig, device: torch.device) -> Tensor:
+    """By which angle each pair of a head is rotated per position."""
+    steps = torch.arange(0, config.head_dim, 2, dtype=torch.float32)
+    speeds = config.rope_theta ** (-steps / config.head_dim)
+    if s := config.rope_scaling:
+        # How often a pair turns within the texts that the model was first trained on. Those that
+        # turn rarely get slower by `factor`, and in between the change is gradual.
+        turns = s.original_max_position_embeddings * speeds / (2 * math.pi)
+        fast = (turns - s.low_freq_factor) / (s.high_freq_factor - s.low_freq_factor)
+        speeds = torch.lerp(speeds / s.factor, speeds, fast.clamp(0, 1))
+    return speeds.to(device)
+
+
+def rope(speeds: Tensor, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:
     """What `rotate` multiplies by at each position. The angles need float32."""
-    steps = torch.arange(0, config.head_dim, 2, device=positions.device, dtype=torch.float32)
-    angles = positions.float()[:, None] / config.rope_theta ** (steps / config.head_dim)
+    angles = positions.float()[:, None] * speeds
     cos, sin = angles.cos(), angles.sin()
     return (
         torch.cat((cos, cos), dim=-1)[:, None, :].to(dtype),
@@ -103,7 +118,7 @@ def divided(name: str) -> int | None:
     return None
 
 
-class Qwen2:
+class Model:
     def __init__(
         self, config: ModelConfig, weights: dict[str, Tensor | FourBit], rank: int = 0
     ) -> None:
@@ -116,7 +131,12 @@ class Qwen2:
         attention = [f"model.layers.{i}.self_attn." for i in range(config.num_layers)]
         mlp = [f"model.layers.{i}.mlp." for i in range(config.num_layers)]
         self.qkv = [self.stack(p, ("q_proj", "k_proj", "v_proj"), ".weight") for p in attention]
-        self.qkv_bias = [self.stack(p, ("q_proj", "k_proj", "v_proj"), ".bias") for p in attention]
+        self.qkv_bias = [
+            self.stack(p, ("q_proj", "k_proj", "v_proj"), ".bias") if config.qkv_bias else None
+            for p in attention
+        ]
+        self.qk_scale = [self.query_key_scale(p) if config.qk_norm else None for p in attention]
+        self.rope_speeds = rope_speeds(config, self.device)
         self.gate_up = [self.stack(p, ("gate_proj", "up_proj"), ".weight") for p in mlp]
         if any(isinstance(w, FourBit) for w in weights.values()):
             self.four_bit_product = best_product(self.device)
@@ -133,6 +153,12 @@ class Qwen2:
         views = joined.split([len(self.w[name]) for name in names])
         self.w.update(zip(names, views, strict=True))
         return joined
+
+    def query_key_scale(self, prefix: str) -> Tensor:
+        """The weights of both norms for every head, so that one product applies them all."""
+        c = self.config
+        q, k = (self.w[f"{prefix}{name}_norm.weight"] for name in "qk")
+        return torch.cat((q.expand(c.num_heads, -1), k.expand(c.num_kv_heads, -1)))
 
     @property
     def device(self) -> torch.device:
@@ -151,7 +177,7 @@ class Qwen2:
         bits: int = 16,
         rank: int = 0,
         gpus: int = 1,
-    ) -> Qwen2:
+    ) -> Model:
         """With 4 bits the matrices are rounded one by one, so all of them never need to fit. With
         several GPUs this reads the share of one of them."""
         from safetensors import safe_open
@@ -202,6 +228,18 @@ class Qwen2:
         y = self.four_bit_product(x, weight)
         return y if bias is None else y + bias
 
+    def adapted(
+        self,
+        name: str,
+        layer: int,
+        x: Tensor,
+        batch: Batch,
+        weight: Tensor | FourBit,
+        bias: Tensor | None = None,
+    ) -> Tensor:
+        y = self.linear(x, weight, bias)
+        return y if batch.adapters is None else batch.adapters.change(y, x, name, layer)
+
     def add_up(self, x: Tensor) -> Tensor:
         """The sum over all GPUs. On NVIDIA GPUs this is queued like any other work, so nothing
         waits here."""
@@ -215,7 +253,7 @@ class Qwen2:
     ) -> Tensor | None:
         """Logits for the sampled positions, [samples, vocab]. Only the first GPU computes them."""
         x = self.embed[batch.tokens]
-        cos, sin = rope(self.config, batch.positions, self.dtype)
+        cos, sin = rope(self.rope_speeds, batch.positions, self.dtype)
         for i in range(self.config.num_layers):
             x = self.layer(i, x, cos, sin, batch, pool, decode_attention)
         if self.rank:
@@ -237,8 +275,9 @@ class Qwen2:
         h = self.norm(x, p + "input_layernorm.weight")
         x = x + self.attention(i, h, cos, sin, batch, pool, decode_attention)
         h = self.norm(x, p + "post_attention_layernorm.weight")
-        gate, up = self.linear(h, self.gate_up[i]).chunk(2, dim=-1)
-        return x + self.add_up(self.linear(F.silu(gate) * up, self.w[p + "mlp.down_proj.weight"]))
+        gate, up = self.adapted("gate_up", i, h, batch, self.gate_up[i]).chunk(2, dim=-1)
+        h, down = F.silu(gate) * up, self.w[p + "mlp.down_proj.weight"]
+        return x + self.add_up(self.adapted("down", i, h, batch, down))
 
     def attention(
         self,
@@ -252,8 +291,12 @@ class Qwen2:
     ) -> Tensor:
         c = self.config
         n = x.shape[0]
-        heads = self.linear(x, self.qkv[layer], self.qkv_bias[layer]).view(n, -1, c.head_dim)
-        rotated = rotate(heads[:, : -c.num_kv_heads], cos, sin)
+        heads = self.adapted("qkv", layer, x, batch, self.qkv[layer], self.qkv_bias[layer])
+        heads = heads.view(n, -1, c.head_dim)
+        qk = heads[:, : -c.num_kv_heads]
+        if c.qk_norm:
+            qk = F.rms_norm(qk, (c.head_dim,), None, c.rms_norm_eps) * self.qk_scale[layer]
+        rotated = rotate(qk, cos, sin)
         q, k = rotated.split([c.num_heads, c.num_kv_heads], dim=1)
         # Write first, then read, so every token sees itself and the rest of its chunk.
         pool.write(layer, batch.slots, k, heads[:, -c.num_kv_heads :])
@@ -282,4 +325,5 @@ class Qwen2:
             )
             out.append(y.permute(2, 0, 1, 3).reshape(size, -1))
         y = torch.cat(out) if len(out) > 1 else out[0]
-        return self.add_up(self.linear(y, self.w[f"model.layers.{layer}.self_attn.o_proj.weight"]))
+        o_proj = self.w[f"model.layers.{layer}.self_attn.o_proj.weight"]
+        return self.add_up(self.adapted("o", layer, y, batch, o_proj))

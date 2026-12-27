@@ -9,7 +9,7 @@ from test_quantized import EVEN, matrix, save
 
 from flux import gptq
 from flux.gptq import compensate, round_model, text_batch
-from flux.model import KVPool, Qwen2
+from flux.model import KVPool, Model
 from flux.paged_attention import GatherAttention
 from flux.quantized import FourBit, quantize, restore
 from flux.scheduler import Request
@@ -51,7 +51,7 @@ def test_a_column_that_is_never_active():
 
 def test_texts_are_read_as_the_model_would_read_them():
     reference = hf_model(EVEN)
-    model = Qwen2(EVEN, dict(reference.state_dict()))
+    model = Model(EVEN, dict(reference.state_dict()))
     text = torch.tensor(prompts(1, shared=20)[0])
     places = text_batch(len(text), "cpu", torch.float32)
     pool = KVPool(EVEN, len(text), 1, torch.float32, torch.device("cpu"))
@@ -67,7 +67,7 @@ def test_every_matrix_sees_the_inputs_that_it_has_in_the_model(tmp_path, monkeyp
     monkeypatch.setattr(gptq, "compensate", lambda weight, sums: seen.append(sums) or weight)
     round_model(tmp_path, texts, "cpu", say=lambda _: None)
 
-    model = Qwen2.load(tmp_path, "cpu", torch.float32)
+    model = Model.load(tmp_path, "cpu", torch.float32)
     moments = gptq.Moments(model)
     pool = KVPool(EVEN, 30, 1, torch.float32, torch.device("cpu"))
     for text in texts:
@@ -89,8 +89,8 @@ def test_a_rounded_model_can_be_saved_and_loaded(tmp_path, tied):
     texts = torch.randint(97, (6, 40), generator=torch.Generator().manual_seed(2))
     weights = round_model(source, texts, "cpu", say=lambda _: None)
     gptq.save(weights, source, out)
-    model = Qwen2.load(out, "cpu", torch.float16)
-    whole = Qwen2.load(source, "cpu", torch.float16)
+    model = Model.load(out, "cpu", torch.float16)
+    whole = Model.load(source, "cpu", torch.float16)
     assert model.w.keys() == whole.w.keys()
     for name, w in whole.w.items():
         rounded = model.w[name]

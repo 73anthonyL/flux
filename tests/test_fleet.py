@@ -16,7 +16,7 @@ import pytest
 
 pytest.importorskip("tokenizers")
 from test_model import TINY, hf_model  # noqa: E402
-from test_server import VOCAB, byte_tokenizer  # noqa: E402
+from test_server import VOCAB, write_snapshot  # noqa: E402
 
 SOURCE = str(Path(__file__).parent.parent / "src")
 
@@ -67,7 +67,7 @@ def wait_for(condition, seconds: float = 60) -> None:
 
 def test_no_answer_is_lost_when_a_busy_server_is_killed(tmp_path):
     hf_model(replace(TINY, vocab_size=VOCAB)).save_pretrained(tmp_path)
-    byte_tokenizer().save(str(tmp_path / "tokenizer.json"))
+    write_snapshot(tmp_path)
     ports, router = [free_port() for _ in range(3)], free_port()
     options = ["--model", str(tmp_path), "--device", "cpu", "--kv-gb", "0.01"]
     processes = {port: start("flux.server", port, *options) for port in ports}

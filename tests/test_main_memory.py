@@ -12,8 +12,9 @@ from flux.cost_model import T4_GUESS, CostModel
 from flux.engine import Engine
 from flux.executor import Executor, SimExecutor, TorchExecutor
 from flux.kv_cache import KVCache, MainMemory
-from flux.model import Qwen2
+from flux.model import KVPool, Model
 from flux.scheduler import Request, SchedulerConfig
+from flux.worker import AT_ONCE, Slots
 
 SIZE = 4
 
@@ -94,7 +95,7 @@ DEVICES = [
 def test_a_real_model_answers_the_same(device, overlap):
     dtype = torch.float32 if device == "cpu" else torch.float16
     weights = {k: v.to(device, dtype) for k, v in hf_model(TINY).state_dict().items()}
-    model = Qwen2(TINY, weights)
+    model = Model(TINY, weights)
     g = torch.Generator().manual_seed(4)
     chats = torch.randint(97, (6, 50), generator=g).tolist()
 
@@ -116,6 +117,22 @@ def test_a_real_model_answers_the_same(device, overlap):
     # In float16 a prompt that is computed in other pieces may round a near tie the other way.
     same = sum(map(list.__eq__, found, everything_fits))
     assert same == 18 if device == "cpu" else same >= 16
+
+
+@pytest.mark.parametrize("count", [1, AT_ONCE, 2 * AT_ONCE + 5])
+def test_copies_are_made_in_pieces(count, monkeypatch):
+    pool = KVPool(TINY, 200, SIZE, torch.float32, torch.device("cpu"))
+    pool.all.normal_()
+    slots, before, rng = Slots(pool, 200), pool.all.clone(), random.Random(0)
+    saved, kept, filled = (rng.sample(range(200), count) for _ in range(3))
+    pieces, copy = [], slots._copy
+    monkeypatch.setattr(slots, "_copy", lambda *a: pieces.append([len(x) for x in a]) or copy(*a))
+    slots.copy(dict(zip(kept, saved, strict=True)), dict(zip(filled, kept, strict=True)))
+    assert max(map(max, pieces)) <= AT_ONCE and sum(map(sum, pieces)) == 2 * count
+    # What a load brings is what the save before it took, although the blocks overlap.
+    expected = before.unflatten(1, (200, SIZE)).clone()
+    expected[:, filled] = before.unflatten(1, (200, SIZE))[:, saved]
+    assert pool.all.equal(expected.flatten(1, 2))
 
 
 def test_a_returning_prompt_comes_back_from_main_memory():

@@ -11,7 +11,7 @@ import torch.nn.functional as F
 from emulator import emulate, machine_code, needs_clang
 from test_model import TINY, engine, hf_model, prompts
 
-from flux.model import Qwen2
+from flux.model import Model
 from flux.quantized import CudaProduct, FourBit, MetalProduct, quantize, restore
 from flux.scheduler import Request
 
@@ -157,14 +157,14 @@ def save(folder, reference) -> None:
 @pytest.mark.parametrize("device", ["cpu", pytest.param("mps", marks=metal)])
 def test_a_model_with_4_bits_does_what_its_restored_weights_do(tmp_path, device):
     save(tmp_path, hf_model(EVEN))
-    model = Qwen2.load(tmp_path, device, torch.float16, bits=4)
+    model = Model.load(tmp_path, device, torch.float16, bits=4)
     assert model.dtype == torch.float16 and model.device.type == device
     matrices = {k for k, w in model.w.items() if isinstance(w, FourBit)}
     assert len(matrices) == 1 + 7 * EVEN.num_layers
     plain = {k: restore(w) if k in matrices else w.clone() for k, w in model.w.items()}
     texts = prompts(6, shared=5)
     # In float32 near ties are rare, so the outputs can be compared.
-    exact = Qwen2(EVEN, {k: w.cpu().float() for k, w in plain.items()})
+    exact = Model(EVEN, {k: w.cpu().float() for k, w in plain.items()})
     expected = engine(exact).run([Request(i, p, 12) for i, p in enumerate(texts)])
     found = engine(model).run([Request(i, p, 12) for i, p in enumerate(texts)])
     pairs = zip(

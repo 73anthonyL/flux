@@ -135,6 +135,9 @@ for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
         sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} {flags} "
            f"--attention {ATTENTION} --out results/t4_flux_{name}_{workload}.json")"""
 
+ADAPTERS = """sh("python -m pytest -q -rs tests/test_adapters.py", check=False)
+sh(f"python bench/adapters.py --model {MODEL} --out results/t4_adapters.json")"""
+
 INVARIANCE = """sh("python -m pytest -q -rs tests/test_invariant.py", check=False)
 sh(f"python bench/invariance.py --model {MODEL} --out results/t4_invariance.json")"""
 
@@ -281,6 +284,7 @@ def main() -> None:
             "memory",
             "parallel",
             "invariance",
+            "adapters",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -334,6 +338,7 @@ def main() -> None:
         "memory": [MAIN_MEMORY],
         "parallel": [PARALLEL],
         "invariance": [INVARIANCE],
+        "adapters": [ADAPTERS],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]

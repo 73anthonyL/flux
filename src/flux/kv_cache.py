@@ -38,6 +38,11 @@ def block_key(parent: Key, tokens: Sequence[int]) -> Key:
     return hashlib.blake2b(parent + array("q", tokens).tobytes(), digest_size=16).digest()
 
 
+def version_key(name: str) -> Key:
+    """Stands before the first block of a fine-tuned version of the model."""
+    return hashlib.blake2b(name.encode(), digest_size=16, person=b"version").digest()
+
+
 class BlockAllocator:
     """Reference-counted fixed-size blocks with an LRU over the reusable ones."""
 
@@ -194,6 +199,7 @@ class KVCache:
             self.allocator.on_eviction = main_memory.save
         self._tables: dict[int, list[int]] = {}
         self._keys: dict[int, list[Key]] = {}
+        self._first_parent: dict[int, Key] = {}
         self._published: dict[int, int] = {}
 
     def blocks_for(self, num_tokens: int) -> int:
@@ -207,7 +213,8 @@ class KVCache:
         size = self.block_size
         while len(keys) < count:
             i = len(keys)
-            keys.append(block_key(keys[-1] if keys else b"", tokens[i * size : (i + 1) * size]))
+            parent = keys[-1] if keys else self._first_parent.get(request_id, b"")
+            keys.append(block_key(parent, tokens[i * size : (i + 1) * size]))
         return keys
 
     @property
@@ -233,15 +240,20 @@ class KVCache:
             matched.append((key, block))
         return matched
 
-    def admit(self, request_id: int, tokens: Sequence[int], reserve: int = 0) -> int | None:
+    def admit(
+        self, request_id: int, tokens: Sequence[int], reserve: int = 0, version: str = ""
+    ) -> int | None:
         """Start a request if all of `tokens` fits with `reserve` blocks left over.
 
         Returns how many tokens were already cached, or None if it does not fit. Blocks for
         the uncached part are not taken yet; `grow` does that chunk by chunk. Blocks for what
         comes from main memory are taken, and their contents will be there when the step runs.
+        Requests only share entries if the same `version` of the model computes them.
         """
         if request_id in self._tables:
             raise ValueError(f"request {request_id} already admitted")
+        if version:
+            self._first_parent[request_id] = version_key(version)
         matched = self._match(request_id, tokens)
         here = [block for _, block in matched if block is not None]
         # Matched blocks nobody is using sit in the free pool, so taking them uses it up too.
@@ -303,3 +315,4 @@ class KVCache:
     def forget(self, request_id: int) -> None:
         """Drop the hashes of a request that holds no blocks and will not come back."""
         self._keys.pop(request_id, None)
+        self._first_parent.pop(request_id, None)

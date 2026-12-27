@@ -11,7 +11,7 @@ import torch
 import torch.nn.functional as F
 
 from flux.config import ModelConfig
-from flux.model import Qwen2
+from flux.model import Model
 
 SMALL = ModelConfig(
     vocab_size=32_000,
@@ -26,7 +26,7 @@ SMALL = ModelConfig(
 )
 
 
-def random_model(config: ModelConfig, device: str, dtype: torch.dtype) -> Qwen2:
+def random_model(config: ModelConfig, device: str, dtype: torch.dtype) -> Model:
     """Untrained weights. Speed depends on shapes, not values, so this is enough for timing."""
     d, kv = config.hidden_size, config.num_kv_heads * config.head_dim
     shapes: dict[str, tuple[int, ...]] = {
@@ -51,13 +51,13 @@ def random_model(config: ModelConfig, device: str, dtype: torch.dtype) -> Qwen2:
         }
     torch.manual_seed(0)
     weights = {n: torch.randn(s, device=device, dtype=dtype) * 0.02 for n, s in shapes.items()}
-    return Qwen2(config, weights)
+    return Model(config, weights)
 
 
-def load(model: str, device: str, dtype: torch.dtype) -> Qwen2:
+def load(model: str, device: str, dtype: torch.dtype) -> Model:
     if model == "random-small":
         return random_model(SMALL, device, dtype)
-    return Qwen2.load(Path(model), device, dtype)
+    return Model.load(Path(model), device, dtype)
 
 
 def environment(device: str) -> dict[str, str]:

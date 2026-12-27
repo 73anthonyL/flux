@@ -2,9 +2,9 @@
 
 [![tests](https://github.com/73anthonyL/flux/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/73anthonyL/flux/actions/workflows/test.yml)
 
-An LLM inference engine for Qwen2.5, written from scratch to be measured and explained. Many
-requests share one GPU through continuous batching and a paged KV cache, and a CUDA kernel attends
-over the cache blocks in place. The server speaks OpenAI's API.
+An LLM inference engine for Qwen2.5, Qwen3 and Llama 3, written from scratch to be measured and
+explained. Many requests share one GPU through continuous batching and a paged KV cache, and a CUDA
+kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 
 | | On one Tesla T4 with Qwen2.5-1.5B-Instruct |
 |---|---|
@@ -115,6 +115,10 @@ read, given what each GPU has cached. When a server is killed, another one goes 
 half-sent answers: 36 of 36 were completed on an M1, where the first design managed 8. A model too
 large for one GPU can be divided over two.
 
+**[Many versions of one model](docs/adapters.md).** LoRA adapters for different customers share the
+model and the batch. On an M1, sixteen requests for sixteen versions take 86 ms per step, and 569 ms
+one version after the other. Two published adapters reach the accuracy that their authors report.
+
 **[The same answer in any batch](docs/batch_invariance.md).** In float16, only 2 of 24 sampled
 stories came out in a batch as they did alone. The GPU library picks another kernel for another
 number of rows, and that one rounds differently. flux measures from which size on this stops, and
@@ -136,14 +140,18 @@ curl http://127.0.0.1:8000/v1/chat/completions -d '{"stream": true,
 `/metrics` has counters and latency histograms for Prometheus.
 
 The API follows OpenAI's chat and text completions, with streaming, `temperature`, `top_p`, `seed`,
-`response_format`, `tools` and `tool_choice`. Clients that arrive while others are running join the
-next step, and a client that disconnects gives its memory back. The random numbers of a request
-depend only on its `seed` and the position. In float16 the rounding still depends on who else is
-being served, and that is often enough to change a sampled answer.
-[`--batch-invariant`](docs/batch_invariance.md) prevents it at a price. The server listens on this machine only by default and has no
-authentication.
-Tested with a tiny model, and by hand with the full 1.5B weights on a T4 ([its
+`response_format`, `tools` and `tool_choice`. As in vLLM, `structured_outputs` can limit an answer
+to a list of texts. Clients that arrive while others are running join the next step, and a client
+that disconnects gives its memory back. The random numbers of a request depend only on its `seed`
+and the position. In float16 the rounding still depends on who else is being served, and that is
+often enough to change a sampled answer. [`--batch-invariant`](docs/batch_invariance.md) prevents it
+at a price. The server listens on this machine only by default and has no authentication. Tested
+with a tiny model, and by hand with the full 1.5B weights on a T4 ([its
 answers](results/t4_run2/server_answers.json)).
+
+Messages are written in the chat format that comes with the model. `chat_template_kwargs` go to that
+format, such as `{"enable_thinking": false}` for Qwen3. Tools need a model that calls them the way
+Qwen2.5 and Qwen3 do.
 
 ## Layout
 
@@ -158,15 +166,17 @@ answers](results/t4_run2/server_answers.json)).
 | `src/flux/constrain.py` | Rules out the tokens that would leave the automaton |
 | `src/flux/quantized.*` | 4-bit weights: the Metal and CUDA kernels, and a portable version |
 | `src/flux/gptq.py` | Rounds a model to 4 bits with the least harm to its outputs |
-| `src/flux/model.py` | Qwen2 forward pass over a mixed batch of decodes and prompt chunks |
+| `src/flux/model.py`, `config.py` | Forward pass over a mixed batch of decodes and prompt chunks, and the shapes of the models |
 | `src/flux/executor.py` | Runs a step on a real model or on a virtual clock |
 | `src/flux/worker.py` | The part of a step that every GPU runs |
 | `src/flux/parallel.py` | One model on several GPUs, each with a process of its own |
+| `src/flux/adapters.py` | Many LoRA adapters in the same batch |
 | `src/flux/invariant.py` | Matrix products that round the same in any batch |
 | `src/flux/graphs.py` | Records decode steps, so that one call launches all of their GPU work |
 | `src/flux/cost_model.py` | Predicts step time; includes a simpler rival model |
 | `src/flux/engine.py` | The serving loop |
-| `src/flux/tools.py` | Tool calls, in OpenAI's API and in Qwen2.5's own format |
+| `src/flux/chat.py` | From messages to tokens and back, with the chat format of the model |
+| `src/flux/tools.py` | Tool calls, in OpenAI's API and in the format of Qwen2.5 and Qwen3 |
 | `src/flux/server.py`, `monitor.py` | OpenAI-compatible HTTP server with streaming, and its metrics |
 | `src/flux/router.py`, `routing.py` | One address in front of several servers, and which one gets a request |
 | `src/flux/cluster.py` | Several simulated engines behind the router |
@@ -186,7 +196,10 @@ python bench/make_notebook.py                     # writes kaggle/flux_t4.ipynb 
 
 ## What the tests check
 
-- Logits match Hugging Face's Qwen2 for any way of cutting the prompt into chunks.
+- Logits match Hugging Face's Qwen2, Qwen3 and Llama for any way of cutting the prompt into chunks,
+  with tiny random models. With the real weights of Qwen2.5-0.5B, Qwen3-0.6B and SmolLM2-360M,
+  which is a Llama, all 24 greedy answers are the same in float32
+  ([`architectures.py`](bench/architectures.py)).
 - Batching, sharing, chunking and preemption do not change a request's output tokens, and neither
   does the kernel. This is tested in float32, where rounding hardly ever decides.
 - Both kernels match a float32 reference on histories of awkward lengths. Without an NVIDIA GPU,
@@ -202,6 +215,7 @@ python bench/make_notebook.py                     # writes kaggle/flux_t4.ipynb 
 
 ## Limits
 
-- Qwen2 architecture only. The server has no stop strings or log probabilities.
+- No other architectures and no mixtures of experts. The server has no stop strings or log
+  probabilities.
 - The kernels need float16 and heads whose width is a multiple of 32. Anything else copies.
 - Prompt chunks still copy their blocks. Hundreds of queries share that copy, so it matters less.

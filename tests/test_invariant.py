@@ -16,7 +16,7 @@ from flux.engine import Engine
 from flux.executor import TorchExecutor, choose, choose_invariantly
 from flux.invariant import MOST, STEP, Invariant, least_rows
 from flux.kv_cache import KVCache, MainMemory
-from flux.model import Qwen2
+from flux.model import Model
 from flux.paged_attention import (
     CudaAttention,
     MetalAttention,
@@ -126,7 +126,7 @@ def model(request):
     config = replace(TINY, hidden_size=128, num_heads=4, vocab_size=300, intermediate_size=700)
     dtype = torch.float32 if request.param == "cpu" else torch.float16
     weights = {k: v.to(request.param, dtype) for k, v in hf_model(config).state_dict().items()}
-    return Qwen2(config, weights)
+    return Model(config, weights)
 
 
 def logits_of(model, requests, monkeypatch, blocks: int = 200, slots: int = 0, **settings) -> dict:
@@ -216,11 +216,11 @@ def test_tokens_are_drawn_for_a_fixed_number_of_rows(monkeypatch, count):
 
 def test_what_cannot_be_invariant_is_refused():
     weights = dict(hf_model(TINY).state_dict())
-    whole = Qwen2(TINY, dict(weights))
+    whole = Model(TINY, dict(weights))
     whole.make_invariant()
     with pytest.raises(ValueError, match="padded"):
         TorchExecutor(whole, 8, 4, record=lambda work: work)
     wide = replace(TINY, hidden_size=192, intermediate_size=96)
     rounded = {k: quantize(v) if v.ndim == 2 else v for k, v in hf_model(wide).state_dict().items()}
     with pytest.raises(ValueError, match="16 or 32 bits"):
-        Qwen2(wide, rounded).make_invariant()
+        Model(wide, rounded).make_invariant()

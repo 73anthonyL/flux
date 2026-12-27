@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import random
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -499,6 +499,16 @@ class Grammar:
                 if longest == LENGTHS[-1] or '"maxLength"' not in json.dumps(schema):
                     raise
         self.accepting = self.distance == 0
+
+    @classmethod
+    def of_texts(cls, texts: Sequence[str]) -> Grammar:
+        """One of these, as it is and without quotes."""
+        grammar, builder = cls.__new__(cls), Builder(None)
+        start = builder.state()
+        ways = [lambda at, text=text: builder.text(at, text) for text in texts]
+        grammar.table, grammar.distance = determinize(builder, start, builder.either(start, ways))
+        grammar.accepting = grammar.distance == 0
+        return grammar
 
     def walk(self, state: int, data: bytes) -> int:
         for byte in data:

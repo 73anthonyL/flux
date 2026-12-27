@@ -6,8 +6,8 @@ requires-python = ">=3.11"
 dependencies = ["torch>=2.4", "numpy", "safetensors"]
 
 [project.optional-dependencies]
-server = ["tokenizers"]
-dev = ["jsonschema[format]", "pytest", "ruff", "transformers", "tokenizers"]
+server = ["jinja2", "tokenizers"]
+dev = ["jsonschema[format]", "pytest", "ruff", "transformers", "jinja2", "tokenizers"]
 
 [build-system]
 requires = ["setuptools>=68"]

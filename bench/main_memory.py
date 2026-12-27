@@ -115,9 +115,9 @@ def measure(args: argparse.Namespace) -> dict:
     import torch
     from common import environment
 
-    from flux.model import Qwen2
+    from flux.model import Model
 
-    model = Qwen2.load(args.model, args.device, torch.float16)
+    model = Model.load(args.model, args.device, torch.float16)
     slots = blocks_in(max(args.main_memory_gb))
     executor = TorchExecutor(model, blocks_in(args.kv_gb), BLOCK, num_slots=slots)
     speeds = copy_speed(executor)

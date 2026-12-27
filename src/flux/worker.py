@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from itertools import chain
+from itertools import chain, islice
 
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 
+from .adapters import Bank
 from .invariant import Invariant
-from .model import Batch, DecodeGroup, KVPool, PromptChunk, Qwen2
+from .model import Batch, DecodeGroup, KVPool, Model, PromptChunk
 from .paged_attention import DecodeAttention, best_attention
 
 Copies = dict[int, int]
@@ -32,6 +34,7 @@ class Layout:
     chunks: list[tuple[int, int, list[int]]]  # first position, last position + 1, blocks
     saves: Copies  # to main memory, slot -> block
     loads: Copies  # and from there, block -> slot
+    adapters: list[int]  # each token's slot in the bank of adapters or -1, empty if nobody has one
 
 
 def upload(values: list, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
@@ -40,6 +43,16 @@ def upload(values: list, dtype: torch.dtype, device: torch.device) -> torch.Tens
     if device.type == "cuda":
         return torch.tensor(values, dtype=dtype, pin_memory=True).to(device, non_blocking=True)
     return torch.tensor(values, dtype=dtype, device=device)
+
+
+AT_ONCE = 64
+"""Blocks to copy together, 29 MB for Qwen2.5-1.5B."""
+
+
+def batched(items: Iterable, size: int) -> Iterator[list]:
+    items = iter(items)
+    while part := list(islice(items, size)):
+        yield part
 
 
 class Slots:
@@ -65,6 +78,13 @@ class Slots:
         return (first[:, None] + torch.arange(size, device=device)).flatten()
 
     def copy(self, saves: dict[int, int], loads: dict[int, int]) -> None:
+        """All saves, then all loads. In pieces, since each takes its size in free GPU memory."""
+        for part in batched(saves.items(), AT_ONCE):
+            self._copy(dict(part), {})
+        for part in batched(loads.items(), AT_ONCE):
+            self._copy({}, dict(part))
+
+    def _copy(self, saves: dict[int, int], loads: dict[int, int]) -> None:
         whole = self.pool.all
         tensors, _, heads, width = whole.shape
         if saves:
@@ -85,13 +105,15 @@ class Worker:
 
     def __init__(
         self,
-        model: Qwen2,
+        model: Model,
         num_blocks: int,
         block_size: int,
         num_slots: int = 0,
         decode_attention: DecodeAttention | None = None,
+        bank: Bank | None = None,
     ) -> None:
         self.model = model
+        self.bank = bank
         self.block_size = block_size
         self.invariant = isinstance(model.product, Invariant)
         self.decode_attention = decode_attention or best_attention(
@@ -112,10 +134,11 @@ class Worker:
         size, device = self.block_size, self.model.device
         # A transfer to the GPU costs about the same whatever its size, so make only one.
         lists = [layout.tokens, layout.positions, layout.slots, layout.sample, layout.pending]
-        lists += [layout.source, layout.tables, layout.lengths]
+        lists += [layout.source, layout.tables, layout.lengths, layout.adapters]
         lists += [blocks for _, _, blocks in layout.chunks]
         packed = upload([*chain(*lists)], torch.int32, device).split([len(x) for x in lists])
-        tokens, positions, slots, sample, pending, source, tables, lengths, *chunk_blocks = packed
+        tokens, positions, slots, sample, pending, source, tables, lengths = packed[:8]
+        adapters, *chunk_blocks = packed[8:]
         if len(pending):
             if self.model.rank == 0:
                 tokens[pending] = chosen[source]
@@ -134,6 +157,9 @@ class Worker:
             tables = torch.cat([F.pad(t, (0, width - t.shape[1])) for t in histories])
             group = DecodeGroup(tables, lengths.int())
             return Batch(tokens, positions, slots.long(), sample, len(tokens), group, [])
+        in_use = None
+        if layout.adapters:
+            in_use = self.bank.in_use(adapters, max(layout.adapters) + 1)
         prompt_chunks, begin = [], num_decodes
         for (first, last, _), table in zip(layout.chunks, chunk_blocks, strict=True):
             context = torch.arange(len(table) * size, device=device)
@@ -156,4 +182,5 @@ class Worker:
             num_decodes=num_decodes,
             decodes=DecodeGroup(tables.view(num_decodes, -1), lengths) if num_decodes else None,
             chunks=prompt_chunks,
+            adapters=in_use,
         )

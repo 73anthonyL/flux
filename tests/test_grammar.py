@@ -14,7 +14,7 @@ from test_model import TINY, engine, hf_model
 
 from flux.constrain import AT_ONCE, Guide, Rules, Vocabulary, allowed
 from flux.grammar import DEAD, Grammar
-from flux.model import Qwen2
+from flux.model import Model
 from flux.patterns import Unsupported
 from flux.scheduler import Request
 from flux.schemas import misses
@@ -338,6 +338,16 @@ def test_what_cannot_be_guaranteed_is_refused(schema):
         Grammar(schema)
 
 
+def test_one_of_a_few_texts():
+    texts = [" Bear", " Bearish", "é", '"x"\n', " Bull"]
+    grammar, rng = Grammar.of_texts(texts), random.Random(0)
+    written = {grammar.random_text(rng, wander).decode() for wander in range(9) for _ in range(40)}
+    assert written == set(texts)
+    assert grammar.forced(1) == b"" and grammar.forced(grammar.walk(1, b" Bu")) == b"ll"
+    for wrong in ("Bear", " Bea", " Bearishly", ""):
+        assert not grammar.accepting[grammar.walk(1, wrong.encode())]
+
+
 def test_text_without_a_choice_is_known_in_advance():
     grammar = Grammar(PERSON)
     assert grammar.forced(1) == b'{"name": "'
@@ -454,7 +464,7 @@ def test_guesses_never_break_the_rules():
 @pytest.fixture(scope="module")
 def model():
     config = replace(TINY, vocab_size=700)
-    return Qwen2(config, dict(hf_model(config).state_dict()))
+    return Model(config, dict(hf_model(config).state_dict()))
 
 
 @pytest.mark.parametrize("num_blocks", [400, 60])

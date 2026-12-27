@@ -1,4 +1,4 @@
-"""Tool calls: OpenAI's API on the outside, the format Qwen2.5 was trained on inside.
+"""Tool calls: OpenAI's API on the outside, the format of Qwen2.5 and Qwen3 inside.
 
 The model announces a call with the token <tool_call> and then writes the name of a function and its
 arguments as JSON. From that token on, the output is held to the schemas of the functions.
@@ -15,13 +15,6 @@ from .grammar import MARKS, Grammar
 from .patterns import Unsupported
 
 BEGIN, END = "<tool_call>", "</tool_call>"
-INSTRUCTIONS = (
-    "\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
-    "You are provided with function signatures within <tools></tools> XML tags:\n<tools>{}\n"
-    "</tools>\n\nFor each function call, return a json object with function name and arguments "
-    "within <tool_call></tool_call> XML tags:\n<tool_call>\n"
-    '{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>'
-)
 
 
 class BadTools(ValueError):
@@ -32,22 +25,23 @@ def json_text(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def instructions(tools: list[dict]) -> str:
-    """What the system prompt says about the tools."""
-    return INSTRUCTIONS.format("".join("\n" + json_text(tool) for tool in tools))
-
-
-def earlier_calls(calls: object) -> str:
-    """The calls of an earlier assistant message, as the model wrote them."""
-    text = ""
+def earlier_calls(calls: object) -> list[dict]:
+    """The calls of an earlier assistant message as the model's chat format needs them. OpenAI's
+    clients send the arguments back as text, and here they are an object."""
     try:
-        for call in calls:
-            name, arguments = call["function"]["name"], call["function"]["arguments"]
-            arguments = json.loads(arguments) if isinstance(arguments, str) else arguments
-            text += f'\n{BEGIN}\n{{"name": "{name}", "arguments": {json_text(arguments)}}}\n{END}'
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": call["function"]["name"],
+                    "arguments": json.loads(arguments) if isinstance(arguments, str) else arguments,
+                },
+            }
+            for call in calls
+            for arguments in [call["function"]["arguments"]]
+        ]
     except (KeyError, TypeError, ValueError) as error:
         raise BadTools("tool_calls need a function with a name and arguments in JSON") from error
-    return text
 
 
 def check(tools: object) -> list[dict]:

@@ -55,6 +55,8 @@ class Request:
     session: int | None = None
     guide: Guide | None = None
     """Which tokens may follow the output so far, if it has to match a schema."""
+    adapter: str | None = None
+    """The fine-tuned version of the model that should answer, see adapters.py."""
     begun: tuple[int, ...] = ()
     """The beginning of the output, if another server wrote it before it failed."""
 
@@ -126,6 +128,8 @@ class SchedulerConfig:
     draft_rows: int = 32
     """Decodes plus guesses a step may hold before guessing stops. A GPU runs a few dozen for
     almost the price of one. Beyond that, wrong guesses would slow everyone down."""
+    max_adapters: int = 0
+    """Different adapters that running requests may have, as many as fit on the GPU."""
     overlap: bool = False
     """Launch each step before the tokens of the step before are known. The GPU then never waits
     for the next plan, but a stop token is noticed one step late."""
@@ -156,6 +160,8 @@ class Scheduler:
     def add(self, request: Request) -> None:
         if self.config.overlap and request.guide:
             raise ValueError("a schema needs the last token, which overlapping does not wait for")
+        if request.adapter and not self.config.max_adapters:
+            raise ValueError("there is no room for adapters")
         # The final sampled token is never fed back, so it needs no KV slot. A request that
         # fits alone can always finish, which is what guarantees the engine makes progress.
         longest = len(request.prompt) + request.max_new_tokens - 1
@@ -259,7 +265,14 @@ class Scheduler:
         reserve = int(self.config.admission_reserve * self.cache.allocator.num_blocks)
         while self.waiting and len(self.running) < self.config.max_running and budget > 0:
             request = self.waiting[0]
-            cached = self.cache.admit(request.id, request.tokens, reserve if self.running else 0)
+            if self._too_many_adapters(request):
+                return False
+            cached = self.cache.admit(
+                request.id,
+                request.tokens,
+                reserve if self.running else 0,
+                version=request.adapter or "",
+            )
             if cached is None:
                 return False
             count = len(request.tokens) - cached
@@ -281,6 +294,10 @@ class Scheduler:
             plan[request.id] = Chunk(request, cached, count)
             budget = max(0, budget - count)
         return budget == 0
+
+    def _too_many_adapters(self, request: Request) -> bool:
+        used = {r.adapter for r in self.running if r.adapter}
+        return len(used | {request.adapter} - {None}) > self.config.max_adapters
 
     def _preempt(self, request: Request) -> None:
         """Take a request's memory back. It restarts from its tokens, which are kept."""

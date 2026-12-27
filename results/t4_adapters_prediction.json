@@ -1,0 +1,85 @@
+{
+ "predicted": true,
+ "hardware": "results/t4_run3/hardware.json",
+ "rank": 16,
+ "bytes_of_an_adapter": 56655872,
+ "rows": [
+  {
+   "requests": 16,
+   "versions": 1,
+   "plain_step_s": 0.01807457961849897,
+   "mixed_step_s": 0.020646374656450778,
+   "one_version_after_the_other_s": 0.01807457961849897
+  },
+  {
+   "requests": 16,
+   "versions": 2,
+   "plain_step_s": 0.01807457961849897,
+   "mixed_step_s": 0.02088319442722389,
+   "one_version_after_the_other_s": 0.03564867372953413
+  },
+  {
+   "requests": 16,
+   "versions": 4,
+   "plain_step_s": 0.01807457961849897,
+   "mixed_step_s": 0.021356833968770098,
+   "one_version_after_the_other_s": 0.07079686195160445
+  },
+  {
+   "requests": 16,
+   "versions": 8,
+   "plain_step_s": 0.01807457961849897,
+   "mixed_step_s": 0.02230411305186252,
+   "one_version_after_the_other_s": 0.14109323839574509
+  },
+  {
+   "requests": 16,
+   "versions": 16,
+   "plain_step_s": 0.01807457961849897,
+   "mixed_step_s": 0.024198671218047363,
+   "one_version_after_the_other_s": 0.2816859912840264
+  },
+  {
+   "requests": 32,
+   "versions": 1,
+   "plain_step_s": 0.01857506512596278,
+   "mixed_step_s": 0.021146860163914587,
+   "one_version_after_the_other_s": 0.01857506512596278
+  },
+  {
+   "requests": 32,
+   "versions": 2,
+   "plain_step_s": 0.01857506512596278,
+   "mixed_step_s": 0.021383679934687698,
+   "one_version_after_the_other_s": 0.03614915923699794
+  },
+  {
+   "requests": 32,
+   "versions": 4,
+   "plain_step_s": 0.01857506512596278,
+   "mixed_step_s": 0.021857319476233907,
+   "one_version_after_the_other_s": 0.07129734745906827
+  },
+  {
+   "requests": 32,
+   "versions": 8,
+   "plain_step_s": 0.01857506512596278,
+   "mixed_step_s": 0.02280459855932633,
+   "one_version_after_the_other_s": 0.1415937239032089
+  },
+  {
+   "requests": 32,
+   "versions": 16,
+   "plain_step_s": 0.01857506512596278,
+   "mixed_step_s": 0.024699156725511172,
+   "one_version_after_the_other_s": 0.28218647679149017
+  },
+  {
+   "requests": 32,
+   "versions": 32,
+   "plain_step_s": 0.01857506512596278,
+   "mixed_step_s": 0.028488273057880868,
+   "one_version_after_the_other_s": 0.5633719825680528
+  }
+ ]
+}

@@ -17,7 +17,7 @@ from flux.cost_model import T4_GUESS, CostModel, StepShape
 from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.kv_cache import KVCache, MainMemory
-from flux.model import Qwen2, divided
+from flux.model import Model, divided
 from flux.quantized import FourBit, quantize, restore
 from flux.scheduler import Request, SchedulerConfig
 
@@ -70,7 +70,7 @@ def serve(executor: TorchExecutor, seed: int, **settings):
 @pytest.mark.parametrize("settings", [{}, {"overlap": True}, {"draft_tokens": 3}])
 @pytest.mark.parametrize("seed", range(3))
 def test_two_shares_answer_like_the_whole(saved, pair, seed, settings):
-    whole = TorchExecutor(Qwen2.load(saved, "cpu", torch.float32), BLOCKS, SIZE, num_slots=SLOTS)
+    whole = TorchExecutor(Model.load(saved, "cpu", torch.float32), BLOCKS, SIZE, num_slots=SLOTS)
     expected, _, _ = serve(whole, seed, **settings)
     actual, run, cache = serve(pair, seed, **settings)
     assert actual == expected and len(actual) == 14
@@ -80,7 +80,7 @@ def test_two_shares_answer_like_the_whole(saved, pair, seed, settings):
 
 
 def test_logits_are_those_of_the_whole(saved, pair):
-    whole = TorchExecutor(Qwen2.load(saved, "cpu", torch.float32), BLOCKS, SIZE)
+    whole = TorchExecutor(Model.load(saved, "cpu", torch.float32), BLOCKS, SIZE)
     prompt = list(range(30))
     logits = []
     for executor in (whole, pair):
@@ -97,8 +97,8 @@ def test_logits_are_those_of_the_whole(saved, pair):
 
 
 def test_a_share_is_half_of_every_layer(saved):
-    whole = Qwen2.load(saved, "cpu", torch.float32)
-    shares = [Qwen2.load(saved, "cpu", torch.float32, rank=r, gpus=2) for r in range(2)]
+    whole = Model.load(saved, "cpu", torch.float32)
+    shares = [Model.load(saved, "cpu", torch.float32, rank=r, gpus=2) for r in range(2)]
     halved = 0
     for name, weight in whole.w.items():
         parts = [share.w[name] for share in shares]
@@ -125,7 +125,7 @@ def test_shares_of_a_rounded_matrix_are_the_same_numbers(saved, tmp_path):
     save_file(kept | words | lines, tmp_path / "model.safetensors")
     (tmp_path / "config.json").write_text((saved / "config.json").read_text())
     for path, bits in ((tmp_path, 16), (saved, 4)):  # rounded before, and while loading
-        shares = [Qwen2.load(path, "cpu", torch.float32, bits, rank=r, gpus=2) for r in range(2)]
+        shares = [Model.load(path, "cpu", torch.float32, bits, rank=r, gpus=2) for r in range(2)]
         for name, weight in rounded.items():
             parts = [share.w[name] for share in shares]
             assert all(isinstance(part, FourBit) for part in parts)
@@ -175,10 +175,10 @@ def test_if_one_process_dies_all_do(tmp_path, victim):
     """So that a router sees that the server is gone, and no process keeps a GPU's memory."""
     pytest.importorskip("tokenizers")
     from test_fleet import ask, free_port, start, wait_for
-    from test_server import VOCAB, byte_tokenizer
+    from test_server import VOCAB, write_snapshot
 
     hf_model(replace(CONFIG, vocab_size=VOCAB)).save_pretrained(tmp_path)
-    byte_tokenizer().save(str(tmp_path / "tokenizer.json"))
+    write_snapshot(tmp_path)
     port = free_port()
     options = ["--model", str(tmp_path), "--device", "cpu", "--kv-gb", "0.01", "--gpus", "2"]
     leader = start("flux.server", port, *options)

@@ -24,7 +24,7 @@ import torch
 from torch import Tensor
 
 from .config import ModelConfig
-from .model import Batch, KVPool, PromptChunk, Qwen2, rope
+from .model import Batch, KVPool, Model, PromptChunk, rope, rope_speeds
 from .paged_attention import GatherAttention
 from .quantized import GROUP, FourBit, fit, nearest, pack, quantize
 
@@ -111,18 +111,18 @@ def round_model(path: Path, texts: Tensor, device: str, say=print) -> dict[str, 
     single = replace(config, num_layers=1)
     pool = KVPool(single, length, 1, dtype, torch.device(device))
     batch, attention = text_batch(length, device, dtype), GatherAttention(1)
-    cos, sin = rope(config, batch.positions, dtype)
+    cos, sin = rope(rope_speeds(config, batch.positions.device), batch.positions, dtype)
     states = outside["model.embed_tokens.weight"][texts.to(device)]
     result: dict[str, Tensor | FourBit] = {}
 
-    def run(model: Qwen2) -> Tensor:
+    def run(model: Model) -> Tensor:
         return torch.stack([model.layer(0, x, cos, sin, batch, pool, attention) for x in states])
 
     for i in range(config.num_layers):
         began, prefix = time.perf_counter(), f"model.layers.{i}."
         weights = files.starting(prefix, device, dtype)
         here = {f"model.layers.0.{name}": w for name, w in weights.items()}
-        model = Qwen2(single, here | outside)
+        model = Model(single, here | outside)
         moments = Moments(model)
         run(model)
         # Matrices that share their input are joined in the model and rounded together.
@@ -132,12 +132,12 @@ def round_model(path: Path, texts: Tensor, device: str, say=print) -> dict[str, 
             sizes = [len(here[n]) for n in names]
             rounded = compensate(joined, moments.sums.pop(key))
             here.update(zip(names, rounded.split(sizes), strict=True))
-        states = run(Qwen2(single, here | outside))
+        states = run(Model(single, here | outside))
         for name, w in here.items():
             result[prefix + name.removeprefix("model.layers.0.")] = w.to("cpu")
         say(f"layer {i + 1} of {config.num_layers}: {time.perf_counter() - began:.0f} s")
 
-    last = Qwen2(replace(config, num_layers=0), outside)
+    last = Model(replace(config, num_layers=0), outside)
     inputs = (last.norm(x, "model.norm.weight").float() for x in states)
     head = compensate(last.head, sum(x.T @ x for x in inputs))
     result["model.norm.weight"] = outside["model.norm.weight"]
@@ -158,7 +158,7 @@ def inside(part: Tensor, whole: Tensor) -> bool:
 class Moments:
     """Adds up x x^T over all inputs x of each matrix of a model."""
 
-    def __init__(self, model: Qwen2) -> None:
+    def __init__(self, model: Model) -> None:
         self.weights: dict[int, Tensor] = {}
         self.sums: dict[int, Tensor] = {}
         self.linear = model.linear

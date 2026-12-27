@@ -11,8 +11,10 @@ step and compute their share. If one process ends, all of them do.
 
 from __future__ import annotations
 
+import atexit
 import os
 import pickle
+import shutil
 import sys
 import tempfile
 import threading
@@ -23,7 +25,7 @@ from pathlib import Path
 import torch
 import torch.distributed as dist
 
-from .model import Qwen2
+from .model import Model
 from .worker import Layout, Worker
 
 
@@ -47,7 +49,7 @@ def follow(
     threading.Thread(target=lambda: (parent_process().join(), stop()), daemon=True).start()
     torch.set_num_threads(max(1, torch.get_num_threads() // gpus))
     join(folder, load[0], rank, gpus)
-    model = Qwen2.load(path, *load, rank=rank, gpus=gpus)
+    model = Model.load(path, *load, rank=rank, gpus=gpus)
     steps.send("loaded")
     worker = Worker(model, *steps.recv())
     while True:
@@ -92,13 +94,14 @@ def load(
     gpus: int,
     bits: int = 16,
     lost: Callable[[], None] = stop,
-) -> tuple[Qwen2, Followers]:
+) -> tuple[Model, Followers]:
     """This process's share of the model, and the processes with the others."""
     if device not in ("cuda", "cpu"):
         raise ValueError(f"a model can be split over NVIDIA GPUs, not over {device}")
     if device == "cuda" and torch.cuda.device_count() < gpus:
         raise ValueError(f"{gpus} GPUs asked for, but there are {torch.cuda.device_count()}")
     folder = tempfile.mkdtemp(prefix="flux_")
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
     context, here, processes = get_context("spawn"), [], []
     for rank in range(1, gpus):
         ours, theirs = context.Pipe()
@@ -114,7 +117,7 @@ def load(
     followers = Followers(here, processes)
     threading.Thread(target=followers.watch, args=(lost,), daemon=True).start()
     join(folder, device, 0, gpus)
-    model = Qwen2.load(path, device, dtype, bits, rank=0, gpus=gpus)
+    model = Model.load(path, device, dtype, bits, rank=0, gpus=gpus)
     for steps in here:
         steps.recv()
     return model, followers

@@ -36,13 +36,13 @@ not take down all of them."""
 
 def prompt_keys(body: dict, key_tokens: int) -> tuple[list[Key], int]:
     """What identifies the start of the prompt, and about how many tokens the prompt has."""
-    prompt = body.get("prompt")
-    if isinstance(prompt, list) and all(type(token) is int for token in prompt):
-        return prefix_keys(prompt, key_tokens), len(prompt)
+    prompt, version = body.get("prompt"), str(body.get("model") or "")
+    if isinstance(prompt, list) and all(type(t) is int and 0 <= t < 2**31 for t in prompt):
+        return prefix_keys(prompt, key_tokens, version), len(prompt)
     # The tools come first, as they do in the prompt that the model sees.
     text = prompt or [body.get("tools"), body.get("messages")]
     data = json.dumps(text).encode()
-    return prefix_keys(data, key_tokens * TOKEN_BYTES), len(data) // TOKEN_BYTES
+    return prefix_keys(data, key_tokens * TOKEN_BYTES, version), len(data) // TOKEN_BYTES
 
 
 class Fleet:

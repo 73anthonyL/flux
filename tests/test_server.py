@@ -10,7 +10,9 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 
+import jinja2
 import pytest
 import torch
 from test_model import TINY, hf_model
@@ -18,17 +20,19 @@ from test_model import TINY, hf_model
 from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.kv_cache import KVCache
-from flux.model import Qwen2
+from flux.model import Model
 from flux.scheduler import Request, SchedulerConfig
 
 tokenizers = pytest.importorskip("tokenizers")
+transformers = pytest.importorskip("transformers")
 from flux import tools  # noqa: E402
+from flux.chat import Text  # noqa: E402
 from flux.compiler import Compiler, compile_now  # noqa: E402
 from flux.constrain import MARKS, token_bytes  # noqa: E402
 from flux.grammar import Grammar  # noqa: E402
 from flux.monitor import Histogram, write  # noqa: E402
 from flux.patterns import Unsupported  # noqa: E402
-from flux.server import Formats, HttpServer, Serving, Text, make_handler  # noqa: E402
+from flux.server import Formats, HttpServer, Serving, make_handler  # noqa: E402
 from flux.web import BadRequest  # noqa: E402
 
 BLOCKS = 400
@@ -62,16 +66,41 @@ def byte_tokenizer():
     return tokenizer
 
 
+TEMPLATE = """{{ bos_token }}{% if tools %}
+<|im_start|>system
+{% for tool in tools %}{{ tool | tojson }}
+{% endfor %}Answer with <tool_call>{"name": .., "arguments": ..}</tool_call><|im_end|>
+{% endif %}
+{% for message in messages %}
+    {% if message.role == "system" and not loop.first %}
+        {{- raise_exception("the system message must be first") }}
+    {% endif %}
+    {{- "<|im_start|>" + message.role + "\n" + message.content }}
+    {%- for call in message.tool_calls or [] %}
+        {{- "<tool_call>" + call.function | tojson + "</tool_call>" }}
+    {%- endfor %}
+    {{- "<|im_end|>\n" }}
+{% endfor %}
+{{- "<|im_start|>assistant\n" if add_generation_prompt }}
+{%- if quick is defined %}{{ quick | tojson(indent=1) }}{% endif %}"""
+
+
+def byte_text() -> Text:
+    tokenizer = byte_tokenizer()
+    ends = map(tokenizer.token_to_id, ("<|im_end|>", "<|endoftext|>"))
+    return Text(tokenizer, ends, TEMPLATE, {"bos_token": ""})
+
+
 def make_engine(overlap: bool = False) -> Engine:
     config = replace(TINY, vocab_size=VOCAB)
-    model = Qwen2(config, dict(hf_model(config).state_dict()))
+    model = Model(config, dict(hf_model(config).state_dict()))
     settings = SchedulerConfig(max_running=16, max_step_tokens=64, overlap=overlap)
     return Engine(TorchExecutor(model, BLOCKS, 4), KVCache(BLOCKS, 4), settings)
 
 
 @pytest.fixture(params=[False, True], ids=["in turn", "overlapped"])
 def server(request):
-    text = Text(byte_tokenizer())
+    text = byte_text()
     serving = Serving(make_engine(request.param))
     formats = Formats(text, VOCAB, torch.device("cpu"))
     handler = make_handler(serving, text, formats, "tiny")
@@ -146,7 +175,7 @@ def test_generation_ends_at_a_stop_token(server):
 
 
 def test_text_hides_special_tokens_and_waits_for_whole_characters():
-    text = Text(byte_tokenizer())
+    text = byte_text()
     first, second = text.encode("é")  # one character, two tokens
     end = text.tokenizer.token_to_id("<|im_end|>")
     assert list(text.pieces([*text.encode("a"), first, second, end])) == ["a", "é"]
@@ -187,6 +216,9 @@ def test_disconnecting_frees_the_memory(server):
         {"prompt": "x", "temperature": -1},
         {"prompt": "x", "top_p": "high"},
         {"prompt": "x", "n": 2},
+        {"prompt": "\ud800"},  # half a character
+        {"prompt": "x", "stream": True, "answer_so_far": "\ud800"},
+        {"prompt": "x", "response_format": "json_schema"},
     ],
 )
 def test_bad_requests_are_refused(server, body):
@@ -210,41 +242,108 @@ def test_an_engine_failure_reaches_the_client(server):
 MODEL_DIR = os.environ.get("FLUX_TEST_MODEL")
 
 
-@pytest.mark.skipif(MODEL_DIR is None, reason="set FLUX_TEST_MODEL to a Qwen2.5 snapshot directory")
-def test_chat_format_matches_the_official_template():
-    transformers = pytest.importorskip("transformers")
-    official = transformers.AutoTokenizer.from_pretrained(MODEL_DIR)
-    text = Text(tokenizers.Tokenizer.from_file(f"{MODEL_DIR}/tokenizer.json"))
-    user = {"role": "user", "content": "What is 2+2? <b>é</b>"}
-    turns = [user, {"role": "assistant", "content": "4"}, {"role": "user", "content": "Sure?"}]
-    for messages in ([user], turns, [{"role": "system", "content": "Be brief."}, user]):
+USER = {"role": "user", "content": "What is 2+2? <b>é</b>"}
+CALLED = {"name": "get_weather", "arguments": {"city": "Zürich", "days": 2}}
+CALL = {"id": "x", "type": "function", "function": CALLED}
+
+
+def check_chat_format(folder: str) -> Text:
+    """The same tokens as Hugging Face makes of the same files."""
+    official, text = transformers.AutoTokenizer.from_pretrained(folder), Text.load(Path(folder))
+
+    def check(messages, tools=None, **options):
         expected = official.apply_chat_template(
-            messages, add_generation_prompt=True, tokenize=False
+            messages, tools=tools, add_generation_prompt=True, tokenize=False, **options
         )
         ids = official(expected, add_special_tokens=False)["input_ids"]
-        assert text.chat_prompt(messages) == ids
-    assert len(text.stop_tokens) == 2
+        assert text.chat_prompt(messages, tools or (), options) == ids
 
-    called = {"name": "get_weather", "arguments": {"city": "Zürich", "days": 2}}
-    call = {"id": "x", "type": "function", "function": called}
-    result = {"role": "tool", "tool_call_id": "x", "content": '{"sky": "clear"}'}
-    for before in ("", "Let me look."):
-        asked = {"role": "assistant", "content": before, "tool_calls": [call, call]}
-        for messages in (
-            [user],
-            [{"role": "system", "content": "Be brief."}, user, asked, result, result, user],
-            [user, asked, result],
-        ):
-            expected = official.apply_chat_template(
-                messages, tools=[WEATHER, TIME], add_generation_prompt=True, tokenize=False
-            )
-            ids = official(expected, add_special_tokens=False)["input_ids"]
-            assert text.chat_prompt(messages, [WEATHER, TIME]) == ids
-    # OpenAI's clients send the arguments back as text.
-    as_text = called | {"arguments": json.dumps(called["arguments"])}
-    asked = {"role": "assistant", "content": None, "tool_calls": [call | {"function": as_text}]}
-    same = {"role": "assistant", "content": "", "tool_calls": [call]}
-    assert text.chat_prompt([user, asked]) == text.chat_prompt([user, same])
+    system = {"role": "system", "content": "Be brief."}
+    turns = [USER, {"role": "assistant", "content": "4"}, {"role": "user", "content": "Sure?"}]
+    for messages in ([USER], turns, [system, USER]):
+        check(messages)
+        check(messages, enable_thinking=False)
+    if text.can_call:
+        result = {"role": "tool", "tool_call_id": "x", "content": '{"sky": "clear"}'}
+        for before in ("", "Let me look."):
+            asked = {"role": "assistant", "content": before, "tool_calls": [CALL, CALL]}
+            check([USER], [WEATHER, TIME])
+            check([system, USER, asked, result, result, USER], [WEATHER, TIME])
+            check([USER, asked, result], [WEATHER, TIME])
+        # OpenAI's clients send the arguments back as text.
+        as_text = CALL | {"function": CALLED | {"arguments": json.dumps(CALLED["arguments"])}}
+        asked = {"role": "assistant", "content": None, "tool_calls": [as_text]}
+        same = {"role": "assistant", "content": "", "tool_calls": [CALL]}
+        assert text.chat_prompt([USER, asked]) == text.chat_prompt([USER, same])
+    assert text.prompt("Once") == official("Once")["input_ids"]
+    return text
+
+
+@pytest.mark.skipif(MODEL_DIR is None, reason="set FLUX_TEST_MODEL to the snapshot of a model")
+def test_chat_format_of_a_real_model():
+    assert check_chat_format(MODEL_DIR).stop_tokens
+
+
+def write_snapshot(folder: Path, template: object = TEMPLATE, ends: object = (257, 258)) -> None:
+    tokenizer = byte_tokenizer()
+    begin = ("<|im_start|>", 256)
+    tokenizer.post_processor = tokenizers.processors.TemplateProcessing(
+        single="<|im_start|> $A", special_tokens=[begin]
+    )
+    tokenizer.save(str(folder / "tokenizer.json"))
+    config = {"tokenizer_class": "PreTrainedTokenizerFast", "bos_token": begin[0]}
+    (folder / "tokenizer_config.json").write_text(json.dumps(config | {"chat_template": template}))
+    (folder / "generation_config.json").write_text(json.dumps({"eos_token_id": ends}))
+
+
+def test_chat_format_comes_from_the_files_of_the_model(tmp_path):
+    write_snapshot(tmp_path)
+    text = check_chat_format(tmp_path)
+    assert text.can_call and text.stop_tokens == {257, 258}
+    assert text.prompt("a")[0] == 256 and text.encode("a")[0] != 256
+    (tmp_path / "generation_config.json").unlink()
+    (tmp_path / "config.json").write_text('{"eos_token_id": 258, "vocab_size": 300}')
+    text = Text.load(tmp_path)
+    assert text.stop_tokens == {258}
+    assert text.known([299]) == [299]  # the model may choose it, though it has no text
+    with pytest.raises(BadRequest, match="does not exist"):
+        text.known([300])
+    without = tokenizers.Tokenizer(tokenizers.models.BPE(vocab={"a": 0}, merges=[]))
+    assert not Text(without, [], TEMPLATE).can_call
+    official = transformers.AutoTokenizer.from_pretrained(tmp_path)
+    expected = official.apply_chat_template([USER], quick={"é": [1]}, tokenize=False)
+    assert "é" in expected and "\n" in expected[-8:]
+    rendered = text.template.render(messages=[USER], quick={"é": [1]}, **text.named)
+    assert rendered == expected
+
+    write_snapshot(tmp_path, [{"name": "default", "template": "{{ eos_token }}x"}], 257)
+    text = Text.load(tmp_path)
+    assert text.stop_tokens == {257} and text.chat_prompt([USER]) == text.encode("x")
+    with pytest.raises(BadRequest, match="calls tools"):
+        text.chat_prompt([USER], [TIME])
+    (tmp_path / "chat_template.jinja").write_text("{% if %}")
+    with pytest.raises(jinja2.TemplateError):
+        Text.load(tmp_path)
+    (tmp_path / "chat_template.jinja").write_text("{{ messages.append(1) }}")
+    with pytest.raises(BadRequest, match="refuses"):  # a template cannot change anything
+        Text.load(tmp_path).chat_prompt([USER])
+    (tmp_path / "chat_template.jinja").unlink()
+    write_snapshot(tmp_path, None)
+    with pytest.raises(BadRequest, match="no chat format"):
+        Text.load(tmp_path).chat_prompt([USER])
+
+
+def test_what_a_chat_format_refuses_is_the_fault_of_the_client(server):
+    late = [USER, {"role": "system", "content": "x"}]
+    for body, reason in (
+        ({"messages": late}, "must be first"),
+        ({"messages": [USER], "chat_template_kwargs": {"tools": 1}}, "chat_template_kwargs"),
+        ({"messages": [USER], "chat_template_kwargs": [1]}, "chat_template_kwargs"),
+    ):
+        status, reply = post(server, body, "/v1/chat/completions")
+        assert status == 400 and reason in json.loads(reply)["error"]["message"]
+    body = {"messages": [USER], "chat_template_kwargs": {"quick": True}, "max_tokens": 2}
+    assert post(server, body, "/v1/chat/completions")[0] == 200
 
 
 def test_a_schema_is_kept_over_http(server):
@@ -265,6 +364,27 @@ def test_a_schema_is_kept_over_http(server):
         assert list(value) == ["ok", "n"] and value["n"] <= 9999
 
 
+def test_an_answer_can_be_one_of_a_few_texts(server):
+    texts = ["yes", "yes, please", "nö"]
+    body = {"prompt": "?", "temperature": 1.5, "structured_outputs": {"choice": texts}}
+    replies = [post(server, body | {"seed": seed}) for seed in range(24)]
+    if server.serving.engine.scheduler.config.overlap:
+        assert {status for status, _ in replies} == {400}
+        return
+    assert {json.loads(reply)["choices"][0]["text"] for _, reply in replies} == set(texts)
+    other = {"response_format": {"type": "json_object"}}
+    for wrong, reason in (
+        ({"structured_outputs": {"choice": []}}, "one or more"),
+        ({"structured_outputs": {"choice": ["a", 1]}}, "one or more"),
+        ({"structured_outputs": {"regex": "a"}}, "one or more"),
+        ({"structured_outputs": {"choice": ["\ud800"]}}, "not valid"),
+        (other, "together"),
+        ({"ignore_eos": True}, "ignore_eos"),
+    ):
+        status, reply = post(server, body | wrong)
+        assert status == 400 and reason in json.loads(reply)["error"]["message"]
+
+
 @pytest.mark.parametrize(
     "wanted, reason",
     [
@@ -281,7 +401,7 @@ def test_bad_schemas_are_refused_with_a_reason(server, wanted, reason):
 
 
 def test_only_the_latest_schemas_are_kept():
-    text = Text(byte_tokenizer())
+    text = byte_text()
     formats = Formats(text, VOCAB, torch.device("cpu"))
     schemas = [{"const": i} for i in range(Formats.KEEP + 1)]
 
@@ -387,7 +507,7 @@ def test_without_a_call_the_output_stays_free(plain_server):
 
 
 def test_rules_begin_with_the_token_that_announces_a_call():
-    text = Text(byte_tokenizer())
+    text = byte_text()
     formats = Formats(text, VOCAB, torch.device("cpu"))
     prompt, begin = [1, 2, 3], text.tokenizer.token_to_id("<tool_call>")
     guide = formats.calls([TIME], required=False, prompt_tokens=3)
@@ -495,6 +615,14 @@ def test_metrics_add_up(server):
     assert 0 < after["time_to_first_token_seconds_sum"] < 30
 
 
+def test_a_refused_request_gets_nothing_but_the_refusal(server):
+    """A server with less memory cannot take over every answer."""
+    body = {"prompt": "x" * 900, "max_tokens": 4 * BLOCKS, "stream": True}
+    status, reply = post(server, body | {"answer_so_far": [1, 2, 3]})
+    assert status == 400 and "message" in json.loads(reply)["error"]
+    assert post(server, {"prompt": "x", "max_tokens": 1})[0] == 200
+
+
 @pytest.mark.parametrize("ending", ["stop", "length"])
 def test_any_part_of_an_answer_can_be_given(server, ending):
     """As a router does when another server wrote it and failed."""
@@ -593,7 +721,7 @@ def test_a_schema_is_compiled_once_and_holds_up_only_those_who_need_it():
             raise RuntimeError
         return compile_now(kind, wanted)
 
-    formats = Formats(Text(byte_tokenizer()), VOCAB, torch.device("cpu"), slow)
+    formats = Formats(byte_text(), VOCAB, torch.device("cpu"), slow)
     with ThreadPoolExecutor(4) as pool:
         waiting = [pool.submit(formats.get, "schema", {"const": "slow"}) for _ in range(3)]
         assert formats.get("schema", {"const": 1}) is formats.get("schema", {"const": 1})

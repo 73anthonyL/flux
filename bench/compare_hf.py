@@ -24,15 +24,15 @@ from common import environment, load
 from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.kv_cache import KVCache
-from flux.model import Qwen2
+from flux.model import Model
 from flux.scheduler import Request, SchedulerConfig
 from flux.workload import Lengths
 
 BLOCK = 16
 
 
-def hugging_face_twin(model: Qwen2):
-    """Hugging Face's Qwen2 using the very same weight tensors."""
+def hugging_face_twin(model: Model):
+    """Hugging Face's Model using the very same weight tensors."""
     from transformers import Qwen2Config, Qwen2ForCausalLM
 
     c = model.config
@@ -59,7 +59,7 @@ def hugging_face_twin(model: Qwen2):
 
 @torch.no_grad()
 def explain_splits(
-    model: Qwen2, prompts: list[list[int]], flux: list[list[int]], other: list[list[int]]
+    model: Model, prompts: list[list[int]], flux: list[list[int]], other: list[list[int]]
 ) -> list[dict]:
     """For each pair of outputs that differ: how far apart were the two choices, really?
 
@@ -71,7 +71,7 @@ def explain_splits(
     pairs = [(i, a, b) for i, (a, b) in enumerate(zip(flux, other, strict=True)) if a != b]
     if not pairs:
         return []
-    exact = Qwen2(model.config, {name: w.float() for name, w in model.w.items()})
+    exact = Model(model.config, {name: w.float() for name, w in model.w.items()})
     measured, judge = hugging_face_twin(model), hugging_face_twin(exact)
     splits = []
     for i, a, b in pairs:

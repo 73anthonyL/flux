@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import takewhile
 
-from .kv_cache import Key, block_key
+from .kv_cache import Key, block_key, version_key
 
 
 class Routing(StrEnum):
@@ -30,12 +30,12 @@ class Routing(StrEnum):
     """The worker that would have the least left to compute, with what is new in this prompt."""
 
 
-def prefix_keys(tokens: Sequence[int], size: int) -> list[Key]:
-    """One key for every `size` tokens, which also stands for everything before them. Without a
-    tokenizer, the bytes of a text do as well."""
+def prefix_keys(tokens: Sequence[int], size: int, version: str = "") -> list[Key]:
+    """One key for every `size` tokens, which also stands for everything before them and for the
+    version of the model. Without a tokenizer, the bytes of a text do as well."""
     if isinstance(tokens, bytes):
         tokens = list(tokens)
-    keys, key = [], b""
+    keys, key = [], version_key(version) if version else b""
     for end in range(size, len(tokens) + 1, size):
         key = block_key(key, tokens[end - size : end])
         keys.append(key)

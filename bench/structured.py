@@ -33,17 +33,16 @@ import jsonschema
 import numpy as np
 import torch
 from common import environment
-from tokenizers import Tokenizer
 
+from flux.chat import Text
 from flux.constrain import Guide, Rules, Vocabulary, token_bytes
 from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.grammar import Grammar
 from flux.kv_cache import KVCache
-from flux.model import Qwen2
+from flux.model import Model
 from flux.patterns import Unsupported
 from flux.scheduler import Request, SchedulerConfig
-from flux.server import Text
 
 URL = (
     "https://huggingface.co/datasets/epfl-dlab/JSONSchemaBench/resolve/"
@@ -154,8 +153,8 @@ def judge(text: str, schema: object, stopped: bool) -> str:
 
 
 def generate(args: argparse.Namespace) -> dict:
-    text = Text(Tokenizer.from_file(str(args.model / "tokenizer.json")))
-    model = Qwen2.load(args.model, args.device, torch.float16)
+    text = Text.load(args.model)
+    model = Model.load(args.model, args.device, torch.float16)
     executor = TorchExecutor(model, args.blocks, BLOCK)
     vocabulary = Vocabulary(
         token_bytes(text.tokenizer, model.config.vocab_size),

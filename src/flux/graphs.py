@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 import torch
 from torch import Tensor
 
-from .model import Batch, DecodeGroup, KVPool, Qwen2
+from .model import Batch, DecodeGroup, KVPool, Model
 from .paged_attention import DecodeAttention
 
 ROWS = (1, 2, 4, 8, 12, 16, 24, 32, 48, 64)
@@ -38,7 +38,7 @@ class CudaRecorder:
 class DecodeGraphs:
     def __init__(
         self,
-        model: Qwen2,
+        model: Model,
         pool: KVPool,
         spare_block: int,
         attention: DecodeAttention,

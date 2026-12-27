@@ -3,8 +3,26 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
+
+KINDS = ("qwen2", "qwen3", "llama")
+UNCHANGED = {
+    "hidden_act": "silu",
+    "use_sliding_window": False,
+    "attention_bias": False,
+    "mlp_bias": False,
+}
+
+
+@dataclass(frozen=True)
+class RopeScaling:
+    """How Llama 3.1 and later stretch the slow rotations to reach longer texts."""
+
+    factor: float
+    low_freq_factor: float
+    high_freq_factor: float
+    original_max_position_embeddings: int
 
 
 @dataclass(frozen=True)
@@ -19,9 +37,13 @@ class ModelConfig:
     rms_norm_eps: float
     tie_word_embeddings: bool
     gpus: int = 1  # the heads and the intermediate size are what each of them has
+    qkv_bias: bool = True
+    qk_norm: bool = False  # Qwen3 normalizes each query and key
+    own_head_dim: int | None = None  # if it is not the hidden size over the number of heads
+    rope_scaling: RopeScaling | None = None
 
     def __post_init__(self) -> None:
-        if self.hidden_size % (self.num_heads * self.gpus):
+        if self.own_head_dim is None and self.hidden_size % (self.num_heads * self.gpus):
             raise ValueError("hidden_size must be divisible by num_heads")
         if self.num_heads % self.num_kv_heads:
             raise ValueError("num_heads must be divisible by num_kv_heads")
@@ -36,7 +58,7 @@ class ModelConfig:
 
     @property
     def head_dim(self) -> int:
-        return self.hidden_size // (self.num_heads * self.gpus)
+        return self.own_head_dim or self.hidden_size // (self.num_heads * self.gpus)
 
     @property
     def queries_per_kv_head(self) -> int:
@@ -45,10 +67,8 @@ class ModelConfig:
     @property
     def block_params(self) -> int:
         """Weights each token is multiplied by in the transformer blocks (no norms, biases)."""
-        d, q, kv = (
-            n * self.head_dim
-            for n in (self.num_heads * self.gpus, self.num_heads, self.num_kv_heads)
-        )
+        d = self.hidden_size
+        q, kv = (n * self.head_dim for n in (self.num_heads, self.num_kv_heads))
         attention = d * q + 2 * d * kv + q * d
         return self.num_layers * (attention + 3 * d * self.intermediate_size)
 
@@ -63,9 +83,19 @@ class ModelConfig:
     @classmethod
     def from_hf(cls, path: str | Path) -> ModelConfig:
         raw = json.loads((Path(path) / "config.json").read_text())
-        if raw["model_type"] != "qwen2":
-            raise ValueError(f"only qwen2 is supported, got {raw['model_type']}")
-        theta = raw.get("rope_theta") or raw["rope_parameters"]["rope_theta"]
+        kind = raw["model_type"]
+        if kind not in KINDS:
+            raise ValueError(f"only {', '.join(KINDS)} are supported, got {kind}")
+        # Settings that would change the results, and that flux does not have.
+        for name, value in UNCHANGED.items():
+            if raw.get(name, value) != value:
+                raise ValueError(f"{name}={raw[name]} is not supported")
+        rope = raw.get("rope_parameters") or raw.get("rope_scaling") or {}
+        rope_type = rope.get("rope_type", rope.get("type", "default"))
+        if rope_type not in ("default", "llama3"):
+            raise ValueError(f"rope_type={rope_type} is not supported")
+        scaled = rope_type == "llama3"
+        head = raw.get("head_dim") or raw["hidden_size"] // raw["num_attention_heads"]
         return cls(
             vocab_size=raw["vocab_size"],
             hidden_size=raw["hidden_size"],
@@ -73,9 +103,15 @@ class ModelConfig:
             num_heads=raw["num_attention_heads"],
             num_kv_heads=raw["num_key_value_heads"],
             intermediate_size=raw["intermediate_size"],
-            rope_theta=float(theta),
+            rope_theta=float(raw.get("rope_theta") or rope["rope_theta"]),
             rms_norm_eps=raw["rms_norm_eps"],
             tie_word_embeddings=raw["tie_word_embeddings"],
+            qkv_bias=kind == "qwen2",
+            qk_norm=kind == "qwen3",
+            own_head_dim=head if head * raw["num_attention_heads"] != raw["hidden_size"] else None,
+            rope_scaling=RopeScaling(**{f.name: rope[f.name] for f in fields(RopeScaling)})
+            if scaled
+            else None,
         )
 
 

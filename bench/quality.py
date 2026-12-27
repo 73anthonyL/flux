@@ -25,7 +25,7 @@ from common import environment
 from fetch import fetch
 from tokenizers import Tokenizer
 
-from flux.model import Batch, KVPool, PromptChunk, Qwen2
+from flux.model import Batch, KVPool, Model, PromptChunk
 from flux.paged_attention import GatherAttention
 from flux.quantized import FourBit
 
@@ -46,7 +46,7 @@ def test_split() -> str:
 
 @torch.inference_mode()
 def read(
-    model: Qwen2, window: torch.Tensor, pool: KVPool, step: int
+    model: Model, window: torch.Tensor, pool: KVPool, step: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The surprise at each token after the first, and the token that seemed likeliest."""
     surprise, likeliest = [], []
@@ -88,7 +88,7 @@ def main() -> None:
     rows, surprise, likeliest = [], {}, {}
     first = next(iter(ways))  # the others are compared with it
     for way, (path, bits) in ways.items():
-        model = Qwen2.load(path, args.device, torch.float16, bits)
+        model = Model.load(path, args.device, torch.float16, bits)
         pool = KVPool(
             model.config, math.ceil(args.window / BLOCK), BLOCK, model.dtype, model.device
         )

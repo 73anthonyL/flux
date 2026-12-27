@@ -10,13 +10,14 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from .adapters import Bank
 from .config import ModelConfig
 from .constrain import allowed
 from .cost_model import CostModel, StepShape
 from .graphs import DecodeGraphs, Work
 from .invariant import Invariant
 from .kv_cache import KVCache
-from .model import Batch, Qwen2
+from .model import Batch, Model
 from .paged_attention import DecodeAttention
 from .scheduler import PENDING, Chunk, Request
 from .worker import NOTHING, Copies, Layout, Worker, upload
@@ -121,6 +122,10 @@ def constrain(logits: torch.Tensor, sampling: list[Chunk]) -> torch.Tensor:
     return logits.masked_fill(~allowed(places), float("-inf"))
 
 
+ALMOST_ONE = 1 - 2**-24
+"""The largest float32 below 1. A draw of 1 would be beyond the last token."""
+
+
 def choose(
     logits: torch.Tensor, requests: list[Request], positions: list[int] | None = None
 ) -> torch.Tensor:
@@ -147,12 +152,15 @@ def choose(
     if any(r.temperature and r.top_p < 1 for r in requests):
         falling, tokens = p.sort(-1, descending=True)
         before = falling.cumsum(-1) - falling  # probability of everything likelier
-        kept = before < column([r.top_p for r in requests])
+        # The sum can reach 1 before the last tokens. Without a limit they are kept even so, or
+        # the answer would depend on whether another request in the batch has a limit.
+        kept = before < column([r.top_p if r.top_p < 1 else 2.0 for r in requests])
+        kept[:, 0] = True
         p = p * torch.zeros_like(kept).scatter(-1, tokens, kept)
     positions = positions or [len(r.tokens) for r in requests]
     draws = column(
         [
-            random.Random(f"{r.seed}:{at}").random()
+            min(random.Random(f"{r.seed}:{at}").random(), ALMOST_ONE)
             for r, at in zip(requests, positions, strict=True)
         ]
     )
@@ -179,23 +187,27 @@ def choose_invariantly(
 class TorchExecutor(Executor):
     def __init__(
         self,
-        model: Qwen2,
+        model: Model,
         num_blocks: int,
         block_size: int,
         decode_attention: DecodeAttention | None = None,
         record: Callable[[Work], Work] | None = None,
         num_slots: int = 0,
         others: Followers | None = None,
+        bank: Bank | None = None,
     ) -> None:
         """`record` turns the work of a step into something that repeats it, see graphs.py.
         `num_slots` blocks fit into main memory, as many as `cache.main_memory` has. `others` are
-        the GPUs with the other shares of the model, see parallel.py."""
+        the GPUs with the other shares of the model, see parallel.py. `bank` holds the adapters that
+        requests may ask for."""
+        if bank and (record or others or isinstance(model.product, Invariant)):
+            raise ValueError("adapters need steps that are not recorded, split or batch-invariant")
         if record and others:
             raise ValueError("sums over several GPUs cannot be recorded")
         if record and isinstance(model.product, Invariant):
             raise ValueError("recorded steps are padded, so they are not batch-invariant")
         blocks = num_blocks + bool(record)
-        self.worker = Worker(model, blocks, block_size, num_slots, decode_attention)
+        self.worker = Worker(model, blocks, block_size, num_slots, decode_attention, bank)
         self.model, self.pool, self.slots = model, self.worker.pool, self.worker.slots
         self.decode_attention = self.worker.decode_attention
         self.others = others
@@ -221,7 +233,9 @@ class TorchExecutor(Executor):
         size = self.block_size
         singles, chunks = split(plan)
         tokens, positions, slots, sample = [], [], [], []
-        pending, source = [], []
+        pending, source, adapters = [], [], []
+        names = [c.request.adapter for c in plan if c.request.adapter]
+        places = self.worker.bank.bring(names) if names else {}
         for c in singles + chunks:
             table = cache.table(c.request.id)
             end = c.end + len(c.draft)
@@ -233,6 +247,8 @@ class TorchExecutor(Executor):
                 source.append(self._latest[c.request.id])
             positions += range(c.start, end)
             slots += [table[p // size] * size + p % size for p in range(c.start, end)]
+            if places:
+                adapters += [places.get(c.request.adapter, -1)] * (end - c.start)
 
         def blocks(c: Chunk, length: int) -> list[int]:
             return cache.table(c.request.id)[: cache.blocks_for(length)]
@@ -252,6 +268,7 @@ class TorchExecutor(Executor):
             chunks=[(c.start, c.end, blocks(c, c.end)) for c in chunks],
             saves=saves,
             loads=loads,
+            adapters=adapters,
         )
 
     def build(self, plan: list[Chunk], cache: KVCache) -> Batch:

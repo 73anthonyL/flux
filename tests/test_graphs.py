@@ -14,7 +14,7 @@ from flux.engine import Engine
 from flux.executor import TorchExecutor, upload
 from flux.graphs import ROWS, WIDTHS, CudaRecorder, DecodeGraphs
 from flux.kv_cache import KVCache
-from flux.model import Qwen2
+from flux.model import Model
 from flux.scheduler import Request, SchedulerConfig
 
 SIZE = 4
@@ -42,10 +42,10 @@ class Recorder:
 @pytest.fixture(scope="module", params=DEVICES)
 def model(request):
     weights = dict(hf_model(TINY).state_dict())
-    return Qwen2(TINY, {k: v.to(request.param) for k, v in weights.items()})
+    return Model(TINY, {k: v.to(request.param) for k, v in weights.items()})
 
 
-def serve(model: Qwen2, num_blocks: int, record, requests: list[Request], **config):
+def serve(model: Model, num_blocks: int, record, requests: list[Request], **config):
     config = {"max_running": 16, "max_step_tokens": 64, "admission_reserve": 0, **config}
     executor = TorchExecutor(model, num_blocks, SIZE, record=record)
     engine = Engine(executor, KVCache(num_blocks, SIZE), SchedulerConfig(**config))
@@ -105,7 +105,7 @@ def test_a_graph_computes_exactly_what_it_recorded(rows, tokens):
     """With the in-place kernel and float16, on a shape that needs no padding."""
     config = replace(TINY, hidden_size=256, num_heads=4, num_kv_heads=2)
     weights = dict(hf_model(config).state_dict())
-    model = Qwen2(config, {k: v.to("cuda", torch.float16) for k, v in weights.items()})
+    model = Model(config, {k: v.to("cuda", torch.float16) for k, v in weights.items()})
     blocks = rows * tokens // 16
     executor = TorchExecutor(model, blocks, 16, record=CudaRecorder())
     assert type(executor.decode_attention).__name__ == "CudaAttention"

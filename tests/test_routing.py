@@ -327,6 +327,9 @@ def test_prompt_sizes_are_estimated_in_tokens():
     a, _ = prompt_keys({"messages": ["x" * 999], "tools": ["a" * 999]}, 64)
     b, _ = prompt_keys({"messages": ["x" * 999], "tools": ["b" * 999]}, 64)
     assert a[0] != b[0]
+    for prompt in ("word" * 128, [5] * 130):  # versions of a model share no cached prompts
+        a, b = (prompt_keys({"prompt": prompt, "model": name}, 64)[0] for name in ("poet", "judge"))
+        assert len(a) == 2 and not set(a) & set(b)
 
 
 @pytest.mark.parametrize("mood", ["fails", "hangs up"])
@@ -362,6 +365,11 @@ def test_one_request_cannot_take_down_every_worker(front, workers):
         worker.mood = "hangs up"
     assert front.ask({"prompt": "poison"})[0] == 503
     assert sum(len(worker.seen) for worker in workers) == TRIES < len(workers)
+
+
+def test_numbers_that_cannot_be_tokens_are_left_to_the_workers(front, workers):
+    for tokens in ([2**70] * 200, [-1] * 200):
+        assert front.ask({"prompt": tokens})[0] == 200
 
 
 def test_a_refusal_is_the_answer(front, workers):
@@ -477,12 +485,12 @@ def test_health_and_models_through_the_router(front, workers):
 def test_answers_of_real_workers_are_the_same_through_the_router():
     pytest.importorskip("tokenizers")
     import torch
-    from test_server import VOCAB, byte_tokenizer, make_engine
+    from test_server import VOCAB, byte_text, make_engine
 
-    from flux.server import Formats, Serving, Text
+    from flux.server import Formats, Serving
     from flux.server import make_handler as make_server
 
-    text, servers = Text(byte_tokenizer()), []
+    text, servers = byte_text(), []
     for _ in range(2):
         serving = Serving(make_engine())
         formats = Formats(text, VOCAB, torch.device("cpu"))
@@ -543,12 +551,12 @@ def test_a_different_model_can_finish_an_answer(kind, steps):
     works if it really goes on from the tokens of the first."""
     pytest.importorskip("tokenizers")
     import torch
-    from test_server import VOCAB, byte_tokenizer, make_engine
+    from test_server import VOCAB, byte_text, make_engine
 
-    from flux.server import Formats, Serving, Text
+    from flux.server import Formats, Serving
     from flux.server import make_handler as make_server
 
-    text, servers, requests = Text(byte_tokenizer()), [], []
+    text, servers, requests = byte_text(), [], []
     for i in range(2):
         engine = make_engine()
         engine.executor.model.embed[:] = engine.executor.model.embed.roll(i, dims=0)

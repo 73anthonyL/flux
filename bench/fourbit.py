@@ -28,7 +28,7 @@ from common import environment
 from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.kv_cache import KVCache
-from flux.model import Qwen2
+from flux.model import Model
 from flux.quantized import CudaProduct, FourBit, TiledProduct, best_product, quantize
 from flux.scheduler import Request, SchedulerConfig
 
@@ -129,7 +129,7 @@ def main() -> None:
         result["shapes"] = shapes(args.device)
     result["models"] = []
     for path in args.models:
-        model = Qwen2.load(path, args.device, torch.float16)
+        model = Model.load(path, args.device, torch.float16)
         if packed := isinstance(model.head, FourBit):
             model.four_bit_product.few = few
         size = sum(w.bytes if isinstance(w, FourBit) else w.nbytes for w in model.w.values())

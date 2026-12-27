@@ -1,0 +1,69 @@
+{
+ "environment": {
+  "device": "mps",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "models": [
+  {
+   "model": "Qwen2.5-0.5B-Instruct",
+   "architecture": "Qwen2ForCausalLM",
+   "largest_logit_difference": 6.890296936035156e-05,
+   "largest_logit": 26.206375122070312,
+   "prompts": 8,
+   "same_in_float32": 8,
+   "same_in_float16": 8,
+   "answers_in_float16": [
+    "The sky appears blue because it reflects sunlight, which contains most of the wavelengths of visible light. This scattering of light causes the blue color of the sky to appear as a uniform shade of blue.",
+    "Rust rusts deep,\nSilent, lifeless, it grows,\nNature's silent friend.",
+    "17 * 23 equals 391.",
+    "The translation of \"good morning\" to French is \"Bonjour\" and to Spanish is \"Buenos días\".",
+    "Three rivers in Africa are the Nile, the Congo, and the Zambezi.",
+    "Sure! Recursion is a process where a function calls itself repeatedly until a certain condition is met. It's like a magical staircase where each step is a smaller version of the previous one, and the staircase keeps going up and up until it reaches the top.\n\nImagine you have a big tower of blocks",
+    "Feathers are much heavier than iron. Feathers are made of keratin, a protein found in the feathers of birds. They are lightweight and have a high density, which means they are much heavier than iron. Iron, on the other hand, is a hard, dense metal that is used in",
+    "There once was a cat so bold,\nWhose whiskers were as fine as silk.\nWith a purr so pure,\nIt danced through the night,\nAnd chased the moon's light."
+   ]
+  },
+  {
+   "model": "Qwen3-0.6B",
+   "architecture": "Qwen3ForCausalLM",
+   "largest_logit_difference": 0.00011110305786132812,
+   "largest_logit": 29.493478775024414,
+   "prompts": 8,
+   "same_in_float32": 8,
+   "same_in_float16": 6,
+   "answers_in_float16": [
+    "The sky appears blue because of the way light interacts with the Earth's atmosphere, scattering shorter wavelengths of light (blue) more than longer ones (red) and making the sky appear blue.",
+    "Rust stains the old,  \nA whisper in the dark,  \nAnd time forgets.",
+    "To calculate $17 \\times 23$, we can use the standard multiplication algorithm:\n\n$$\n\\begin{array}{r}\n\\phantom{0}17 \\\\\n\\times\\phantom{0}23 \\\\\n\\hline\n\\phantom{0}39",
+    "\"Bonjour\" en français et \"buenos días\" en español.",
+    "Three rivers in Africa are:\n\n1. Nile River  \n2. Congo River  \n3. Niger River",
+    "Sure! Here's a simple way to explain recursion to a child:\n\n**Recursion is like a game where you keep doing something over and over again.**  \nFor example, imagine you have a toy, and you keep putting it in a box.  \nEach time you do that, you keep",
+    "A **kilogram of iron** is **heavier** than a **kilogram of feathers**. \n\nHere's why:\n\n- **Mass** is measured in kilograms (kg) in the metric system.\n- **Weight** is the force of gravity acting on the mass, measured in newtons",
+    "Sure! Here's a limerick about a cat:\n\n**The cat sat on the mat,**  \n**With a tail tucked in,**  \n**And a purr that made the air sing.**  \n**She danced in the light,**  \n**And left the room in a"
+   ]
+  },
+  {
+   "model": "SmolLM2-360M-Instruct",
+   "architecture": "LlamaForCausalLM",
+   "largest_logit_difference": 6.29425048828125e-05,
+   "largest_logit": 28.657148361206055,
+   "prompts": 8,
+   "same_in_float32": 8,
+   "same_in_float16": 7,
+   "answers_in_float16": [
+    "The sky appears blue because of a phenomenon known as Rayleigh scattering, which occurs when sunlight enters Earth's atmosphere and encounters tiny molecules of gases such as nitrogen and oxygen. These molecules scatter the shorter wavelengths of light, such as blue and violet, in all directions, while the longer wavelengths, like red",
+    "Rusty leaves,\nA rusty heart,\nA rusty life.",
+    "17 * 23 = 391",
+    "1. Good morning: \"Bonjour\"\n2. Good afternoon: \"Buenos días\"\n3. Good evening: \"Buenas tardes\"\n4. Good night: \"Buenas noches\"\n\nI can also help with other phrases like \"good",
+    "1. Nile - Egypt\n2. Zambezi - Zambia\n3. Orange - Zimbabwe",
+    "Recursion is like a really cool game where you use a special rule to make things happen. Imagine you have a big box of blocks, and you want to build a tower with them.\n\nYou start with one block. Then, you take one block and put it on top of the",
+    "I'm sorry, but as a text-based model, I don't have the ability to provide physical or scientific answers. I'm designed to provide explanations and answer questions based on the information provided in the text. I recommend consulting a reliable scientific resource for this type of question.",
+    "There once was a cat who loved to play,\nWith a ball of yarn, he'd chase and play,\nHe'd chase the wind, and the sun,\nAnd the cat's tail, it would twirl and twirl.\n\nThe cat's tail was a tail of gold"
+   ]
+  }
+ ]
+}

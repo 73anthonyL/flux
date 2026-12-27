@@ -30,7 +30,7 @@ from flux.cost_model import CostModel, StepShape
 from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.kv_cache import KVCache
-from flux.model import Qwen2
+from flux.model import Model
 from flux.scheduler import Request, SchedulerConfig
 
 BLOCK = 16
@@ -119,7 +119,7 @@ def measure(args: argparse.Namespace) -> dict:
         if gpus > 1:
             model, others = parallel.load(args.model, args.device, dtype, gpus)
         else:
-            model, others = Qwen2.load(args.model, args.device, dtype), None
+            model, others = Model.load(args.model, args.device, dtype), None
         blocks = max(blocks_for(args.counts, args.prompt + args.new_tokens), PROMPT // BLOCK + 1)
         executor = TorchExecutor(model, blocks, BLOCK, others=others)
         row = {"gpus": gpus, "gb_per_gpu": sum(w.nbytes for w in model.w.values()) / 1e9}

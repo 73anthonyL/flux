@@ -25,7 +25,7 @@ from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.invariant import MOST, least_rows
 from flux.kv_cache import KVCache
-from flux.model import Qwen2, rope, rotate
+from flux.model import Model, rope, rotate
 from flux.scheduler import Request, SchedulerConfig
 
 BLOCK = 16
@@ -84,7 +84,7 @@ def groups(work: Callable[[slice], torch.Tensor]) -> list[list[int]]:
     return [members for _, members in found]
 
 
-def operations(model: Qwen2) -> dict[str, list[list[int]]]:
+def operations(model: Model) -> dict[str, list[list[int]]]:
     c, device = model.config, model.device
     random = torch.Generator().manual_seed(0)
 
@@ -94,7 +94,7 @@ def operations(model: Qwen2) -> dict[str, list[list[int]]]:
     layer = "model.layers.0."
     x, wide = sample(MOST, c.hidden_size), sample(MOST, c.intermediate_size)
     heads = sample(MOST, c.num_heads + c.num_kv_heads, c.head_dim)
-    cos, sin = rope(c, torch.arange(MOST, device=device), model.dtype)
+    cos, sin = rope(model.rope_speeds, torch.arange(MOST, device=device), model.dtype)
     o_proj, down = (
         model.w[layer + part] for part in ("self_attn.o_proj.weight", "mlp.down_proj.weight")
     )
@@ -153,7 +153,7 @@ def main() -> None:
     args = parser.parse_args()
 
     result: dict = {"environment": environment(args.device), "model": args.model.name}
-    model = Qwen2.load(args.model, args.device, torch.float16)
+    model = Model.load(args.model, args.device, torch.float16)
     result["operations"] = operations(model)
     for name, found in result["operations"].items():
         print(f"{name:22}", found, flush=True)

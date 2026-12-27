@@ -30,14 +30,13 @@ import numpy as np
 import torch
 from common import environment
 from compare_hf import explain_splits
-from tokenizers import Tokenizer
 
+from flux.chat import Text
 from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.kv_cache import KVCache
-from flux.model import Qwen2
+from flux.model import Model
 from flux.scheduler import Request, SchedulerConfig
-from flux.server import Text
 
 BLOCK = 16
 FUNCTIONS = [
@@ -94,8 +93,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.draft_tokens[0] != 0:
         raise SystemExit("the first setting is the baseline and must be 0")
-    text = Text(Tokenizer.from_file(str(args.model / "tokenizer.json")))
-    model = Qwen2.load(args.model, args.device, torch.float16)
+    text = Text.load(args.model)
+    model = Model.load(args.model, args.device, torch.float16)
     blocks = 32_768 // BLOCK
     executor = TorchExecutor(model, blocks, BLOCK)
 
