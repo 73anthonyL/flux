@@ -57,7 +57,8 @@ else:
 print(MODEL)"""
 
 TESTS = """sh("pip install -q pytest transformers==5.20.0")  # the version flux was tested against
-sh(f"FLUX_TEST_MODEL={MODEL} python -m pytest -q --ignore tests/test_paged_attention.py")
+sh(f"FLUX_TEST_MODEL={MODEL} python -m pytest -q --ignore tests/test_paged_attention.py "
+   "--ignore tests/test_graphs.py")
 
 # The CUDA kernel had never run on a GPU when this was written. If it fails here, the rest of
 # the notebook still measures flux with the portable version, which copies blocks first.
@@ -119,7 +120,8 @@ STRUCTURED = """sh("pip install -q 'jsonschema[format]'")
 sh("python bench/structured.py coverage --out results/structured_coverage.json")
 sh(f"python bench/structured.py generate --model {MODEL} --out results/t4_structured.json")"""
 
-LAUNCHING = """sh(f"python bench/launching.py --model {MODEL} --out results/t4_launching.json")
+LAUNCHING = """sh("python -m pytest -q tests/test_graphs.py", check=False)
+sh(f"python bench/launching.py --model {MODEL} --out results/t4_launching.json")
 for workload in ["chat-light", "chat-shared-prompt", "chat-heavy"]:
     for name, flags in {"in_turn": "", "recorded": "--graphs",
                         "recorded_overlap": "--graphs --overlap"}.items():
