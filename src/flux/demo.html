@@ -3,6 +3,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>flux: kill a server, keep the answer</title>
+<meta name="description" content="Kill a server in the middle of an answer and watch another one go on with the next word. An LLM inference engine written from scratch.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%231f5fbf' d='M1 3h9v4H1z'/%3E%3Cpath fill='%23b4530a' d='M6 9h9v4H6z'/%3E%3C/svg%3E">
 <style>
 :root {
   --paper: #f6f5f1; --ink: #1c1d1f; --soft: #62656a; --line: #d3d1c9; --a: #1f5fbf; --b: #b4530a;
@@ -24,7 +26,23 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 48px; }
 header { display: flex; justify-content: space-between; gap: 16px; font-size: 14px; color: var(--soft); }
 a { color: inherit; }
 h1 { font-size: clamp(26px, 4vw, 38px); line-height: 1.15; margin: 20px 0 8px; font-weight: 650; text-wrap: balance; }
-.lead { max-width: 62ch; margin: 0 0 24px; color: var(--soft); }
+.lead { max-width: 62ch; margin: 0 0 12px; color: var(--soft); }
+#score { max-width: 72ch; margin: 0 0 24px; font-variant-numeric: tabular-nums; }
+#source {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 24px; padding: 12px 14px;
+  border: 1px solid var(--soft); border-radius: 6px;
+}
+#source p { margin: 0; flex: 1 1 34ch; }
+h2.part { font-size: 23px; line-height: 1.25; margin: 48px 0 8px; font-weight: 650; text-wrap: balance; }
+.runs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 36px; margin: 16px 0 10px; }
+@media (max-width: 860px) { .runs { grid-template-columns: minmax(0, 1fr); } }
+.runs h3 { font-size: 15px; margin: 0 0 6px; }
+.runs pre {
+  height: 260px; margin: 0 0 6px; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 6px;
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#verdict { min-height: 27px; margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+[hidden] { display: none !important; }
 .cols { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 36px; }
 @media (max-width: 860px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 form { display: flex; gap: 8px; }
@@ -44,6 +62,8 @@ button:disabled { opacity: .45; cursor: default; }
   min-height: 300px; margin: 18px 0 10px; padding: 0; font-size: 18px; line-height: 1.75;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* On a phone the buttons are below the answer, and must not run away while it grows. */
+@media (max-width: 860px) { #answer { min-height: 0; height: 40vh; overflow-y: auto; } }
 #answer .s0 { background: var(--wash-a); box-shadow: inset 0 -2px var(--a); }
 #answer .s1 { background: var(--wash-b); box-shadow: inset 0 -2px var(--b); }
 #answer .cut {
@@ -73,13 +93,19 @@ summary { cursor: pointer; font-weight: 600; }
   <h1>Kill a server in the middle of an answer. The answer goes on.</h1>
   <p class="lead">The colour shows which server wrote each word. When one dies, another gets the words that you
     already have and writes the next one.</p>
+  <p id="score" hidden></p>
+  <div id="source" hidden>
+    <p id="news" role="status"></p>
+    <button id="replay" class="plain" type="button" hidden>Stop the recording</button>
+    <button id="start" type="button">Start the live servers</button>
+  </div>
   <div class="cols">
     <section aria-label="Your question">
       <form id="ask">
         <input id="prompt" aria-label="Question" autocomplete="off" maxlength="400" value="Tell me the story of a lighthouse keeper who finds a letter.">
         <button id="send" disabled>Ask</button>
       </form>
-      <div id="answer"><span class="hint">Ask something, then kill the server that is writing.</span></div>
+      <div id="answer" tabindex="0" aria-label="Answer"><span class="hint">Ask something, then kill the server that is writing.</span></div>
       <div id="facts" role="status"></div>
     </section>
     <section aria-label="Servers">
@@ -92,6 +118,17 @@ summary { cursor: pointer; font-weight: 600; }
       </div>
     </section>
   </div>
+  <section aria-labelledby="edit">
+    <h2 class="part" id="edit">An edit repeats most of its input. Guessing the repeats makes it faster.</h2>
+    <p class="lead">Both runs rename one variable in the same function. The second guesses up to 8 tokens ahead from the
+      text that it has seen, and the model checks all of them in one step. A wrong guess is thrown away.</p>
+    <div class="runs">
+      <div><h3>One token per step</h3><pre id="plain" tabindex="0" aria-label="Answer without guesses"></pre><div class="small" id="plain-facts"></div></div>
+      <div><h3>With guesses</h3><pre id="guessing" tabindex="0" aria-label="Answer with guesses"></pre><div class="small" id="guessing-facts"></div></div>
+    </div>
+    <p id="verdict" role="status"></p>
+    <button id="race" class="plain" type="button" disabled>Run both, one after the other</button>
+  </section>
   <details>
     <summary>What happens when a server dies</summary>
     <p>Each server tells the router which tokens are behind every piece of text. The router keeps them until the answer
@@ -99,6 +136,8 @@ summary { cursor: pointer; font-weight: 600; }
       again as if they were part of the question and goes on with the next token. Asking again from the start would give
       another text, because rounding depends on who else is being served.</p>
     <p>The dead server is started again and gets requests as soon as its health check works.</p>
+    <p>An answer counts as cut off if its server died after the first word had arrived. The 16 extra readers count too.
+      What you ask is not stored.</p>
   </details>
 </main>
 <script>
@@ -106,7 +145,26 @@ summary { cursor: pointer; font-weight: 600; }
 const $ = (id) => document.getElementById(id);
 const names = ["Server A", "Server B", "Server C", "Server D"];
 const colour = (i) => (i % 2 ? "var(--b)" : "var(--a)");
+const EDIT = `Here is a Python function. Rename the variable \`seen\` to \`latest\`. Reply with the complete new function only.
+
+def repeats(tokens, count, match=3):
+    """Guess the next tokens from the last time that the same few tokens occurred."""
+    seen = {}
+    for end in range(match, len(tokens)):
+        seen[tuple(tokens[end - match : end])] = end
+    start = seen.get(tuple(tokens[-match:]))
+    if start is None:
+        return []
+    period = len(tokens) - start
+    guesses = []
+    for i in range(count):
+        guesses.append(tokens[start + i % period])
+    return guesses
+`;
 let addresses = [], before = [], writing = null, busy = false, ready = false;
+let live = "";          // where the servers are, if not here
+let mode = "live";      // or "recording"
+let recording = null, playing = null;
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -114,11 +172,11 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-/* Reads server-sent events, and the comments that say which server writes. */
-async function stream(messages, limit, on) {
-  const reply = await fetch("/v1/chat/completions", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages, stream: true, max_tokens: limit, temperature: 0.7 }),
+/* Reads server-sent events, and the comments that say which server writes. The body goes out as
+   plain text, because a browser asks for permission first before it sends JSON to another address. */
+async function stream(options, on) {
+  const reply = await fetch(live + "/v1/chat/completions", {
+    method: "POST", body: JSON.stringify({ stream: true, stream_options: { include_usage: true }, ...options }),
   });
   if (!reply.ok) {
     const body = await reply.json().catch(() => ({}));
@@ -129,55 +187,110 @@ async function stream(messages, limit, on) {
   for (;;) {
     const { value, done: end } = await reader.read();
     if (end) break;
-    const lines = (rest + value).split("\n");
+    const lines = (rest + value).split("\n"), now = performance.now();
     rest = lines.pop();
     for (const line of lines) {
-      if (line.startsWith(": worker ")) on.worker(line.slice(9));
+      if (line.startsWith(": worker ")) on.worker(line.slice(9), now);
       else if (line === "data: [DONE]") done = true;
       else if (line.startsWith("data: ")) {
-        const choice = JSON.parse(line.slice(6)).choices[0];
-        if (choice && choice.delta.content) on.text(choice.delta.content);
+        const chunk = JSON.parse(line.slice(6)), choice = chunk.choices[0];
+        if (choice && choice.delta.content) on.text(choice.delta.content, now);
+        if (chunk.usage) on.tokens(chunk.usage.completion_tokens);
       }
     }
   }
   if (!done) throw new Error("the answer broke off");
 }
 
-$("ask").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (busy || !$("prompt").value.trim()) return;
-  busy = true; $("send").disabled = true;
+/* Shows an answer as it comes. All times are in ms, from the clock of the page or of a recording. */
+function answer(began) {
   const box = $("answer"), gaps = [];
-  let span = null, words = 0, last = performance.now(), first = null, cuts = 0, lost = null;
+  let span = null, pieces = 0, last = began, first = null, cuts = 0;
   box.replaceChildren(); $("facts").textContent = "";
-  try {
-    await stream([{ role: "user", content: $("prompt").value }], 400, {
-      worker(address) {
-        const i = Math.max(0, addresses.indexOf(address));
-        if (span) {
-          cuts += 1; lost = performance.now() - last;
-          box.append(el("span", { className: "cut", textContent: `${names[writing]} died, ${names[i]} went on after ${(lost / 1000).toFixed(1)} s` }));
-        }
-        writing = i; span = el("span", { className: "s" + (i % 2) }); box.append(span); buttons();
-      },
-      text(piece) {
-        const now = performance.now();
-        if (first === null) first = now - last; else gaps.push(now - last);
-        last = now; words += 1; span.append(piece);
-        const middle = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
-        $("facts").textContent = `First word after ${(first / 1000).toFixed(2)} s` + (middle ? `, then one every ${middle.toFixed(0)} ms` : "") + `. ${words} so far` + (cuts ? `, ${cuts} ${cuts > 1 ? "deaths" : "death"} survived.` : ".");
-      },
-    });
-  } catch (error) {
-    box.append(el("span", { className: "cut", textContent: error.message }));
-  }
-  busy = false; writing = null; used = performance.now(); $("send").disabled = !ready; buttons();
+  return {
+    worker(address, now) {
+      const i = Math.max(0, addresses.indexOf(address));
+      if (span) {
+        cuts += 1;
+        box.append(el("span", { className: "cut", textContent: `${names[writing]} died, ${names[i]} went on after ${((now - last) / 1000).toFixed(1)} s` }));
+      }
+      writing = i; span = el("span", { className: "s" + (i % 2) }); box.append(span); buttons();
+    },
+    text(piece, now) {
+      if (first === null) first = now - last; else gaps.push(now - last);
+      last = now; pieces += 1; span.append(piece); box.scrollTop = box.scrollHeight;
+      const middle = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
+      $("facts").textContent = `First word after ${(first / 1000).toFixed(2)} s` + (middle ? `, then one every ${middle.toFixed(0)} ms` : "") + `. ${pieces} so far` + (cuts ? `, ${cuts} ${cuts > 1 ? "deaths" : "death"} survived.` : ".");
+    },
+    tokens() {},
+  };
+}
+
+/* One of the two runs of the edit. Timed from the first piece to the last, because the second run
+   finds the prompt in the cache. */
+function run(name) {
+  const box = $(name), facts = $(name + "-facts");
+  let first = null, last = null, count = 0;
+  box.textContent = ""; facts.textContent = "Reading the function.";
+  return {
+    worker() {},
+    text(piece, now) {
+      first ??= now; last = now; box.append(piece); box.scrollTop = box.scrollHeight;
+      facts.textContent = `${((last - first) / 1000).toFixed(1)} s`;
+    },
+    tokens(n) { count = n; },
+    result() {
+      const seconds = (last - first) / 1000;
+      facts.textContent = `${count} tokens in ${seconds.toFixed(1)} s, ${(count / seconds).toFixed(0)} per second`;
+      return { seconds, count, text: box.textContent };
+    },
+  };
+}
+
+function verdict(plain, guessing) {
+  const times = (guessing.count / guessing.seconds) / (plain.count / plain.seconds);
+  $("verdict").textContent = `${times.toFixed(1)} times as fast, ` + (plain.text === guessing.text
+    ? "and the same text to the last character."
+    : "but the text differs. Rounding can decide between two tokens that are almost equally likely.");
+}
+
+async function alone(work) {
+  busy = true; enable();
+  try { await work(); } finally { busy = false; writing = null; used = performance.now(); enable(); buttons(); }
+}
+
+$("ask").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (busy || !ready || !$("prompt").value.trim()) return;
+  alone(async () => {
+    const messages = [{ role: "user", content: $("prompt").value }];
+    try {
+      await stream({ messages, max_tokens: 400, temperature: 0.7, guess_ahead: false }, answer(performance.now()));
+    } catch (error) {
+      $("answer").append(el("span", { className: "cut", textContent: error.message }));
+    }
+  });
 });
+
+$("race").addEventListener("click", () => alone(async () => {
+  $("verdict").textContent = ""; $("guessing").textContent = ""; $("guessing-facts").textContent = "Waits for the other run.";
+  const results = [], content = recording ? recording.race.prompt : EDIT; // one that the model gets right
+  try {
+    for (const name of ["plain", "guessing"]) {
+      const on = run(name);
+      await stream({ messages: [{ role: "user", content }], max_tokens: 400, temperature: 0, guess_ahead: name === "guessing" }, on);
+      results.push(on.result());
+    }
+    verdict(...results);
+  } catch (error) {
+    $("verdict").textContent = error.message;
+  }
+}));
 
 $("crowd").addEventListener("click", () => tell("/crowd"));
 
 async function tell(path) {
-  const reply = await fetch(path, { method: "POST", body: "{}" });
+  const reply = await fetch(live + path, { method: "POST", body: "{}" });
   if (!reply.ok) $("facts").textContent = (await reply.json()).error.message;
 }
 
@@ -187,8 +300,13 @@ function buttons() {
   });
 }
 
-function draw(servers) {
-  const root = $("servers"), now = performance.now();
+function enable() {
+  const off = mode !== "live" || busy || !ready;
+  $("send").disabled = off; $("race").disabled = off;
+}
+
+function draw(servers, now) {
+  const root = $("servers");
   if (root.children.length !== servers.length) {
     root.replaceChildren(...servers.map((_, i) => {
       const stop = el("button", { className: "stop", type: "button" });
@@ -213,23 +331,40 @@ function draw(servers) {
     box.querySelector(".used").style.width = 100 * memory.used / memory.blocks + "%";
     box.querySelector(".kept").style.width = 100 * memory.kept / memory.blocks + "%";
     box.querySelector(".small").textContent = state
-      ? `Memory: ${(100 * memory.used / memory.blocks).toFixed(0)}% in use, ${(100 * memory.kept / memory.blocks).toFixed(0)}% kept for prompts that come again. ${state.requests.length} answers at once.`
+      ? `Memory: ${(100 * memory.used / memory.blocks).toFixed(0)}% in use, ${(100 * memory.kept / memory.blocks).toFixed(0)}% kept for prompts that come again. ${["No answer now", "1 answer"][state.requests.length] || state.requests.length + " answers at once"}.`
       : server.starts > 1 ? "Its memory is gone, with everything it was working on." : "Loading the model.";
     box.querySelector(".rows").replaceChildren(...(state ? state.requests.slice(0, 32) : []).map((r) => {
       const fill = el("i"); fill.style.width = 100 * r.written / r.limit + "%"; return el("b", {}, fill);
     }));
-    box.querySelector(".stop").disabled = !server.up || up < 2;
+    box.querySelector(".stop").disabled = mode !== "live" || !server.up || up < 2;
   });
 }
 
+function count(n, one, many) { return `${n.toLocaleString("en")} ${n === 1 ? one : many}`; }
+
+function tally(score) {
+  const cut = score.rescued + score.lost + score.left;
+  $("score").hidden = !score.kills;
+  if (!score.kills) return;
+  const day = new Date(score.since + "T00:00Z").toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  let text = `Since ${day}, visitors have killed ${count(score.kills, "server", "servers")}` + (cut ? ` and cut off ${count(cut, "answer", "answers")}. ` : ".");
+  if (cut) text += `Another server went on with ${score.rescued.toLocaleString("en")}, ${score.lost.toLocaleString("en")} ${score.lost === 1 ? "was" : "were"} lost`;
+  if (cut) text += score.left ? `, and ${count(score.left, "reader", "readers")} left during the pause. ` : ". ";
+  const [middle, longest] = [score.pause_median, score.pause_longest].map((s) => s === null ? "" : s.toFixed(1) + " s");
+  if (middle) text += middle === longest ? `The pause was ${middle}.` : `Half of the pauses were shorter than ${middle}, the longest was ${longest}.`;
+  $("score").textContent = text;
+}
+
 async function look() {
-  const { servers, crowd } = await (await fetch("/state")).json();
-  $("crowd").disabled = crowd > 0;
+  const { servers, crowd, score } = await (await fetch(live + "/state")).json();
+  if (mode !== "live") return;
+  $("crowd").disabled = crowd > 0 || !servers.some((s) => s.up);
   $("crowd").textContent = crowd ? `${crowd} other readers` : "Add 16 more readers";
   addresses = servers.map((s) => s.address);
   ready = servers.some((s) => s.up);
-  $("send").disabled = busy || !ready;
-  draw(servers);
+  enable(); draw(servers, performance.now()); tally(score);
+  if (!score.open && !busy) return closed();
+  if (ready && live) $("source").hidden = true;
   if (!resting) $("resting").hidden = true;
 }
 
@@ -241,7 +376,7 @@ let resting = true, looking = false, used = 0;
 async function watch() {
   if (looking) return;
   looking = true;
-  while (!resting) {
+  while (!resting && mode === "live") {
     await look().catch(() => {}); // the next look may work
     await new Promise((done) => setTimeout(done, 300));
   }
@@ -251,20 +386,105 @@ async function watch() {
 function wake() {
   if (document.hidden) return;
   used = performance.now();
-  if (!resting) return;
+  if (!resting || mode !== "live") return;
   resting = false;
   $("resting").textContent = "Asking the servers. If they were switched off, they need about a minute to start.";
   watch();
 }
 
 setInterval(() => {
-  if (resting || busy || (!document.hidden && performance.now() - used < REST)) return;
+  if (resting || busy || mode !== "live" || (!document.hidden && performance.now() - used < REST)) return;
   resting = true;
   $("resting").textContent = "Paused, because nobody seems to be here. Move the pointer or press a key to go on.";
   $("resting").hidden = false;
 }, 1000);
-for (const event of ["pointermove", "pointerdown", "keydown", "scroll"]) addEventListener(event, wake, { passive: true });
-document.addEventListener("visibilitychange", wake);
-wake();
+
+/* The recording: what a script saw that used the servers as this page does. The edit was made after
+   the story. Here both begin at once, so that nobody looks at empty boxes. */
+function play() {
+  const { ask, race } = recording, mine = {}, plan = [];
+  playing = mine; before = []; writing = null;
+  $("prompt").value = ask.prompt; $("verdict").textContent = "";
+  for (const name of ["plain", "guessing"]) { $(name).textContent = ""; $(name + "-facts").textContent = ""; }
+  addresses = ask.states[0][1].servers.map((s) => s.address);
+  const story = answer(0), runs = {}, results = [];
+  for (const [at, state] of ask.states) plan.push([at, () => draw(state.servers, at)]);
+  for (const [at, kind, what] of ask.events) plan.push([at, () => story[kind](what, at)]);
+  const end = Math.max(...plan.map(([at]) => at));
+  let offset = 0;
+  for (const name of ["plain", "guessing"]) {
+    plan.push([offset, () => { runs[name] = run(name); }]);
+    for (const [at, kind, what] of race[name].events) plan.push([offset + at, () => runs[name][kind](what, at)]);
+    offset += race[name].events.at(-1)[0] + 1;
+    plan.push([offset, () => { runs[name].tokens(race[name].tokens); results.push(runs[name].result()); }]);
+    offset += 700;
+  }
+  plan.push([offset, () => verdict(...results)]);
+  plan.push([Math.max(end, offset) + 1, () => { writing = null; buttons(); stopped(); }]);
+  plan.sort((a, b) => a[0] - b[0]);
+  $("replay").textContent = "Stop the recording";
+  const began = performance.now();
+  let next = 0;
+  (function step() {
+    if (playing !== mine) return;
+    while (next < plan.length && plan[next][0] <= performance.now() - began) plan[next++][1]();
+    if (next < plan.length) setTimeout(step, Math.max(4, Math.min(100, plan[next][0] - performance.now() + began)));
+  })();
+}
+
+function stopped() { playing = null; $("replay").textContent = "Play the recording"; }
+
+$("replay").addEventListener("click", () => { if (playing) stopped(); else play(); });
+
+function told() { return recording ? `You see a recording from ${recording.gpu}, made on ${recording.made}. ` : ""; }
+
+function closed() {
+  mode = "recording"; ready = false; resting = true; $("resting").hidden = true; enable();
+  $("news").textContent = "The live servers have used up their GPU time for today and come back at midnight UTC. " + told();
+  $("source").hidden = false; $("start").hidden = true; $("replay").hidden = !recording;
+  $("crowd").disabled = true;
+  document.querySelectorAll("button.stop").forEach((button) => { button.disabled = true; });
+}
+
+/* Wakes the machine with the GPU. The recording goes on until the servers are there. */
+$("start").addEventListener("click", async () => {
+  $("start").disabled = true;
+  const began = performance.now();
+  const clock = setInterval(() => {
+    $("news").textContent = `Starting a machine with a GPU: ${((performance.now() - began) / 1000).toFixed(0)} s. This takes about a minute. ` + (playing ? told() : "");
+  }, 500);
+  for (;;) {
+    const state = await fetch(live + "/state").then((reply) => reply.json()).catch(() => null);
+    if (state && !state.score.open) { clearInterval(clock); return closed(); }
+    if (state && state.servers.some((s) => s.up)) break;
+    await new Promise((done) => setTimeout(done, 1000));
+  }
+  clearInterval(clock); stopped();
+  mode = "live"; before = []; writing = null; $("source").hidden = true;
+  $("answer").replaceChildren(el("span", { className: "hint", textContent: "The servers are running. Ask something, then kill the one that is writing." }));
+  $("facts").textContent = "";
+  for (const id of ["plain", "guessing", "plain-facts", "guessing-facts", "verdict"]) $(id).textContent = "";
+  $("servers").replaceChildren(); resting = true; wake();
+});
+
+async function begin() {
+  const about = await (await fetch("/about")).json();
+  tally(about.score);
+  if (about.recording) recording = await (await fetch("/recording")).json();
+  for (const event of ["pointermove", "pointerdown", "keydown", "scroll"]) addEventListener(event, wake, { passive: true });
+  document.addEventListener("visibilitychange", wake);
+  if (!about.live) return about.score.open ? wake() : closed();
+  live = about.live; mode = "recording"; enable();
+  $("crowd").disabled = true; $("resting").hidden = true;
+  if (!about.score.open) closed();
+  $("source").hidden = false; $("replay").hidden = !recording;
+  if (about.score.open) $("news").textContent = told() + "The live servers are switched off while nobody uses them.";
+  if (recording && !matchMedia("(prefers-reduced-motion: reduce)").matches) play(); else stopped();
+}
+
+begin().catch(() => {
+  $("source").hidden = false; $("start").hidden = true; $("resting").hidden = true;
+  $("news").textContent = "This page could not load. Try it again in a minute.";
+});
 </script>
 </html>

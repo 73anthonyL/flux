@@ -280,6 +280,7 @@ def make_handler(
                 if usable and options["alternatives"] is not None:
                     raise BadRequest("logprobs cannot be used with tools")
                 options["echo"] = bool(body.get("echo"))
+                options["guess_ahead"] = body.get("guess_ahead", True) is not False
                 if options["echo"] and (chat or body.get("stream")):
                     raise BadRequest("echo is only for texts in one piece")
                 ends = self.wanted_ends(body)

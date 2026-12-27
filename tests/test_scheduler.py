@@ -215,6 +215,14 @@ def test_only_right_guesses_are_kept():
     assert (r.guessed_tokens, r.accepted_tokens) == (3, 2)
 
 
+def test_a_request_can_do_without_guesses():
+    s = make(draft_tokens=3)
+    for i, guess_ahead in enumerate([True, False]):
+        s.add(Request(i, [i, 1, 2, 3, 4, 5, 6, 1, 2], 10, guess_ahead=guess_ahead))
+    finish_step(s, s.schedule(), token=3)
+    assert [c.draft for c in s.schedule()] == [(4, 5, 6), ()]
+
+
 def test_output_ends_at_a_stop_token_inside_the_guesses():
     s = make(draft_tokens=3)
     r = Request(1, [1, 2, 3, 4, 5, 6, 1, 2], 10, stop_tokens=frozenset([5]))

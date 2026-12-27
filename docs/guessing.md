@@ -5,7 +5,8 @@
 `--draft-tokens 8` turns on speculative decoding without a second model, also known as prompt
 lookup. When the last three tokens have occurred before in the request, the tokens that followed
 them are guessed to follow again, and the next step checks all the guesses at once
-([`speculation.py`](../src/flux/speculation.py)).
+([`speculation.py`](../src/flux/speculation.py)). A request can do without them with
+`"guess_ahead": false`.
 
 Reading blocks in place makes this simple. The kernel already gives every row of the batch its own
 history length, so a guess is one more row on the same blocks, and its length hides the guesses

@@ -1,10 +1,12 @@
 """Who may ask, how often, and for how much."""
 
+import asyncio
 import json
 
 import pytest
 
 from flux.limits import Limits, Refused, read_keys
+from flux.router import read_head
 
 
 class Clock:
@@ -115,3 +117,22 @@ def test_answers_have_a_longest_length():
     assert Limits().shorten({}, b"as it is") == b"as it is"
     limits = Limits(most_tokens=1000)
     assert shorten(prompt="x")["max_tokens"] == 256  # what the server would have taken
+
+
+def test_a_header_that_is_there_twice_counts_as_the_proxy_wrote_it():
+    """A visitor can send the header too. The proxy adds its own behind that one."""
+
+    async def head(data: bytes) -> dict:
+        reader = asyncio.StreamReader()
+        reader.feed_data(data)
+        return (await read_head(reader))[1]
+
+    limits = Limits(per_minute=1, burst=1, client_header="X-Forwarded-For")
+    for i in range(2):
+        lines = f"x-forwarded-for: 6.6.6.{i}\r\nX-Forwarded-For: 1.2.3.4"
+        headers = asyncio.run(head(f"POST / HTTP/1.1\r\n{lines}\r\n\r\n".encode()))
+        if i:
+            with pytest.raises(Refused, match="slow down"):
+                limits.admit(headers, "10.0.0.1")
+        else:
+            assert limits.admit(headers, "10.0.0.1") == "1.2.3.4"

@@ -272,9 +272,9 @@ class FakeWorker:
 class Front:
     """The router over HTTP, in front of the given workers."""
 
-    def __init__(self, addresses: list[str], **options) -> None:
+    def __init__(self, addresses: list[str], gateway=Gateway, **options) -> None:
         self.fleet = Fleet(addresses, **{"routing": Routing.LEAST_WORK, **options})
-        self.loop, self.gateway = asyncio.new_event_loop(), Gateway(self.fleet, patience=5)
+        self.loop, self.gateway = asyncio.new_event_loop(), gateway(self.fleet, patience=5)
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
         self.server = self.do(self.gateway.listen("127.0.0.1", 0))
         self.address = self.server.sockets[0].getsockname()
@@ -450,6 +450,27 @@ def test_a_stream_ends_if_nobody_knows_its_tokens(front, workers):
     _, text, _ = front.ask({"prompt": "x", "stream": True})
     assert words_of(text) == ["hello", "w1", "w2"]  # without [DONE], so it is not whole
     assert sum(len(worker.seen) for worker in workers) == 1
+
+
+def test_half_an_answer_waits_for_a_worker_to_come_back(front, workers, monkeypatch):
+    workers[0].mood, workers[0].name = "dies", "a"
+    workers[1].healthy = workers[2].healthy = False
+    front.fleet.check()
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(front.ask, {"prompt": "x", "stream": True})
+        wait_for(lambda: workers[0].seen and busy(front) == 0)
+        time.sleep(0.3)
+        assert not job.done()
+        workers[1].healthy, workers[1].mood, workers[0].healthy = True, "writes", False
+        front.fleet.check()
+        assert words_of(job.result(10)[1]) == ["hello", "a1", "a2", "w3", "w4", "[DONE]"]
+
+        # But not forever, and whoever has nothing yet is told at once.
+        monkeypatch.setattr(Gateway, "WAIT", 0.3)
+        workers[1].mood = "dies"
+        assert words_of(front.ask({"prompt": "x", "stream": True})[1]) == ["hello", "w1", "w2"]
+        began = time.time()
+        assert front.ask({"prompt": "x", "stream": True})[0] == 503 and time.time() - began < 0.3
 
 
 @pytest.mark.parametrize("second", ["dies", "dies early"])

@@ -796,6 +796,16 @@ def test_text_is_only_held_back_while_it_could_be_an_end():
     assert [*Until(["n", ["a call"], "after"], ["never"])] == ["n", ["a call"]]
 
 
+def test_a_client_can_switch_guesses_off(server, monkeypatch):
+    submit, asked = server.serving.submit, []
+    monkeypatch.setattr(
+        server.serving, "submit", lambda *a, **o: asked.append(o["guess_ahead"]) or submit(*a, **o)
+    )
+    for more in ({}, {"guess_ahead": True}, {"guess_ahead": False}):
+        assert post(server, {"prompt": "a story", "max_tokens": 2} | more)[0] == 200
+    assert asked == [True, True, False]
+
+
 @pytest.mark.parametrize("path", ["/v1/completions", "/v1/chat/completions"])
 def test_an_answer_ends_at_a_text(server, path):
     body = {"prompt": "a story", "max_tokens": 60, "ignore_eos": True, "temperature": 1.2}

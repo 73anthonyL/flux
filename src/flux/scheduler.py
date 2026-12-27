@@ -67,6 +67,8 @@ class Request:
     """The fine-tuned version of the model that should answer, see adapters.py."""
     begun: tuple[int, ...] = ()
     """The beginning of the output, if another server wrote it before it failed."""
+    guess_ahead: bool = True
+    """Whether this request may have guesses, if the scheduler makes any."""
     alternatives: int | None = None
     """How many of the likeliest tokens to report for each place. None reports nothing at all."""
     echo: bool = False
@@ -268,7 +270,7 @@ class Scheduler:
 
     def _draft(self, request: Request, budget: int, after: int) -> tuple[int, ...]:
         """Guess ahead, using only room that the `after` requests planned next do not need."""
-        if not self.config.draft_tokens or request.remaining > 1:
+        if not self.config.draft_tokens or not request.guess_ahead or request.remaining > 1:
             return ()
         used = self.config.max_step_tokens - budget
         spare = min(budget, self.config.draft_rows - used) - 1 - after

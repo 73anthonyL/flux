@@ -199,6 +199,21 @@ class Answer:
     events: int = 0
     tokens: list[int] | None = field(default_factory=list)
     """The tokens behind these events, or None if a worker did not report them."""
+    heard: float = 0.0
+    """When the client got the latest event."""
+    pauses: list[float] = field(default_factory=list)
+    """How long the client waited for the next event, for every time that a worker failed."""
+    cut: bool = False
+    """Whether a worker failed, and none has written anything since."""
+    complete: bool = False
+    left: bool = False
+    """Whether the client has left before the end."""
+
+    def reached(self, now: float) -> None:
+        """The client gets the next event."""
+        if self.cut:
+            self.pauses.append(now - self.heard)
+        self.heard, self.cut = now, False
 
     def learn(self, reports: list[bytes | None]) -> None:
         """Remember what a worker said about its events before it failed."""
@@ -224,6 +239,8 @@ class Gateway:
 
     names_workers = False
     """Whether a streamed answer says, in comments that clients ignore, which worker writes."""
+    WAIT = 30.0
+    """How many seconds an answer that was cut off waits if no worker is up."""
 
     def __init__(self, fleet: Fleet, patience: float = 600.0, limits: Limits | None = None) -> None:
         """`patience` is how long a worker may stay silent before the router gives up on it."""
@@ -254,12 +271,12 @@ class Gateway:
                 (method, path, *_), headers = await read_head(reader)
                 raw = await self.read_body(reader, writer, headers) if method == "POST" else b""
             if method not in ("GET", "POST"):
-                self.fail(writer, 405, "only GET and POST are supported")
-            elif own := await self.own(method, path):
+                return self.fail(writer, 405, "only GET and POST are supported")
+            if method == "POST":
+                self.limits.admit(headers, writer.get_extra_info("peername")[0])
+            if own := await self.own(method, path):
                 self.reply(writer, *own)
             else:
-                if method == "POST":
-                    self.limits.admit(headers, writer.get_extra_info("peername")[0])
                 await self.unless_gone(reader, self.route(writer, method, path, raw))
         except BadRequest as error:
             self.fail(writer, 400, str(error))
@@ -355,7 +372,22 @@ class Gateway:
         lines += ["Cache-Control: no-cache"] if length is None else [f"Content-Length: {length}"]
         return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
 
+    def ended(self, answer: Answer) -> None:
+        """An answer is over, complete or not. For subclasses."""
+
     async def route(self, writer: asyncio.StreamWriter, method: str, path: str, raw: bytes) -> None:
+        answer = Answer()
+        try:
+            await self.answer(writer, method, path, raw, answer)
+        except (ClientGone, asyncio.CancelledError):
+            answer.left = True
+            raise
+        finally:
+            self.ended(answer)
+
+    async def answer(
+        self, writer: asyncio.StreamWriter, method: str, path: str, raw: bytes, answer: Answer
+    ) -> None:
         def read() -> tuple[dict, list[Key], int]:
             if b"\0" in raw:  # Python would also read UTF-16
                 raise BadRequest("the body must be in UTF-8")
@@ -368,7 +400,8 @@ class Gateway:
         # A long prompt takes milliseconds, in which nobody else would get their tokens.
         body, keys, tokens = await asyncio.to_thread(read) if len(raw) > 100_000 else read()
         raw = self.limits.shorten(body, raw) if raw else raw
-        request_id, failures, answer = next(self.fleet.ids), 0, Answer()
+        request_id, failures, now = next(self.fleet.ids), 0, asyncio.get_running_loop().time
+        deadline = None
         while failures < TRIES and answer.tokens is not None:
             message = raw
             if body.get("stream"):
@@ -381,7 +414,12 @@ class Gateway:
             except Full:
                 return self.fail(writer, 429, "all servers are busy, try again later", wait=1)
             if worker is None:
-                break
+                # Nobody is up. Half an answer is worth waiting for one that comes back.
+                deadline = deadline or now() + self.WAIT
+                if not answer.events or now() > deadline:
+                    break
+                await asyncio.sleep(0.1)
+                continue
             connection = None
             try:
                 try:
@@ -401,6 +439,7 @@ class Gateway:
                     )
                 except WorkerFailed:
                     failures += 1
+                    answer.cut = answer.events > 0
                     self.fleet.failure(worker)
             finally:
                 if connection:
@@ -484,7 +523,9 @@ class Gateway:
                             named = True
                         new += event, b"\n\n"
                         answer.events += 1
+                        answer.reached(now())
                     if event == b"data: [DONE]":
+                        answer.complete = True
                         writer.write(b"".join(new))
                         return
                 writer.write(b"".join(new))

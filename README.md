@@ -155,8 +155,10 @@ python -m flux.demo --model Qwen/Qwen2.5-0.5B-Instruct --kv-gb 0.2   # http://12
 ```
 
 This starts two servers behind the router, and a page on which you can kill either of them in the
-middle of an answer. The model is downloaded the first time (1 GB). The picture above is from an M1
-with 12 other answers in the same batch.
+middle of an answer. The model is downloaded the first time (1 GB). With `--draft-tokens 8` the page
+can also run an edit with and without [guessing ahead](docs/guessing.md), and with `--score DIR` it
+remembers how many answers were cut off and what became of them. The picture above is from an M1 with
+12 other answers in the same batch.
 
 Or as containers, with Prometheus on port 9090 to record what the servers do:
 
@@ -224,10 +226,11 @@ Qwen2.5 and Qwen3 do.
 | `src/flux/router.py`, `routing.py` | One address in front of several servers, and which one gets a request |
 | `src/flux/limits.py` | API keys, requests per minute, longest answers |
 | `src/flux/demo.py`, `demo.html` | The page on which visitors kill servers |
+| `src/flux/front.py`, `score.py` | The same page while the GPU is off, and what visitors did so far |
 | `src/flux/cluster.py` | Several simulated engines behind the router |
 | `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |
 | `Dockerfile`, `compose.yaml` | Two servers, the router and Prometheus as containers |
-| `deploy/modal_app.py` | The demo page on a rented GPU, written but not tried yet |
+| `deploy/modal_app.py` | The page and a rented GPU that it wakes, written but not deployed yet |
 | `bench/` | Every number here and in `docs/`, plus serving runs and a simulated ablation |
 
 ## Run

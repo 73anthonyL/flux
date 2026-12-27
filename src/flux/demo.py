@@ -2,7 +2,8 @@
 
     python -m flux.demo --model DIR --servers 2
 
-This starts the servers and the router, and starts a server again whenever one ends.
+This starts the servers and the router, and starts a server again whenever one ends. With `--score`
+it remembers how many answers were cut off and what became of them.
 """
 
 from __future__ import annotations
@@ -18,9 +19,11 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from .front import shared
 from .limits import Refused
 from .router import (
     BROKEN,
+    Answer,
     Fleet,
     Gateway,
     add_limits,
@@ -30,9 +33,7 @@ from .router import (
     run,
 )
 from .routing import Routing
-
-PAGE = Path(__file__).with_name("demo.html")
-
+from .score import Score
 
 TOPICS = (
     *("rain", "bridges", "bread", "clocks", "whales", "maps", "salt", "trains"),
@@ -96,18 +97,23 @@ class Demo(Gateway):
     REST = 5.0
     """Seconds between two kills, so that one visitor cannot keep the servers down for all."""
 
-    def __init__(self, fleet: Fleet, team: Team, **options: object) -> None:
+    def __init__(
+        self, fleet: Fleet, team: Team, score: Score | None = None, **options: object
+    ) -> None:
         super().__init__(fleet, **options)
         self.team, self.killed_at = team, -self.REST
+        self.score = score or Score()
         self.crowd: set[asyncio.Task] = set()
         self.latest: tuple[float, bytes] = (-1.0, b"")
         self.asking = asyncio.Lock()
 
     async def own(self, method: str, path: str) -> tuple[int, bytes, str] | None:
-        if (method, path) == ("GET", "/"):
-            return 200, PAGE.read_bytes(), "text/html; charset=utf-8"
+        if method == "GET" and (found := shared(path, "", self.score.total)):
+            return found
         if (method, path) == ("GET", "/state"):
             return 200, await self.state(), "application/json"
+        if method == "POST":
+            self.still_open()
         if method == "POST" and path.startswith("/kill/"):
             self.kill(path.removeprefix("/kill/"))
             return 200, b"{}", "application/json"
@@ -115,6 +121,29 @@ class Demo(Gateway):
             self.gather()
             return 200, b"{}", "application/json"
         return await super().own(method, path)
+
+    @staticmethod
+    def head(*args: object, **options: object) -> bytes:
+        """The page may come from another address, see front.py. There is nothing to steal here: no
+        visitor has a name or a cookie."""
+        head = Gateway.head(*args, **options)
+        return head[:-2] + b"Access-Control-Allow-Origin: *\r\n\r\n"
+
+    def still_open(self) -> None:
+        if not self.score.total()["open"]:
+            message = "the GPU time for today is used up, it starts again at midnight UTC"
+            raise Refused(503, message)
+
+    def ended(self, answer: Answer) -> None:
+        if answer.complete:
+            self.score.add("answers")
+        if not answer.pauses and not answer.cut:
+            return  # no server died while it wrote this answer
+        self.score.mine["pauses"] += [round(pause, 3) for pause in answer.pauses]
+        if answer.complete or (answer.left and not answer.cut):
+            self.score.add("rescued")  # it went on, to its end or until the reader had enough
+        else:
+            self.score.add("left" if answer.left else "lost")
 
     def kill(self, which: str) -> None:
         up = [worker["up"] for worker in self.fleet.state()]
@@ -126,6 +155,7 @@ class Demo(Gateway):
             raise Refused(429, "somebody has just killed a server, wait a moment", wait)
         self.killed_at = time.monotonic()
         self.team.kill(int(which))
+        self.score.add("kills")
 
     def gather(self) -> None:
         """Sixteen more questions at once. They come from here, because a browser has at most six
@@ -146,7 +176,7 @@ class Demo(Gateway):
         async with self.asking:
             if time.monotonic() - self.latest[0] > 0.2:
                 servers = await asyncio.gather(*map(self.look, range(len(self.fleet.addresses))))
-                state = {"servers": servers, "crowd": len(self.crowd)}
+                state = {"servers": servers, "crowd": len(self.crowd), "score": self.score.total()}
                 self.latest = (time.monotonic(), json.dumps(state).encode())
         return self.latest[1]
 
@@ -169,6 +199,25 @@ class Demo(Gateway):
         return known
 
 
+async def keep(score: Score, every: float = 5.0) -> None:
+    """Writes the score down, again and again, because the machine may be switched off anytime."""
+    try:
+        while True:
+            await asyncio.to_thread(score.save, score.written())
+            await asyncio.sleep(every)
+    finally:
+        score.save(score.written())
+
+
+async def serve(demo: Demo, host: str, port: int) -> None:
+    keeping = asyncio.create_task(keep(demo.score))
+    try:
+        await run(demo, host, port)
+    finally:
+        keeping.cancel()
+        await asyncio.gather(keeping, return_exceptions=True)
+
+
 def free_ports(count: int) -> list[int]:
     probes = [socket.socket() for _ in range(count)]
     try:
@@ -189,6 +238,8 @@ def main() -> None:
     parser.add_argument("--most-each", type=int, default=64, help="requests at one server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--score", type=Path, metavar="FOLDER", help="where to keep the score")
+    parser.add_argument("--hours", type=float, help="for how long it may run per day, in UTC")
     add_limits(parser)
     args, others = parser.parse_known_args()
     raise_file_limit()
@@ -198,7 +249,11 @@ def main() -> None:
     try:
         addresses = [f"127.0.0.1:{port}" for port in ports]
         fleet = Fleet(addresses, Routing.LEAST_WORK, check_every=0.5, most_each=args.most_each)
-        asyncio.run(run(Demo(fleet, team, limits=limits_from(args)), args.host, args.port))
+        demo = Demo(fleet, team, Score(args.score, args.hours), limits=limits_from(args))
+        try:
+            asyncio.run(serve(demo, args.host, args.port))
+        finally:
+            fleet.close()  # before its servers end, which it would try to report
     finally:
         team.close()
 

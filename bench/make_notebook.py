@@ -105,6 +105,9 @@ sh("python bench/capacity.py compare --prediction results/t4_capacity_prediction
 AT_ONCE = """watch = subprocess.Popen("nvidia-smi -i 0 --query-gpu=timestamp,clocks.sm,power.draw,"
     "temperature.gpu,clocks_throttle_reasons.active --format=csv -l 2 "
     "> results/t4_clocks.csv", shell=True, executable="/bin/bash", start_new_session=True)
+# First of all the demo, as it will run in the cloud, with a recording for its page.
+sh(f"python bench/record_demo.py --model {MODEL} --name Qwen2.5-1.5B-Instruct "
+   "--out results/t4_demo_recording.json", check=False)
 sh(f"python bench/prompt_parts.py --model {MODEL} --out results/t4_prompt_parts.json", check=False)
 LIMITS = {256: {0: "2 2.5 3 3.5", 1: "2.5 3 3.5 4 4.5"}, 64: {0: "2.5", 1: "3"}}
 for limit, windows in LIMITS.items():
