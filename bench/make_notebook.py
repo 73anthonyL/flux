@@ -1,0 +1,155 @@
+"""Pack the project into one Kaggle notebook, so nothing has to be published to run it.
+
+python bench/make_notebook.py    # writes kaggle/flux_t4.ipynb
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+INTRO = """# flux on a Tesla T4
+
+Settings: **Accelerator GPU T4 x2**, **Internet on**. Add the model under *Add Input*:
+`qwen-lm/qwen2.5`, Transformers, `1.5b-instruct` (without it, the notebook downloads the model
+from Hugging Face). Use **Save & Run All** for the long run, so an idle tab cannot end it.
+
+Part 1 tests and measures flux. Part 2 runs vLLM twice: as released, and with the one-line
+change from the unmerged PR #55380 that lets it use FlashInfer on a T4. Results are written
+after every step, so a failure in part 2 keeps part 1."""
+
+SETUP = """import base64, io, os, subprocess, sys, zipfile
+from pathlib import Path
+
+os.environ["CUDA_VISIBLE_DEVICES"] = "0"  # Kaggle gives two T4s; every engine gets one
+os.environ["PYTHONPATH"] = "/kaggle/working/flux/src"
+ROOT = Path("/kaggle/working/flux")
+zipfile.ZipFile(io.BytesIO(base64.b64decode(PROJECT))).extractall(ROOT)
+os.chdir(ROOT)
+
+def sh(command, check=True):
+    print("$", command, flush=True)
+    code = subprocess.run(command, shell=True, executable="/bin/bash").returncode
+    if check and code:
+        raise RuntimeError(f"exit code {code}")
+
+sh("nvidia-smi --query-gpu=name,driver_version,memory.total,ecc.mode.current --format=csv")
+sh("python -c 'import torch, sys; print(sys.version, torch.__version__, torch.version.cuda)'")
+sh("which nvcc && nvcc --version | tail -2", check=False)"""
+
+MODEL = """found = [p.parent for p in Path("/kaggle/input").rglob("config.json")
+         if "1.5b-instruct" in str(p).lower() and list(p.parent.glob("*.safetensors"))]
+if found:
+    MODEL = str(found[0])
+else:
+    from huggingface_hub import snapshot_download
+    MODEL = snapshot_download("Qwen/Qwen2.5-1.5B-Instruct")
+print(MODEL)"""
+
+TESTS = """sh("pip install -q pytest")
+sh(f"FLUX_TEST_MODEL={MODEL} python -m pytest -q")"""
+
+CALIBRATE = """sh(f"python bench/calibrate.py --model {MODEL} --out results/t4_hardware.json")
+sh(f"python bench/attention.py --model {MODEL} --out results/t4_attention.json")"""
+
+FLUX = """for workload in ["chat-light", "chat-heavy", "chat-shared-prompt", "agents"]:
+    sh(f"python bench/serve.py flux --model {MODEL} --workload {workload} "
+       f"--out results/t4_flux_{workload}.json")
+    sh(f"python bench/predict.py --run results/t4_flux_{workload}.json "
+       f"--hardware results/t4_hardware.json")"""
+
+ABLATION = """for name, flags in {
+    "static": "--policy static",
+    "prefill_first": "--policy prefill_first --step-tokens 2048",
+    "no_prefix_cache": "--no-prefix-cache",
+}.items():
+    sh(f"python bench/serve.py flux --model {MODEL} --workload chat-shared-prompt {flags} "
+       f"--out results/t4_flux_ablation_{name}.json")"""
+
+VLLM = """sh("pip install -q uv && uv venv -q /kaggle/temp/vllm --python 3.12")
+sh("uv pip install -q -p /kaggle/temp/vllm vllm==0.36.0 --torch-backend=auto")
+VPY = "/kaggle/temp/vllm/bin/python"
+sh(f"{VPY} -c 'import torch; assert torch.cuda.is_available(), \\"driver too old?\\"'")
+
+def vllm(tag, label):
+    for workload in ["chat-light", "chat-heavy", "chat-shared-prompt", "agents"]:
+        log = f"results/t4_vllm_{tag}_{workload}.log"
+        sh(f"set -o pipefail; {VPY} bench/serve.py vllm --model {MODEL} --workload {workload} "
+           f"--label '{label}' --out results/t4_vllm_{tag}_{workload}.json "
+           f"2>&1 | tee {log} | tail -20")
+        sh(f"grep -iE 'attention backend|_ATTN|FLASHINFER' {log} | head -5", check=False)
+
+vllm("stock", "stock 0.36.0")"""
+
+PATCH = """import re
+backend = next(Path("/kaggle/temp/vllm").rglob("vllm/v1/attention/backends/flashinfer.py"))
+source = backend.read_text()
+old = "return capability >= DeviceCapability(8, 0) and capability <= DeviceCapability("
+assert source.count(old) == 1, "vLLM changed; read PR #55380 again before patching"
+backend.write_text(source.replace(old, old.replace("(8, 0)", "(7, 5)")))
+vllm("pr55380", "0.36.0 with the capability floor from PR 55380")"""
+
+COLLECT = """import json, shutil
+rows = []
+for path in sorted(Path("results").glob("t4_*.json")):
+    run = json.loads(path.read_text())
+    if "summary" in run:
+        rows.append((path.stem, run["summary"]))
+keys = ["output_tokens_per_s", "ttft_p50", "ttft_p95", "gap_p50", "gap_p99", "met_target_fraction"]
+print(f"{'':40}" + "".join(f"{k[:13]:>15}" for k in keys))
+for name, summary in rows:
+    print(f"{name:40}" + "".join(f"{summary[k]:15.4g}" for k in keys))
+shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
+
+
+def main() -> None:
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+        for pattern in ("src/flux/*.py", "bench/*.py", "tests/*.py", "pyproject.toml"):
+            for file in sorted(ROOT.glob(pattern)):
+                archive.write(file, file.relative_to(ROOT))
+    project = base64.b64encode(packed.getvalue()).decode()
+
+    def cell(kind: str, source: str) -> dict:
+        extra = {"execution_count": None, "outputs": []} if kind == "code" else {}
+        return {
+            "cell_type": kind,
+            "metadata": {},
+            "source": source.splitlines(keepends=True),
+            **extra,
+        }
+
+    code = [SETUP, MODEL, TESTS, CALIBRATE, FLUX, ABLATION, VLLM, PATCH, COLLECT]
+    notebook = {
+        "nbformat": 4,
+        "nbformat_minor": 5,
+        "metadata": {
+            "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},
+            "language_info": {"name": "python"},
+            "kaggle": {
+                "accelerator": "nvidiaTeslaT4",
+                "isGpuEnabled": True,
+                "isInternetEnabled": True,
+            },
+        },
+        "cells": [
+            cell("markdown", INTRO),
+            cell("code", f'PROJECT = "{project}"'),
+            *(cell("code", source) for source in code),
+        ],
+    }
+    for i, c in enumerate(notebook["cells"]):
+        c["id"] = f"cell-{i}"
+    out = ROOT / "kaggle" / "flux_t4.ipynb"
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(json.dumps(notebook, indent=1))
+    print(f"{out} ({out.stat().st_size / 1024:.0f} KiB)")
+
+
+if __name__ == "__main__":
+    main()

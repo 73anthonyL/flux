@@ -1,0 +1,150 @@
+"""Numerical tests against Hugging Face's Qwen2, and of the engine against itself."""
+
+import os
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+import torch
+
+from flux.config import ModelConfig
+from flux.engine import Engine
+from flux.executor import TorchExecutor
+from flux.kv_cache import KVCache
+from flux.model import Qwen2
+from flux.scheduler import Policy, Request, SchedulerConfig
+
+transformers = pytest.importorskip("transformers")
+
+TINY = ModelConfig(
+    vocab_size=97,
+    hidden_size=48,
+    num_layers=3,
+    num_heads=6,
+    num_kv_heads=2,
+    intermediate_size=80,
+    rope_theta=10_000.0,
+    rms_norm_eps=1e-6,
+    tie_word_embeddings=True,
+)
+
+
+def hf_model(config: ModelConfig):
+    torch.manual_seed(0)
+    return transformers.Qwen2ForCausalLM(
+        transformers.Qwen2Config(
+            vocab_size=config.vocab_size,
+            hidden_size=config.hidden_size,
+            num_hidden_layers=config.num_layers,
+            num_attention_heads=config.num_heads,
+            num_key_value_heads=config.num_kv_heads,
+            intermediate_size=config.intermediate_size,
+            rope_parameters={"rope_type": "default", "rope_theta": config.rope_theta},
+            rms_norm_eps=config.rms_norm_eps,
+            tie_word_embeddings=config.tie_word_embeddings,
+        )
+    ).eval()
+
+
+@pytest.fixture(scope="module")
+def tiny():
+    reference = hf_model(TINY)
+    return reference, Qwen2(TINY, dict(reference.state_dict()))
+
+
+def engine(model: Qwen2, num_blocks=200, prefix_caching=True, **config) -> Engine:
+    config = {"max_running": 16, "max_step_tokens": 32, **config}
+    cache = KVCache(num_blocks, block_size=4, prefix_caching=prefix_caching)
+    return Engine(TorchExecutor(model, num_blocks, 4), cache, SchedulerConfig(**config))
+
+
+def prompts(count: int, shared: int = 0) -> list[list[int]]:
+    g = torch.Generator().manual_seed(1)
+    prefix = torch.randint(97, (shared,), generator=g).tolist()
+    lengths = torch.randint(1, 40, (count,), generator=g).tolist()
+    return [prefix + torch.randint(97, (n,), generator=g).tolist() for n in lengths]
+
+
+def logits_through_engine(model: Qwen2, tokens: list[int], step_tokens: int) -> torch.Tensor:
+    """Final-position logits after feeding `tokens` in chunks through the paged cache."""
+    e = engine(model, max_running=1, max_step_tokens=step_tokens)
+    seen = []
+    forward = model.forward
+    model.forward = lambda batch, pool: seen.append(forward(batch, pool)) or seen[-1]
+    try:
+        e.run([Request(0, tokens, 1)])
+    finally:
+        del model.forward
+    return seen[-1][-1]
+
+
+@pytest.mark.parametrize("step_tokens", [1, 3, 7, 64])
+def test_logits_match_hugging_face_for_any_chunking(tiny, step_tokens):
+    reference, model = tiny
+    tokens = prompts(1)[0] + list(range(20))
+    with torch.inference_mode():
+        expected = reference(torch.tensor([tokens])).logits[0, -1]
+    actual = logits_through_engine(model, tokens, step_tokens)
+    torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
+
+
+def expected_outputs(reference, texts: list[list[int]], new: int) -> list[list[int]]:
+    out = []
+    for text in texts:
+        ids = list(text)
+        with torch.inference_mode():
+            for _ in range(new):
+                ids.append(int(reference(torch.tensor([ids])).logits[0, -1].argmax()))
+        out.append(ids[len(text) :])
+    return out
+
+
+@pytest.mark.parametrize("policy", list(Policy))
+@pytest.mark.parametrize("num_blocks,prefix_caching", [(400, False), (400, True), (40, True)])
+def test_batched_output_equals_one_at_a_time(tiny, policy, num_blocks, prefix_caching):
+    """Batching, chunking, sharing and preemption may change timing but never the tokens."""
+    reference, model = tiny
+    texts = prompts(12, shared=18)
+    e = engine(model, num_blocks=num_blocks, prefix_caching=prefix_caching, policy=policy)
+    run = e.run([Request(i, t, 16) for i, t in enumerate(texts)])
+    actual = [r.output for r in sorted(run.requests, key=lambda r: r.id)]
+    assert actual == expected_outputs(reference, texts, 16)
+    if num_blocks == 40:
+        assert run.preemptions > 0, "this case is meant to exercise preemption"
+    if prefix_caching and policy is Policy.CHUNKED:
+        assert sum(r.cached_tokens for r in run.requests) > 0
+
+
+MODEL_DIR = os.environ.get("FLUX_TEST_MODEL")
+
+
+@pytest.mark.skipif(not MODEL_DIR, reason="set FLUX_TEST_MODEL to a Qwen2.5 snapshot directory")
+def test_real_weights_match_hugging_face_on_the_first_layers(tmp_path):
+    """Real checkpoint, truncated to 3 layers so it runs on a small machine."""
+    import json
+
+    source = Path(MODEL_DIR)
+    for file in source.iterdir():
+        if file.name != "config.json":
+            (tmp_path / file.name).symlink_to(file.resolve())
+    raw = json.loads((source / "config.json").read_text())
+    raw["num_hidden_layers"] = 3
+    (tmp_path / "config.json").write_text(json.dumps(raw))
+
+    # The checkpoint is bfloat16, so this load stays memory-mapped. Only the kept part of the
+    # vocabulary and the first layers are ever converted to float32.
+    loaded = Qwen2.load(tmp_path, "cpu", torch.bfloat16)
+    config = replace(loaded.config, vocab_size=20_000)
+    weights = {
+        name: (w[: config.vocab_size] if "embed_tokens" in name else w).float()
+        for name, w in loaded.w.items()
+    }
+    model = Qwen2(config, weights)
+    reference = hf_model(config)
+    missing, unexpected = reference.load_state_dict(weights, strict=False)
+    assert not unexpected and set(missing) <= {"lm_head.weight"}
+    tokens = [9707, 11, 1246, 653, 498, 653, 30, 358, 2776, 264, 4128, 1614, 13] * 3
+    with torch.inference_mode():
+        expected = reference(torch.tensor([tokens])).logits[0, -1]
+    actual = logits_through_engine(model, tokens, 16)
+    torch.testing.assert_close(actual, expected, atol=2e-3, rtol=1e-3)

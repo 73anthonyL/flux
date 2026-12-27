@@ -1,0 +1,594 @@
+{
+ "model": "random-small",
+ "dtype": "float16",
+ "environment": {
+  "device": "mps",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "fit": {
+  "compute": 1193440977086.2979,
+  "memory": 16648899610.038092,
+  "step_overhead": 1.4080113694488046e-16,
+  "chunk_overhead": 0.005498295233093165
+ },
+ "linear": [
+  0.017447015538378116,
+  0.00027843571812147233,
+  3.881730664601627e-06
+ ],
+ "scores": {
+  "datasheet, all shapes": {
+   "median_abs_error": 0.9600920383048437,
+   "p90_abs_error": 0.9792884694176747,
+   "mean_error": -0.9575496329895697
+  },
+  "guess, all shapes": {
+   "median_abs_error": 0.8284056311496713,
+   "p90_abs_error": 0.9099142787049029,
+   "mean_error": -0.814200332463047
+  },
+  "fitted, held-out shapes": {
+   "median_abs_error": 0.15935485113640113,
+   "p90_abs_error": 0.3121148911960983,
+   "mean_error": -0.005129170060273011
+  },
+  "linear, held-out shapes": {
+   "median_abs_error": 0.048086941742994105,
+   "p90_abs_error": 0.2426980425018151,
+   "mean_error": -0.05961525024422687
+  }
+ },
+ "steps": [
+  {
+   "decodes": 1,
+   "decode_context": 256,
+   "chunks": [],
+   "samples": 1,
+   "measured": 0.03321604203665629,
+   "spread": 0.11262001036833162,
+   "held_out": true
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     128,
+     256
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.06008737499359995,
+   "spread": 0.13132610626932692,
+   "held_out": true
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     256,
+     256
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.08926570799667388,
+   "spread": 0.018193346267857867,
+   "held_out": true
+  },
+  {
+   "decodes": 1,
+   "decode_context": 64,
+   "chunks": [],
+   "samples": 1,
+   "measured": 0.022614375047851354,
+   "spread": 0.34707092255746386,
+   "held_out": true
+  },
+  {
+   "decodes": 32,
+   "decode_context": 64,
+   "chunks": [],
+   "samples": 32,
+   "measured": 0.04766116599785164,
+   "spread": 0.42544070435203624,
+   "held_out": true
+  },
+  {
+   "decodes": 64,
+   "decode_context": 64,
+   "chunks": [],
+   "samples": 64,
+   "measured": 0.04731058399192989,
+   "spread": 0.0057369185673335175,
+   "held_out": true
+  },
+  {
+   "decodes": 8,
+   "decode_context": 512,
+   "chunks": [],
+   "samples": 8,
+   "measured": 0.038290917000267655,
+   "spread": 0.11646581944903961,
+   "held_out": true
+  },
+  {
+   "decodes": 8,
+   "decode_context": 64,
+   "chunks": [],
+   "samples": 8,
+   "measured": 0.022364832984749228,
+   "spread": 0.1568422197931183,
+   "held_out": true
+  },
+  {
+   "decodes": 2,
+   "decode_context": 1024,
+   "chunks": [],
+   "samples": 2,
+   "measured": 0.024347208032850176,
+   "spread": 0.01206335157039052,
+   "held_out": true
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     32,
+     1024
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.03066362498793751,
+   "spread": 0.08442547020563702,
+   "held_out": true
+  },
+  {
+   "decodes": 4,
+   "decode_context": 512,
+   "chunks": [
+    [
+     448,
+     1024
+    ]
+   ],
+   "samples": 5,
+   "measured": 0.15743383404333144,
+   "spread": 0.004604314981776743,
+   "held_out": true
+  },
+  {
+   "decodes": 16,
+   "decode_context": 512,
+   "chunks": [
+    [
+     448,
+     1024
+    ]
+   ],
+   "samples": 17,
+   "measured": 0.18444904196076095,
+   "spread": 0.009375446030944182,
+   "held_out": true
+  },
+  {
+   "decodes": 16,
+   "decode_context": 512,
+   "chunks": [
+    [
+     256,
+     1024
+    ]
+   ],
+   "samples": 17,
+   "measured": 0.13190370902884752,
+   "spread": 0.015263338796765228,
+   "held_out": true
+  },
+  {
+   "decodes": 2,
+   "decode_context": 256,
+   "chunks": [],
+   "samples": 2,
+   "measured": 0.018992832978256047,
+   "spread": 0.049090884450583225,
+   "held_out": true
+  },
+  {
+   "decodes": 4,
+   "decode_context": 512,
+   "chunks": [
+    [
+     64,
+     1024
+    ]
+   ],
+   "samples": 5,
+   "measured": 0.04930000001331791,
+   "spread": 0.022756936764865506,
+   "held_out": true
+  },
+  {
+   "decodes": 4,
+   "decode_context": 1024,
+   "chunks": [],
+   "samples": 4,
+   "measured": 0.0330205830396153,
+   "spread": 0.014169192055107643,
+   "held_out": true
+  },
+  {
+   "decodes": 32,
+   "decode_context": 256,
+   "chunks": [],
+   "samples": 32,
+   "measured": 0.0547571670031175,
+   "spread": 0.013062216580809149,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     32,
+     512
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.02648870798293501,
+   "spread": 0.011470323001560687,
+   "held_out": false
+  },
+  {
+   "decodes": 8,
+   "decode_context": 1024,
+   "chunks": [],
+   "samples": 8,
+   "measured": 0.05132966599194333,
+   "spread": 0.028010935676978387,
+   "held_out": false
+  },
+  {
+   "decodes": 4,
+   "decode_context": 512,
+   "chunks": [],
+   "samples": 4,
+   "measured": 0.027042125002481043,
+   "spread": 0.016714663047284174,
+   "held_out": false
+  },
+  {
+   "decodes": 16,
+   "decode_context": 512,
+   "chunks": [
+    [
+     64,
+     1024
+    ]
+   ],
+   "samples": 17,
+   "measured": 0.07790295797167346,
+   "spread": 0.013121029865697229,
+   "held_out": false
+  },
+  {
+   "decodes": 1,
+   "decode_context": 1024,
+   "chunks": [],
+   "samples": 1,
+   "measured": 0.023775040986947715,
+   "spread": 0.009001035994199115,
+   "held_out": false
+  },
+  {
+   "decodes": 4,
+   "decode_context": 256,
+   "chunks": [],
+   "samples": 4,
+   "measured": 0.02260962495347485,
+   "spread": 0.012798751109075785,
+   "held_out": false
+  },
+  {
+   "decodes": 2,
+   "decode_context": 64,
+   "chunks": [],
+   "samples": 2,
+   "measured": 0.01870100002270192,
+   "spread": 0.011053364314089247,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     512,
+     512
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.15731587499612942,
+   "spread": 0.002833992275182794,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     64,
+     64
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.03443483303999528,
+   "spread": 0.01657597747419032,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     256,
+     1024
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.09749004198238254,
+   "spread": 0.02986800435507991,
+   "held_out": false
+  },
+  {
+   "decodes": 16,
+   "decode_context": 256,
+   "chunks": [],
+   "samples": 16,
+   "measured": 0.03916570800356567,
+   "spread": 0.01913875798615032,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     128,
+     1024
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.058211499999742955,
+   "spread": 0.02146912600379442,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     1024,
+     1024
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.3104592080344446,
+   "spread": 0.009610225762266058,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     512,
+     1024
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.1701363330357708,
+   "spread": 0.011579930903649843,
+   "held_out": false
+  },
+  {
+   "decodes": 2,
+   "decode_context": 512,
+   "chunks": [],
+   "samples": 2,
+   "measured": 0.023107832996174693,
+   "spread": 0.11214815912483418,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     128,
+     512
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.05396987497806549,
+   "spread": 0.023215117531559085,
+   "held_out": false
+  },
+  {
+   "decodes": 16,
+   "decode_context": 512,
+   "chunks": [],
+   "samples": 16,
+   "measured": 0.05774841696256772,
+   "spread": 0.05884433212825322,
+   "held_out": false
+  },
+  {
+   "decodes": 4,
+   "decode_context": 64,
+   "chunks": [],
+   "samples": 4,
+   "measured": 0.020149625022895634,
+   "spread": 0.0527987483484966,
+   "held_out": false
+  },
+  {
+   "decodes": 4,
+   "decode_context": 512,
+   "chunks": [
+    [
+     256,
+     1024
+    ]
+   ],
+   "samples": 5,
+   "measured": 0.11728920799214393,
+   "spread": 0.043983168348892994,
+   "held_out": false
+  },
+  {
+   "decodes": 8,
+   "decode_context": 256,
+   "chunks": [],
+   "samples": 8,
+   "measured": 0.02952345903031528,
+   "spread": 0.08352537573631064,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     256,
+     512
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.08981654199305922,
+   "spread": 0.046799564828424185,
+   "held_out": false
+  },
+  {
+   "decodes": 32,
+   "decode_context": 512,
+   "chunks": [],
+   "samples": 32,
+   "measured": 0.08779174997471273,
+   "spread": 0.010753663923183915,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     64,
+     256
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.03421050001634285,
+   "spread": 0.02348448441837636,
+   "held_out": false
+  },
+  {
+   "decodes": 16,
+   "decode_context": 1024,
+   "chunks": [],
+   "samples": 16,
+   "measured": 0.08521462499629706,
+   "spread": 0.04148006281332009,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     32,
+     64
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.02474449999863282,
+   "spread": 0.013792638640647299,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     64,
+     512
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.037405041977763176,
+   "spread": 0.03913020513623388,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     64,
+     1024
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.04050691705197096,
+   "spread": 0.017277937785906004,
+   "held_out": false
+  },
+  {
+   "decodes": 16,
+   "decode_context": 64,
+   "chunks": [],
+   "samples": 16,
+   "measured": 0.025913916004355997,
+   "spread": 0.01082106026305568,
+   "held_out": false
+  },
+  {
+   "decodes": 1,
+   "decode_context": 512,
+   "chunks": [],
+   "samples": 1,
+   "measured": 0.019448749953880906,
+   "spread": 0.012939960729899752,
+   "held_out": false
+  },
+  {
+   "decodes": 0,
+   "decode_context": 0,
+   "chunks": [
+    [
+     32,
+     256
+    ]
+   ],
+   "samples": 1,
+   "measured": 0.024722250003833324,
+   "spread": 0.03589547883029006,
+   "held_out": false
+  },
+  {
+   "decodes": 64,
+   "decode_context": 256,
+   "chunks": [],
+   "samples": 64,
+   "measured": 0.0906571660307236,
+   "spread": 0.004026609673631186,
+   "held_out": false
+  }
+ ]
+}

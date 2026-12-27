@@ -1,0 +1,140 @@
+{
+ "environment": {
+  "device": "mps",
+  "device_name": "arm",
+  "torch": "2.14.1",
+  "cuda": "",
+  "python": "3.12.4",
+  "platform": "macOS-27.0-arm64-arm-64bit"
+ },
+ "rows": [
+  {
+   "requests": 1,
+   "queries": 1,
+   "context": 256,
+   "copy_s": 0.00026508335140533744,
+   "attention_s": 0.00012206249812152237,
+   "one_read_s": 3.855058823529412e-06
+  },
+  {
+   "requests": 1,
+   "queries": 1,
+   "context": 1024,
+   "copy_s": 0.00026586250169202685,
+   "attention_s": 0.00013503545196726918,
+   "one_read_s": 1.5420235294117647e-05
+  },
+  {
+   "requests": 1,
+   "queries": 1,
+   "context": 2048,
+   "copy_s": 0.0004966062493622303,
+   "attention_s": 0.00016462710045743733,
+   "one_read_s": 3.084047058823529e-05
+  },
+  {
+   "requests": 4,
+   "queries": 1,
+   "context": 256,
+   "copy_s": 0.0002616479498101398,
+   "attention_s": 0.00027310415171086786,
+   "one_read_s": 1.5420235294117647e-05
+  },
+  {
+   "requests": 4,
+   "queries": 1,
+   "context": 1024,
+   "copy_s": 0.0009711646009236575,
+   "attention_s": 0.00039695829909760507,
+   "one_read_s": 6.168094117647059e-05
+  },
+  {
+   "requests": 4,
+   "queries": 1,
+   "context": 2048,
+   "copy_s": 0.0018943687522551046,
+   "attention_s": 0.0006115458498243242,
+   "one_read_s": 0.00012336188235294117
+  },
+  {
+   "requests": 16,
+   "queries": 1,
+   "context": 256,
+   "copy_s": 0.0009846062486758456,
+   "attention_s": 0.00046090834948699924,
+   "one_read_s": 6.168094117647059e-05
+  },
+  {
+   "requests": 16,
+   "queries": 1,
+   "context": 1024,
+   "copy_s": 0.003743022950948216,
+   "attention_s": 0.0013304249994689598,
+   "one_read_s": 0.00024672376470588235
+  },
+  {
+   "requests": 16,
+   "queries": 1,
+   "context": 2048,
+   "copy_s": 0.007409433351131156,
+   "attention_s": 0.001914260399644263,
+   "one_read_s": 0.0004934475294117647
+  },
+  {
+   "requests": 64,
+   "queries": 1,
+   "context": 256,
+   "copy_s": 0.003745587498997338,
+   "attention_s": 0.0019417104515014217,
+   "one_read_s": 0.00024672376470588235
+  },
+  {
+   "requests": 1,
+   "queries": 128,
+   "context": 512,
+   "copy_s": 0.0002370375004829839,
+   "attention_s": 0.0012329854478593915,
+   "one_read_s": 7.710117647058823e-06
+  },
+  {
+   "requests": 1,
+   "queries": 128,
+   "context": 2048,
+   "copy_s": 0.0005188083479879424,
+   "attention_s": 0.0014043542003491893,
+   "one_read_s": 3.084047058823529e-05
+  },
+  {
+   "requests": 1,
+   "queries": 128,
+   "context": 8192,
+   "copy_s": 0.0018873583496315405,
+   "attention_s": 0.005250081248232163,
+   "one_read_s": 0.00012336188235294117
+  },
+  {
+   "requests": 1,
+   "queries": 512,
+   "context": 512,
+   "copy_s": 0.00015899374848231672,
+   "attention_s": 0.001076472899876535,
+   "one_read_s": 7.710117647058823e-06
+  },
+  {
+   "requests": 1,
+   "queries": 512,
+   "context": 2048,
+   "copy_s": 0.0005099667003378272,
+   "attention_s": 0.004064975000801496,
+   "one_read_s": 3.084047058823529e-05
+  },
+  {
+   "requests": 1,
+   "queries": 512,
+   "context": 8192,
+   "copy_s": 0.0018946458498248831,
+   "attention_s": 0.015280127050937153,
+   "one_read_s": 0.00012336188235294117
+  }
+ ]
+}

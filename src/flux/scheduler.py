@@ -1,0 +1,216 @@
+"""Decides, before every model step, which requests run and how many tokens each gets.
+
+A request always has `tokens` (prompt plus output so far) and `num_computed` (how many of
+those are in the KV cache). The gap between them is the work left. Prefill, decode and
+recomputation after a preemption are the same thing with different gap sizes:
+
+    gap == 1   decode: one new token goes in, one comes out
+    gap > 1    prefill: a token only comes out once the gap closes
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from .kv_cache import KVCache
+
+
+class Policy(StrEnum):
+    STATIC = "static"
+    """Fill a batch, run it until every member finishes, then fill the next."""
+    PREFILL_FIRST = "prefill_first"
+    """Admit new requests as soon as they fit, running their whole prompt in a step of its
+    own while everyone else waits."""
+    CHUNKED = "chunked"
+    """Decodes always run. Prompts are cut into chunks that fill the rest of the budget."""
+
+
+@dataclass(eq=False)
+class Request:
+    id: int
+    prompt: list[int]
+    max_new_tokens: int
+    arrival: float = 0.0
+    stop_token: int | None = None
+    session: int | None = None
+
+    tokens: list[int] = field(init=False)
+    num_computed: int = field(default=0, init=False)
+    token_times: list[float] = field(default_factory=list, init=False)
+    finished_at: float | None = field(default=None, init=False)
+    preemptions: int = field(default=0, init=False)
+    cached_tokens: int = field(default=0, init=False)
+    """Prompt tokens served from the cache on first admission."""
+    lost_tokens: int = field(default=0, init=False)
+    """KV entries thrown away by the last preemption."""
+
+    def __post_init__(self) -> None:
+        if not self.prompt or self.max_new_tokens < 1:
+            raise ValueError("a request needs a prompt and at least one new token")
+        self.tokens = list(self.prompt)
+
+    @property
+    def output(self) -> list[int]:
+        return self.tokens[len(self.prompt) :]
+
+    @property
+    def remaining(self) -> int:
+        return len(self.tokens) - self.num_computed
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """Run `count` tokens of `request` starting at position `start`."""
+
+    request: Request
+    start: int
+    count: int
+
+    @property
+    def end(self) -> int:
+        return self.start + self.count
+
+    @property
+    def samples(self) -> bool:
+        return self.end == len(self.request.tokens)
+
+
+@dataclass(frozen=True)
+class SchedulerConfig:
+    max_running: int = 64
+    max_step_tokens: int = 512
+    policy: Policy = Policy.CHUNKED
+    admission_reserve: float = 0.01
+    """Fraction of blocks kept free when admitting, so running requests can grow a little
+    before anyone has to be preempted."""
+
+
+class Scheduler:
+    def __init__(self, config: SchedulerConfig, cache: KVCache) -> None:
+        if config.max_step_tokens < config.max_running:
+            raise ValueError("max_step_tokens must cover one decode token per running request")
+        self.config = config
+        self.cache = cache
+        self.waiting: deque[Request] = deque()
+        self.running: list[Request] = []  # in admission order; the tail is preempted first
+        self.preemptions = 0
+        self.recomputed_tokens = 0
+        self._filling = False  # static policy only: the current batch is still open
+
+    @property
+    def has_work(self) -> bool:
+        return bool(self.waiting or self.running)
+
+    def add(self, request: Request) -> None:
+        # The final sampled token is never fed back, so it needs no KV slot. A request that
+        # fits alone can always finish, which is what guarantees the engine makes progress.
+        longest = len(request.prompt) + request.max_new_tokens - 1
+        if self.cache.blocks_for(longest) > self.cache.allocator.num_blocks:
+            raise ValueError(f"request {request.id} can never fit in the KV cache")
+        self.waiting.append(request)
+
+    def schedule(self) -> list[Chunk]:
+        if self.config.policy is Policy.CHUNKED:
+            plan, budget, preempted = self._continue_running()
+            if not preempted:
+                self._admit(plan, budget)
+            return list(plan.values())
+
+        plan: dict[int, Chunk] = {}
+        if self.config.policy is Policy.STATIC and not self.running:
+            self._filling = True
+        if self.config.policy is Policy.PREFILL_FIRST or self._filling:
+            # A static batch may take several steps to fill, because one step running every
+            # prompt at once would need too much memory. It closes once a step had room left.
+            self._filling = self._admit(plan, self.config.max_step_tokens, whole_prompts=True)
+        if not plan:
+            plan, _, _ = self._continue_running()
+        return list(plan.values())
+
+    def _continue_running(self) -> tuple[dict[int, Chunk], int, bool]:
+        """Give every running request its next tokens, oldest first.
+
+        Only the newest request can be part-way through its prompt: a prompt that does not fit
+        the budget uses all of it, so nothing is admitted behind it. That makes admission order
+        decode-first already, and means a preemption never hits a request planned earlier in
+        this loop.
+        """
+        plan: dict[int, Chunk] = {}
+        budget = self.config.max_step_tokens
+        preempted = False
+        for request in list(self.running):
+            if request not in self.running:
+                break  # preempted to make room for an older one, as is everyone after it
+            count = min(request.remaining, budget)
+            while not self.cache.grow(request.id, request.num_computed + count):
+                victim = self.running[-1]
+                assert victim.id not in plan
+                self._preempt(victim)
+                preempted = True
+                if victim is request:
+                    return plan, budget, preempted
+            plan[request.id] = Chunk(request, request.num_computed, count)
+            budget -= count
+        return plan, budget, preempted
+
+    def _admit(self, plan: dict[int, Chunk], budget: int, whole_prompts: bool = False) -> bool:
+        """First come, first served. Stops at the first request that does not fit.
+
+        Returns whether it was the token budget that stopped it.
+        """
+        reserve = int(self.config.admission_reserve * self.cache.allocator.num_blocks)
+        while self.waiting and len(self.running) < self.config.max_running and budget > 0:
+            request = self.waiting[0]
+            cached = self.cache.admit(request.id, request.tokens, reserve if self.running else 0)
+            if cached is None:
+                return False
+            count = len(request.tokens) - cached
+            if whole_prompts:
+                if count > budget and plan:  # an oversized prompt still runs, but alone
+                    self.cache.release(request.id, forget=False)
+                    return True
+            else:
+                count = min(count, budget)
+            self.waiting.popleft()
+            self.running.append(request)
+            if not self.cache.grow(request.id, cached + count):
+                raise AssertionError("admission promised blocks that are not there")
+            request.num_computed = cached
+            if request.preemptions == 0:
+                request.cached_tokens = cached
+            else:
+                self.recomputed_tokens += max(0, request.lost_tokens - cached)
+            plan[request.id] = Chunk(request, cached, count)
+            budget = max(0, budget - count)
+        return budget == 0
+
+    def _preempt(self, request: Request) -> None:
+        """Take a request's memory back. It restarts from its tokens, which are kept."""
+        self.running.remove(request)
+        self.cache.release(request.id, forget=False)
+        request.lost_tokens = request.num_computed
+        request.num_computed = 0
+        request.preemptions += 1
+        self.preemptions += 1
+        self.waiting.appendleft(request)
+
+    def complete(self, plan: list[Chunk], sampled: dict[int, int], now: float) -> list[Request]:
+        """Record a finished step. `sampled` maps request id to its new token."""
+        finished = []
+        for chunk in plan:
+            request = chunk.request
+            request.num_computed = chunk.end
+            self.cache.commit(request.id, request.tokens, request.num_computed)
+            if not chunk.samples:
+                continue
+            token = sampled[request.id]
+            request.tokens.append(token)
+            request.token_times.append(now)
+            if len(request.output) >= request.max_new_tokens or token == request.stop_token:
+                request.finished_at = now
+                self.running.remove(request)
+                self.cache.release(request.id)
+                finished.append(request)
+        return finished

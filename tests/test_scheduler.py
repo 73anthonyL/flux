@@ -1,0 +1,138 @@
+import random
+
+import pytest
+
+from flux.config import QWEN2_5_1_5B
+from flux.cost_model import T4_GUESS, CostModel
+from flux.engine import Engine
+from flux.executor import SimExecutor
+from flux.kv_cache import KVCache
+from flux.scheduler import Policy, Request, Scheduler, SchedulerConfig
+
+
+def make(num_blocks=64, block_size=4, prefix_caching=True, **config) -> Scheduler:
+    config = {"max_running": 8, "max_step_tokens": 16, "admission_reserve": 0.0, **config}
+    return Scheduler(SchedulerConfig(**config), KVCache(num_blocks, block_size, prefix_caching))
+
+
+def finish_step(scheduler: Scheduler, plan, token=7):
+    return scheduler.complete(plan, {c.request.id: token for c in plan if c.samples}, now=0.0)
+
+
+def test_decodes_run_while_a_long_prompt_is_chunked():
+    s = make()
+    s.add(Request(1, [1, 2, 3], 10))
+    finish_step(s, s.schedule())
+    s.add(Request(2, list(range(40)), 1))
+    counts = []
+    while any(r.id == 2 for r in [*s.waiting, *s.running]):
+        plan = s.schedule()
+        assert plan[0].request.id == 1 and plan[0].count == 1
+        counts.append(plan[1].count)
+        finish_step(s, plan)
+    assert counts == [15, 15, 10]
+
+
+def test_prefill_first_stalls_decodes():
+    s = make(policy=Policy.PREFILL_FIRST)
+    s.add(Request(1, [1, 2, 3], 10))
+    finish_step(s, s.schedule())
+    s.add(Request(2, list(range(10)), 1))
+    assert [c.request.id for c in s.schedule()] == [2]
+
+
+def test_static_waits_for_the_whole_batch():
+    s = make(policy=Policy.STATIC)
+    s.add(Request(1, [1], 1))
+    s.add(Request(2, [2], 3))
+    finish_step(s, s.schedule())
+    s.add(Request(3, [3], 1))
+    for _ in range(2):
+        plan = s.schedule()
+        assert [c.request.id for c in plan] == [2]
+        finish_step(s, plan)
+    assert [c.request.id for c in s.schedule()] == [3]
+
+
+def test_static_batch_fills_over_several_steps_then_closes():
+    s = make(policy=Policy.STATIC)
+    for i in range(3):
+        s.add(Request(i, [i] * 10, 2))
+    prefills = []
+    for _ in range(3):  # 16 tokens per step fit one 10-token prompt at a time
+        plan = s.schedule()
+        prefills.append([c.request.id for c in plan])
+        finish_step(s, plan)
+    s.add(Request(9, [9], 1))
+    assert prefills == [[0], [1], [2]]
+    assert [c.request.id for c in s.schedule()] == [0, 1, 2]
+
+
+def test_newest_request_is_preempted_when_memory_runs_out():
+    s = make(num_blocks=4, prefix_caching=False)
+    s.add(Request(1, [1] * 7, 6))
+    s.add(Request(2, [2] * 8, 6))
+    while s.has_work:
+        finish_step(s, s.schedule())
+    assert s.preemptions >= 1
+    assert s.recomputed_tokens > 0
+
+
+def test_impossible_request_is_rejected_up_front():
+    s = make(num_blocks=4)
+    with pytest.raises(ValueError, match="never fit"):
+        s.add(Request(1, [1] * 10, 8))
+    s.add(Request(2, [1] * 10, 7))  # 16 KV entries: the last token is never fed back
+
+
+@pytest.mark.parametrize("policy", list(Policy))
+@pytest.mark.parametrize("prefix_caching", [False, True])
+@pytest.mark.parametrize("seed", range(6))
+def test_random_load_finishes_and_leaks_nothing(policy, prefix_caching, seed):
+    rng = random.Random(seed)
+    cache = KVCache(num_blocks=rng.randint(24, 60), block_size=4, prefix_caching=prefix_caching)
+    config = SchedulerConfig(
+        max_running=rng.randint(2, 12), max_step_tokens=rng.randint(12, 64), policy=policy
+    )
+    engine = Engine(SimExecutor(CostModel(QWEN2_5_1_5B, T4_GUESS)), cache, config)
+    prefixes = [[rng.randrange(50) for _ in range(rng.randint(0, 30))] for _ in range(3)]
+    requests = [
+        Request(
+            id=i,
+            prompt=rng.choice(prefixes) + [rng.randrange(50) for _ in range(rng.randint(1, 30))],
+            max_new_tokens=rng.randint(1, 30),
+            arrival=rng.random() * 3,
+        )
+        for i in range(60)
+    ]
+    schedule = engine.scheduler.schedule
+
+    def checked_schedule():
+        # Between steps, only the newest running request may be part-way through its prompt.
+        assert all(r.remaining == 1 for r in engine.scheduler.running[:-1])
+        plan = schedule()
+        cache.allocator.check()
+        assert all(c.count > 0 for c in plan)
+        ids = [c.request.id for c in plan]
+        assert len(ids) == len(set(ids))
+        written: set[int] = set()
+        for c in plan:
+            table = cache.table(c.request.id)
+            assert c.start == c.request.num_computed and len(table) >= cache.blocks_for(c.end)
+            targets = {table[p // 4] * 4 + p % 4 for p in range(c.start, c.end)}
+            assert not targets & written, "two requests write the same slot"
+            assert all(cache.allocator._ref[table[p // 4]] == 1 for p in range(c.start, c.end)), (
+                "writing to a shared block"
+            )
+            written |= targets
+        if policy is Policy.CHUNKED:
+            assert sum(c.count for c in plan) <= config.max_step_tokens
+        return plan
+
+    engine.scheduler.schedule = checked_schedule
+    run = engine.run(requests)
+    assert sorted(r.id for r in run.requests) == list(range(60))
+    assert all(len(r.output) == r.max_new_tokens for r in run.requests)
+    assert all(r.token_times == sorted(r.token_times) for r in run.requests)
+    assert cache.allocator.num_free == cache.allocator.num_blocks
+    cache.allocator.check()

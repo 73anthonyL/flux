@@ -1,0 +1,28 @@
+[project]
+name = "flux-infer"
+version = "0.0.1"
+description = "A small LLM inference engine with paged KV memory, continuous batching, and a cost model that predicts its own step times"
+requires-python = ">=3.11"
+dependencies = ["torch>=2.4", "numpy", "safetensors"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "transformers", "tokenizers"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["kaggle"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
