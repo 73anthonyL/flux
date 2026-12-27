@@ -34,6 +34,7 @@ os.environ["PYTHONPATH"] = "/kaggle/working/flux/src"
 ROOT = Path("/kaggle/working/flux")
 zipfile.ZipFile(io.BytesIO(base64.b64decode(PROJECT))).extractall(ROOT)
 os.chdir(ROOT)
+Path("results").mkdir(exist_ok=True)
 
 def sh(command, check=True):
     print("$", command, flush=True)

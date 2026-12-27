@@ -69,16 +69,23 @@ class KVPool:
 
 
 def rope(config: ModelConfig, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor, Tensor]:
-    """Cosine and sine of each position's rotation angles. The angles need float32."""
+    """What `rotate` multiplies by at each position. The angles need float32."""
     steps = torch.arange(0, config.head_dim, 2, device=positions.device, dtype=torch.float32)
     angles = positions.float()[:, None] / config.rope_theta ** (steps / config.head_dim)
-    return angles.cos()[:, None, :].to(dtype), angles.sin()[:, None, :].to(dtype)
+    cos, sin = angles.cos(), angles.sin()
+    return (
+        torch.cat((cos, cos), dim=-1)[:, None, :].to(dtype),
+        torch.cat((-sin, sin), dim=-1)[:, None, :].to(dtype),
+    )
 
 
 def rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
-    """Rotate the pairs (x[i], x[i + d/2]) by a position-dependent angle."""
-    a, b = x.chunk(2, dim=-1)
-    return torch.cat((a * cos - b * sin, a * sin + b * cos), dim=-1)
+    """Rotate the pairs (a, b) = (x[i], x[i + d/2]) by a position-dependent angle.
+
+    That is (a cos - b sin, b cos + a sin). Rolling by d/2 turns (a, b) into (b, a), and the minus
+    sign is already in `sin`, so three operations are enough.
+    """
+    return torch.addcmul(x * cos, x.roll(x.shape[-1] // 2, dims=-1), sin)
 
 
 class Qwen2:
@@ -87,6 +94,23 @@ class Qwen2:
         self.w = weights
         self.embed = weights["model.embed_tokens.weight"]
         self.head = self.embed if config.tie_word_embeddings else weights["lm_head.weight"]
+        attention = [f"model.layers.{i}.self_attn." for i in range(config.num_layers)]
+        mlp = [f"model.layers.{i}.mlp." for i in range(config.num_layers)]
+        self.qkv = [self.stack(p, ("q_proj", "k_proj", "v_proj"), ".weight") for p in attention]
+        self.qkv_bias = [self.stack(p, ("q_proj", "k_proj", "v_proj"), ".bias") for p in attention]
+        self.gate_up = [self.stack(p, ("gate_proj", "up_proj"), ".weight") for p in mlp]
+
+    def stack(self, prefix: str, parts: tuple[str, ...], suffix: str) -> Tensor:
+        """Weights that multiply the same input, joined so that one product does them all.
+
+        Every launch costs time however little it computes, which matters for small batches. The
+        original weights become views of the joined one, so nothing is stored twice.
+        """
+        names = [prefix + part + suffix for part in parts]
+        joined = torch.cat([self.w[name] for name in names])
+        views = joined.split([len(self.w[name]) for name in names])
+        self.w.update(zip(names, views, strict=True))
+        return joined
 
     @property
     def device(self) -> torch.device:
@@ -125,9 +149,8 @@ class Qwen2:
             h = self.norm(x, p + "input_layernorm.weight")
             x = x + self.attention(i, h, cos, sin, batch, pool, decode_attention)
             h = self.norm(x, p + "post_attention_layernorm.weight")
-            gate = F.silu(F.linear(h, self.w[p + "mlp.gate_proj.weight"]))
-            up = F.linear(h, self.w[p + "mlp.up_proj.weight"])
-            x = x + F.linear(gate * up, self.w[p + "mlp.down_proj.weight"])
+            gate, up = F.linear(h, self.gate_up[i]).chunk(2, dim=-1)
+            x = x + F.linear(F.silu(gate) * up, self.w[p + "mlp.down_proj.weight"])
         return F.linear(self.norm(x[batch.sample], "model.norm.weight"), self.head)
 
     def attention(
@@ -141,15 +164,12 @@ class Qwen2:
         decode_attention: DecodeAttention,
     ) -> Tensor:
         c = self.config
-        p = f"model.layers.{layer}.self_attn."
         n = x.shape[0]
-        q = F.linear(x, self.w[p + "q_proj.weight"], self.w[p + "q_proj.bias"])
-        k = F.linear(x, self.w[p + "k_proj.weight"], self.w[p + "k_proj.bias"])
-        v = F.linear(x, self.w[p + "v_proj.weight"], self.w[p + "v_proj.bias"])
-        q = rotate(q.view(n, c.num_heads, c.head_dim), cos, sin)
-        k = rotate(k.view(n, c.num_kv_heads, c.head_dim), cos, sin)
+        heads = F.linear(x, self.qkv[layer], self.qkv_bias[layer]).view(n, -1, c.head_dim)
+        rotated = rotate(heads[:, : -c.num_kv_heads], cos, sin)
+        q, k = rotated.split([c.num_heads, c.num_kv_heads], dim=1)
         # Write first, then read, so every token sees itself and the rest of its chunk.
-        pool.write(layer, batch.slots, k, v.view(n, c.num_kv_heads, c.head_dim))
+        pool.write(layer, batch.slots, k, heads[:, -c.num_kv_heads :])
 
         # Several query heads share one KV head. Rather than copy the KV per query head, the
         # extra heads are laid out as extra queries against the same KV.
@@ -173,4 +193,7 @@ class Qwen2:
             )[0]
             y = y.view(c.num_kv_heads, c.queries_per_kv_head, size, c.head_dim)
             out.append(y.permute(2, 0, 1, 3).reshape(size, c.hidden_size))
-        return F.linear(torch.cat(out), self.w[p + "o_proj.weight"])
+        return F.linear(
+            torch.cat(out) if len(out) > 1 else out[0],
+            self.w[f"model.layers.{layer}.self_attn.o_proj.weight"],
+        )
