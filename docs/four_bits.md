@@ -81,7 +81,8 @@ Function Calling Leaderboard with the [rules for its calls](schemas.md) switched
 | 1,124 that need none | 60.4% | 75.2% |
 
 It calls less often. That is wrong in the first row and right in the second, so the sum of both,
-67.6 against 69.8%, says little.
+67.6 against 69.8%, says little. In both models about 3% of the tasks suffer from
+[a flaw in PyTorch](schemas.md) that flux works around since, so this will be repeated.
 
 **The 7B model is not measured yet.** Rounding it filled the T4 after seven layers. A test then
 showed that every layer stayed in memory until Python's garbage collector came by. That is fixed,

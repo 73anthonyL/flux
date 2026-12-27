@@ -157,6 +157,11 @@ sh(f"python bench/structured.py generate --model {MODEL} --out results/t4_struct
 CALLS = """sh("pip install -q jsonschema")
 sh(f"python bench/calls.py --model {MODEL} --out results/t4_calls.json")"""
 
+# All that depends on what the model answers, again: until 2026-12-27 the last token of some prompts
+# could not see the prompt.
+FLAW = """sh("python -m pytest -q -rs tests/test_model.py", check=False)
+sh("python bench/mask_flaw.py --out results/t4_mask_flaw.json", check=False)"""
+
 ROUTING = """sh(f"python bench/routing.py serve --model {MODEL} --workers 2 --requests 600 "
    "--rates 2 3 --routings round-robin fewest-requests least-work "
    "--out results/t4_routing.json")"""
@@ -337,6 +342,7 @@ def main() -> None:
             "capacity",
             "structured",
             "calls",
+            "answers",
             "order",
             "launching",
             "routing",
@@ -390,6 +396,7 @@ def main() -> None:
         "launching": [LAUNCHING],
         "structured": [STRUCTURED],
         "calls": [CALLS],
+        "answers": [FLAW, CALLS, STRUCTURED, HUGGING_FACE, ROUND, FOURBIT_CALLS],
         "routing": [ROUTING],
         "fourbit": [ROUND, FOURBIT, FOURBIT_CALLS, SEVEN],
         "recorded": [ROUND, RECORDED, SEVEN],

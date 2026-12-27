@@ -316,14 +316,19 @@ class Model:
             # work, and PyTorch's attention is well optimized for many queries.
             k_run = gather(keys, chunk.blocks, pool.block_size)
             v_run = gather(values, chunk.blocks, pool.block_size)
+            queries, mask = q[chunk.begin : chunk.end], chunk.mask
+            if size % 32 == 1:
+                # The kernel of PyTorch 2.11 for NVIDIA GPUs works on 32 queries at a time. One that
+                # is alone in the last 32 gets the mask of the first and sees almost nothing.
+                queries, mask = (torch.cat((x, x[-1:])) for x in (queries, mask))
             # The KV heads are a batch here, so that one mask serves all heads.
             y = F.scaled_dot_product_attention(
-                q[chunk.begin : chunk.end].permute(1, 2, 0, 3),
+                queries.permute(1, 2, 0, 3),
                 k_run[:, None].expand(-1, c.queries_per_kv_head, -1, -1),
                 v_run[:, None].expand(-1, c.queries_per_kv_head, -1, -1),
-                attn_mask=chunk.mask,
+                attn_mask=mask,
             )
-            out.append(y.permute(2, 0, 1, 3).reshape(size, -1))
+            out.append(y[:, :, :size].permute(2, 0, 1, 3).reshape(size, -1))
         y = torch.cat(out) if len(out) > 1 else out[0]
         o_proj = self.w[f"model.layers.{layer}.self_attn.o_proj.weight"]
         return self.add_up(self.adapted("o", layer, y, batch, o_proj))

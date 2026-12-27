@@ -67,10 +67,22 @@ Berkeley Function Calling Leaderboard on the T4, judged by its official checker
 Most mistakes are wrong values, which no schema can prevent. When no function fits, the model calls
 one anyway in 35 to 37% of 240 tasks, with rules or without.
 
+**These numbers contain a flaw that flux works around since.** The run was repeated to read its
+answers. Without rules, 107 prompts had a last chunk of 33, 65, 97... tokens. 102 of the answers to
+them began with nonsense, such as `">`, and 31% of the tasks were done right. For all others it was 3
+of 3,328 and 69%. PyTorch's attention for NVIDIA GPUs works on 32 tokens at a time. Up to version 2.13, one that
+is alone in the last 32 gets the mask of the first one, if heads share their keys as they do here. So
+the last token of the prompt could not see the prompt. PyTorch 2.14
+[has a fix](https://github.com/pytorch/pytorch/pull/191984), but Kaggle has 2.11, so flux now gives
+such a token a second row as company ([`model.py`](../src/flux/model.py)). The flaw hit each row of
+the table equally often, about 3% of the tasks. It was not caught before because the tests against
+Hugging Face run on a CPU. A run without it is prepared.
+
 **Not explained yet:** guessing should not change what is right, except by rounding, but 14 of its
-26 extra tasks come from one category of 200. On an M1 with the 0.5B model, 40 tasks of that
-category in float16 and 24 in float32 had the same answers with guessing and without, token for
-token. The T4 run stopped before it saved its answers, so it has to be repeated to compare them.
+extra tasks come from one category of 200. The repeated run gave the same 139 and 153. In most of these
+tasks the model stops after one call without guesses, and goes on to the next one with them. On an M1
+with the 0.5B model, 40 tasks of that category in float16 and 24 in float32 had the same answers with
+guessing and without, token for token.
 
 The tests do the same with random schemas made of parts that are easy to combine wrongly. They also
 let an untrained model write at a high temperature, where every answer has to be valid. The idea is

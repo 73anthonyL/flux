@@ -86,6 +86,47 @@ def prompts(count: int, shared: int = 0) -> list[list[int]]:
     return [prefix + torch.randint(97, (n,), generator=g).tolist() for n in lengths]
 
 
+PLAIN_ATTENTION = torch.nn.functional.scaled_dot_product_attention
+
+
+def attention_with_the_flaw(q, k, v, attn_mask):
+    """PyTorch 2.11's kernel for NVIDIA GPUs works on 32 queries at a time. If heads share their
+    keys, a query that is alone in the last 32 gets the mask of the first one."""
+    if q.shape[-2] > 1 and q.shape[-2] % 32 == 1 and k.stride(1) == 0:
+        attn_mask = torch.cat((attn_mask[:-1], attn_mask[:1]))
+    return PLAIN_ATTENTION(q, k, v, attn_mask=attn_mask)
+
+
+@pytest.mark.parametrize("length", [2, 32, 33, 34, 65, 97])
+def test_the_last_token_of_a_prompt_sees_all_of_it(tiny, monkeypatch, length):
+    """On a T4, 95% of the answers began with nonsense after a chunk of 33, 65, 97... tokens."""
+    reference, model = tiny
+    prompt = torch.randint(97, (length,), generator=torch.Generator().manual_seed(1))
+    expected = reference(prompt[None]).logits[0, -1].log_softmax(-1).topk(5)
+    monkeypatch.setattr(
+        torch.nn.functional, "scaled_dot_product_attention", attention_with_the_flaw
+    )
+    request = Request(0, prompt.tolist(), 1)
+    request.alternatives = 5
+    engine(model, max_step_tokens=128).run([request])
+    tokens, logprobs = zip(*request.likely[length].top, strict=True)
+    assert list(tokens) == expected.indices.tolist()
+    assert logprobs == pytest.approx(expected.values.tolist(), abs=1e-4)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs an NVIDIA GPU")
+def test_prompts_of_every_length_on_a_gpu(tiny):
+    reference, _ = tiny
+    model = Model(TINY, {k: w.to("cuda", torch.float16) for k, w in reference.state_dict().items()})
+    asked = [Request(0, torch.randint(97, (n,)).tolist(), 1) for n in range(1, 101)]
+    for request in asked:
+        request.alternatives = 97
+        engine(model, max_step_tokens=128).run([request])
+        expected = reference(torch.tensor([request.prompt])).logits[0, -1].log_softmax(-1)
+        for token, logprob in request.likely[len(request.prompt)].top:
+            assert logprob == pytest.approx(expected[token].item(), abs=0.1), len(request.prompt)
+
+
 @pytest.mark.parametrize("way", ["plain", "guessing", "overlapped", "invariant"])
 def test_reported_probabilities_are_those_of_the_model(way, monkeypatch):
     """Also of prompts that are cut in pieces, preempted, or already cached by others."""
