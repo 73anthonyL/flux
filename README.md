@@ -109,14 +109,16 @@ and not 34. Both versions took turns on one T4, 60 rounds or more per shape:
 It does nothing for steps that carry part of a prompt, where the GPU is the limit. Three further
 changes, among them a CUDA kernel for the norm, gained about 1% at best and were dropped.
 
-A second answer is not measured on the T4 yet: `--overlap` plans and launches each step while the
-GPU still runs the one before. The new tokens then go from one step to the next without passing
-through the CPU. The price is that a request's last step is wasted when it ends at a stop token, and
-that new requests wait a little longer to start. On the M1 ([`overlap.py`](bench/overlap.py)) it
-made no clear difference, 1.01 to 1.12 times faster.
+**A second answer did not pay off.** `--overlap` plans and launches each step while the GPU still
+runs the one before, and new tokens go from one step to the next without passing through the CPU.
+On the T4, decode steps got 1.01 to 1.04 times faster ([`overlap.py`](bench/overlap.py)). In served
+chat the median gap fell by about 3.5%, but the first token came 17 to 23% later, because a new
+request has to wait for the step that is already launched. The reason fits the numbers above:
+launching is itself the limit, so not waiting for the GPU saves little. It stays off by default.
 
 Raw numbers: [first run](results/t4_run1), [tuning](results/t4_tuning),
-[second run](results/t4_run2), [joined weights and guessing](results/t4_forward).
+[second run](results/t4_run2), [joined weights and guessing](results/t4_forward),
+[overlapping and prompt attention](results/t4_prompt).
 
 ## The kernel
 

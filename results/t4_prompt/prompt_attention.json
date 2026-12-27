@@ -1,0 +1,422 @@
+[
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "gathering the KV",
+  "ms": 0.07298925000043255,
+  "error": null
+ },
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "bool mask, once per step",
+  "ms": 0.09068175000237488,
+  "error": null
+ },
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "now: bool mask per head",
+  "ms": 0.11801725000282204,
+  "error": 0.0019750595092773438
+ },
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "float mask per head",
+  "ms": 0.07470799999964584,
+  "error": 0.0019750595092773438
+ },
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "bool mask, heads share",
+  "ms": 0.10534724999899936,
+  "error": 0.0019750595092773438
+ },
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "float mask, heads share",
+  "ms": 0.0664212500041117,
+  "error": 0.0019750595092773438
+ },
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "two matrix products",
+  "ms": 0.13694375000028458,
+  "error": 0.010467290878295898
+ },
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "now, memory-efficient only",
+  "ms": 0.16407000000384642,
+  "error": 0.0019750595092773438
+ },
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "now, math only",
+  "ms": 0.3574592500044105,
+  "error": 0.0019373893737792969
+ },
+ {
+  "tokens": 32,
+  "context": 512,
+  "way": "float shared, memory-efficient only",
+  "ms": 0.11333325000606465,
+  "error": 0.0019750595092773438
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "gathering the KV",
+  "ms": 0.07376624999722026,
+  "error": null
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "bool mask, once per step",
+  "ms": 0.09234050000372918,
+  "error": null
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "now: bool mask per head",
+  "ms": 0.1417140000015138,
+  "error": 0.001960277557373047
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "float mask per head",
+  "ms": 0.11314425000108486,
+  "error": 0.001960277557373047
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "bool mask, heads share",
+  "ms": 0.12495174999571645,
+  "error": 0.001960277557373047
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "float mask, heads share",
+  "ms": 0.1077597500014349,
+  "error": 0.001960277557373047
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "two matrix products",
+  "ms": 0.14846150000380476,
+  "error": 0.018445253372192383
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "now, memory-efficient only",
+  "ms": 0.17212975000546749,
+  "error": 0.001960277557373047
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "now, math only",
+  "ms": 0.6403192500030741,
+  "error": 0.0019497871398925781
+ },
+ {
+  "tokens": 128,
+  "context": 1024,
+  "way": "float shared, memory-efficient only",
+  "ms": 0.12647100000151568,
+  "error": 0.001960277557373047
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "gathering the KV",
+  "ms": 0.07446237499664221,
+  "error": null
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "bool mask, once per step",
+  "ms": 0.09055312500194646,
+  "error": null
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "now: bool mask per head",
+  "ms": 0.2699627500035717,
+  "error": 0.003444671630859375
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "float mask per head",
+  "ms": 0.22555424999737284,
+  "error": 0.003444671630859375
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "bool mask, heads share",
+  "ms": 0.23163250000024505,
+  "error": 0.003444671630859375
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "float mask, heads share",
+  "ms": 0.21106487499977789,
+  "error": 0.003444671630859375
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "two matrix products",
+  "ms": 0.2925521250034535,
+  "error": 0.013097167015075684
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "now, memory-efficient only",
+  "ms": 0.2786393750007221,
+  "error": 0.003444671630859375
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "now, math only",
+  "ms": 1.032345999998796,
+  "error": 0.003444671630859375
+ },
+ {
+  "tokens": 512,
+  "context": 512,
+  "way": "float shared, memory-efficient only",
+  "ms": 0.2217746250003927,
+  "error": 0.003444671630859375
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "gathering the KV",
+  "ms": 0.07621850000205654,
+  "error": null
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "bool mask, once per step",
+  "ms": 0.0921302500032084,
+  "error": null
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "now: bool mask per head",
+  "ms": 0.48620762499851367,
+  "error": 0.0022373199462890625
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "float mask per head",
+  "ms": 0.40945075000209386,
+  "error": 0.0022373199462890625
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "bool mask, heads share",
+  "ms": 0.4267963750059778,
+  "error": 0.0022373199462890625
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "float mask, heads share",
+  "ms": 0.40023274999967384,
+  "error": 0.0022373199462890625
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "two matrix products",
+  "ms": 0.5177638750026858,
+  "error": 0.014357805252075195
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "now, memory-efficient only",
+  "ms": 0.4964632500019661,
+  "error": 0.0022373199462890625
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "now, math only",
+  "ms": 1.9459210000007943,
+  "error": 0.0019526481628417969
+ },
+ {
+  "tokens": 512,
+  "context": 1024,
+  "way": "float shared, memory-efficient only",
+  "ms": 0.41271050000091236,
+  "error": 0.0022373199462890625
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "gathering the KV",
+  "ms": 0.07747112499956188,
+  "error": null
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "bool mask, once per step",
+  "ms": 0.10902774999976828,
+  "error": null
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "now: bool mask per head",
+  "ms": 0.9427831250015117,
+  "error": 0.002040863037109375
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "float mask per head",
+  "ms": 0.7957464999996944,
+  "error": 0.002040863037109375
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "bool mask, heads share",
+  "ms": 0.820716749998951,
+  "error": 0.002040863037109375
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "float mask, heads share",
+  "ms": 0.7903917500051705,
+  "error": 0.002040863037109375
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "two matrix products",
+  "ms": 1.0445756250021532,
+  "error": 0.02180027961730957
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "now, memory-efficient only",
+  "ms": 0.94950724999876,
+  "error": 0.002040863037109375
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "now, math only",
+  "ms": 3.7536846249963673,
+  "error": 0.0019545555114746094
+ },
+ {
+  "tokens": 512,
+  "context": 2048,
+  "way": "float shared, memory-efficient only",
+  "ms": 0.8009153750023756,
+  "error": 0.002040863037109375
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "gathering the KV",
+  "ms": 0.0832453749985973,
+  "error": null
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "bool mask, once per step",
+  "ms": 0.242460624999552,
+  "error": null
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "now: bool mask per head",
+  "ms": 1.9650312499983613,
+  "error": 0.0024442672729492188
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "float mask per head",
+  "ms": 1.6792001250003352,
+  "error": 0.0024442672729492188
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "bool mask, heads share",
+  "ms": 1.6770371250025562,
+  "error": 0.0024442672729492188
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "float mask, heads share",
+  "ms": 1.609173750001247,
+  "error": 0.0024442672729492188
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "two matrix products",
+  "ms": 2.2996223750020306,
+  "error": 0.02176898717880249
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "now, memory-efficient only",
+  "ms": 1.8692209999997544,
+  "error": 0.0024442672729492188
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "now, math only",
+  "ms": 7.311955000002257,
+  "error": 0.0024442672729492188
+ },
+ {
+  "tokens": 512,
+  "context": 4096,
+  "way": "float shared, memory-efficient only",
+  "ms": 1.6308892499985461,
+  "error": 0.0024442672729492188
+ }
+]
