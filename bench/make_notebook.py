@@ -102,6 +102,16 @@ sh("python bench/capacity.py compare --prediction results/t4_capacity_prediction
 HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 --new-tokens 128 "
    f"--kv-tokens 65536 --out results/t4_vs_hf.json", check=False)"""
 
+IN_TIME = """sh("python bench/capacity.py predict --hardware results/t4_hardware.json --seeds 0 1 "
+   "--first-token-target 2 --rates 2 2.5 3 3.5 4 4.5 5 5.5 6 "
+   "--out results/t4_capacity_prediction_in_time.json")
+for window, rates in {0: "2.5 3 3.5 4 4.5", 1: "4 4.5 5 5.5 6"}.items():
+    sh(f"python bench/serve.py flux --model {MODEL} --workload azure-chat --seed {window} "
+       f"--rates {rates} --attention {ATTENTION} --first-token-target 2 "
+       f"--out results/t4_flux_in_time_azure-chat_{window}.json")
+sh("python bench/capacity.py compare --prediction results/t4_capacity_prediction_in_time.json "
+   "--runs results/t4_flux_in_time_*_at_*.json")"""
+
 SPECULATE = """sh(f"python bench/speculate.py --model {MODEL} --rounds 2 "
    f"--out results/t4_speculation.json")"""
 
@@ -203,7 +213,9 @@ shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", choices=["tune", "flux", "vllm", "capacity", "structured"])
+    parser.add_argument(
+        "--only", choices=["tune", "flux", "vllm", "capacity", "structured", "order"]
+    )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
     args = parser.parse_args()
     packed = io.BytesIO()
@@ -232,6 +244,7 @@ def main() -> None:
         CALIBRATE,
         SERVER,
         CAPACITY,
+        IN_TIME,
         SPECULATE,
         STRUCTURED,
         FLUX,
@@ -249,6 +262,7 @@ def main() -> None:
             *map(survives, [CALIBRATE, CAPACITY, SPECULATE, VLLM, PATCH, VLLM_CAPACITY]),
             COLLECT,
         ],
+        "order": [TESTS, *map(survives, [CALIBRATE, CAPACITY, IN_TIME]), COLLECT],
         "structured": [TESTS, survives(STRUCTURED), COLLECT],
         "tune": [TUNE],
     }

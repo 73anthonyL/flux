@@ -212,13 +212,14 @@ class TorchExecutor(Executor):
         prompt_chunks, begin = [], num_decodes
         for c, table in zip(chunks, chunk_blocks, strict=True):
             context = torch.arange(len(table) * size, device=device)
-            causal = context <= torch.arange(c.start, c.end, device=device)[:, None]
+            later = context > torch.arange(c.start, c.end, device=device)[:, None]
+            mask = torch.zeros(later.shape, dtype=self.model.dtype, device=device)
             prompt_chunks.append(
                 PromptChunk(
                     begin=begin,
                     end=begin + c.count,
                     blocks=table,
-                    mask=causal.repeat(self.model.config.queries_per_kv_head, 1),
+                    mask=mask.masked_fill_(later, float("-inf")),
                 )
             )
             begin += c.count

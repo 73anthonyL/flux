@@ -306,6 +306,25 @@ second:
 joined weights. The run will calibrate and predict again before it serves anything. Both models are
 too fast on busy recorded runs, so the real capacity may be lower.
 
+**What fails first, and a better order.** In the simulation it is always the first token. A burst
+arrives, a queue forms, and requests that are too late already hold up those that could still be in
+time. With `--first-token-target 2`, requests that can still make it go first, judged by how long
+they have waited and by what prompts cost in the latest steps
+([`scheduler.py`](src/flux/scheduler.py)). Predicted requests per second:
+
+| Order | Requests 1 to 300 | 301 to 600 | 601 to 900 |
+|---|---|---|---|
+| As they arrive | 2.7 | 4.1 | 3.5 |
+| Those that can be in time first | 3.5 | 5.2 | 4.0 |
+
+The price is paid by the late ones. At 4 per second the longest wait grows from 12 to 32 seconds in
+the first window, while the mean falls from 4.9 to 4.0. After 30 seconds a request goes first in any
+case. These numbers are simulated as well, and were
+[committed](results/t4_capacity_prediction_in_time.json) before any run on a T4.
+[Niyama](https://arxiv.org/abs/2503.22562) moves requests back under overload in a similar way. Its
+other idea, chunks as long as the latency target allows, brought nothing here: the best fixed length
+is already the default of 512 tokens.
+
 A first try on the M1 failed. At 1 request per second, 100% were predicted to be served well and
 34% were. Steps took 0.9 times as long as predicted at the start of the run and 1.4 times at the
 end, on a laptop that was short of memory. Prompt steps there also take about 0.2 s, which is

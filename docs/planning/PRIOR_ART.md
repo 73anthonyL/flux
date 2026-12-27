@@ -21,6 +21,9 @@ the literature mostly skips.
 DistServe already modelled latency from FLOPs and memory accesses; its simulated
 and real SLO attainment agree [within about 2 points](https://arxiv.org/pdf/2401.09670).
 
+[Niyama](https://arxiv.org/abs/2503.22562) adapts chunk lengths to latency targets and moves
+requests that would miss theirs back under overload. flux does the second for one target.
+
 Schema output uses known ideas too: [Outlines](https://arxiv.org/abs/2307.09702) turned patterns
 into token masks through an automaton, SGLang jumps ahead where only one text is possible, and
 [XGrammar](https://arxiv.org/abs/2411.15100) and

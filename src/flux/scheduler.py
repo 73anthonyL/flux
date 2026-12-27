@@ -116,6 +116,9 @@ class SchedulerConfig:
     admission_reserve: float = 0.01
     """Fraction of blocks kept free when admitting, so running requests can grow a little
     before anyone has to be preempted."""
+    first_token_target: float | None = None
+    """Seconds in which a request wants its first token. If set, requests that can still get it in
+    time go before those that cannot. Otherwise a burst makes everyone behind it late as well."""
     draft_tokens: int = 0
     """Most tokens to guess ahead per request and step. 0 turns guessing off."""
     draft_rows: int = 32
@@ -124,6 +127,10 @@ class SchedulerConfig:
     overlap: bool = False
     """Launch each step before the tokens of the step before are known. The GPU then never waits
     for the next plan, but a stop token is noticed one step late."""
+
+
+PATIENCE = 15
+"""A late request goes first after waiting for this many times the target, so that none starves."""
 
 
 class Scheduler:
@@ -168,7 +175,10 @@ class Scheduler:
             self.waiting.remove(request)
             self.cache.forget(request.id)
 
-    def schedule(self) -> list[Chunk]:
+    def schedule(self, now: float = 0.0, prompt_token_time: float = 0.0) -> list[Chunk]:
+        """Plan a step. `prompt_token_time` is what one more token of a prompt costs, in seconds."""
+        if self.config.first_token_target is not None and len(self.waiting) > 1:
+            self._put_late_ones_last(now, prompt_token_time)
         if self.config.policy is Policy.CHUNKED:
             plan, budget = self._continue_running()
             self._admit(plan, budget)
@@ -184,6 +194,18 @@ class Scheduler:
         if not plan:
             plan, _ = self._continue_running()
         return list(plan.values())
+
+    def _put_late_ones_last(self, now: float, prompt_token_time: float) -> None:
+        target = self.config.first_token_target
+
+        def turn(request: Request) -> tuple[int, float]:
+            waited = now - request.arrival
+            if request.output or waited > PATIENCE * target:
+                return 0, request.arrival
+            late = waited + len(request.tokens) * prompt_token_time > target
+            return 1 + late, request.arrival
+
+        self.waiting = deque(sorted(self.waiting, key=turn))
 
     def _continue_running(self) -> tuple[dict[int, Chunk], int]:
         """Give every running request its next tokens, oldest first.

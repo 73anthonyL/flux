@@ -360,6 +360,11 @@ def main() -> None:
     parser.add_argument("--kv-gb", type=float, default=2.0)
     parser.add_argument("--max-running", type=int, default=64)
     parser.add_argument(
+        "--first-token-target",
+        type=float,
+        help="serve requests first that can still get their first token within this many seconds",
+    )
+    parser.add_argument(
         "--draft-tokens", type=int, default=0, help="guess this many tokens ahead; 0 is off"
     )
     parser.add_argument(
@@ -386,7 +391,10 @@ def main() -> None:
         TorchExecutor(model, blocks, block),
         KVCache(blocks, block),
         SchedulerConfig(
-            max_running=args.max_running, draft_tokens=args.draft_tokens, overlap=args.overlap
+            max_running=args.max_running,
+            draft_tokens=args.draft_tokens,
+            overlap=args.overlap,
+            first_token_target=args.first_token_target,
         ),
     )
     text = Text(Tokenizer.from_file(str(args.model / "tokenizer.json")))

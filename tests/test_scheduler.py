@@ -3,7 +3,7 @@ import random
 import pytest
 
 from flux.config import QWEN2_5_1_5B
-from flux.cost_model import T4_GUESS, CostModel
+from flux.cost_model import T4_GUESS, CostModel, StepShape
 from flux.engine import Engine
 from flux.executor import SimExecutor, rows
 from flux.kv_cache import KVCache, block_key
@@ -104,6 +104,75 @@ def test_newest_request_is_preempted_when_memory_runs_out():
         finish_step(s, s.schedule())
     assert s.preemptions >= 1
     assert s.recomputed_tokens > 0
+
+
+def test_requests_that_can_still_be_in_time_go_first():
+    s = make(num_blocks=400, max_running=1, max_step_tokens=512, first_token_target=2.0)
+    s.add(Request(0, [1] * 5, 5))
+    s.schedule()  # it takes the only place, so all others wait
+    s.add(Request(1, [2] * 10, 5, arrival=1.0))  # late: has waited for 3 seconds
+    s.add(Request(2, [3] * 900, 5, arrival=2.4))  # late: 1.6 seconds, and its prompt takes 0.9
+    s.add(Request(3, [4] * 100, 5, arrival=2.6))
+    s.add(Request(4, [5] * 100, 5, arrival=2.5))
+    s.schedule(now=4.0, prompt_token_time=0.001)
+    assert [r.id for r in s.waiting] == [4, 3, 1, 2]
+    s.schedule(now=4.0, prompt_token_time=0.0001)  # a faster GPU can still make it for 2
+    assert [r.id for r in s.waiting] == [2, 4, 3, 1]
+    s.add(Request(5, [5] * 100, 5, arrival=31.5))
+    s.schedule(now=32.0, prompt_token_time=0.001)  # 31 seconds are more than anyone should wait
+    assert [r.id for r in s.waiting] == [1, 5, 2, 4, 3]
+
+
+def test_a_preempted_request_goes_before_all_that_wait():
+    s = make(num_blocks=8, max_step_tokens=64, admission_reserve=0, first_token_target=2.0)
+    for i in range(2):
+        s.add(Request(i, [i] * 12, 12))
+    s.add(Request(2, [2] * 12, 5, arrival=1.0))
+    for _ in range(12):
+        finish_step(s, s.schedule(now=1.5))
+        if s.preemptions:
+            break
+    s.add(Request(3, [3] * 12, 5, arrival=9.0))
+    s._put_late_ones_last(now=9.0, prompt_token_time=0)  # late, but it has started already
+    assert s.preemptions and [r.id for r in s.waiting] == [1, 3, 2]
+
+
+def test_requests_wait_in_line_without_a_target():
+    s = make(max_running=1, max_step_tokens=512)
+    for i in range(4):
+        s.add(Request(i, [i] * 5, 5, arrival=float(i)))
+    s.schedule(now=100.0, prompt_token_time=1.0)
+    assert [r.id for r in s.waiting] == [1, 2, 3]
+
+
+def test_the_engine_measures_what_prompts_cost():
+    cost = CostModel(QWEN2_5_1_5B, T4_GUESS)
+    engine = Engine(SimExecutor(cost), KVCache(1000, 16), SchedulerConfig(max_step_tokens=512))
+    engine.run([Request(0, [1] * 40, 30)])
+    assert engine._prompt_token_time == 0  # there was no step full of prompts to learn from
+    engine.run([Request(1, [9] * 600, 1)])
+    first = cost.step_time(StepShape(0, 0, 0, ((512, 512),), 0)) / 512
+    assert engine._prompt_token_time == pytest.approx(first)
+    plan, given = engine.scheduler.schedule, []
+    engine.scheduler.schedule = lambda *args: given.append(args) or plan(*args)
+    engine.run([Request(i, [i] * 2000, 30) for i in range(2, 5)])
+    assert given[-1][1] == engine._prompt_token_time
+    typical = cost.step_time(StepShape(0, 0, 0, ((512, 1024),), 0)) / 512
+    assert engine._prompt_token_time == pytest.approx(typical, rel=0.25)
+
+
+def test_a_burst_makes_fewer_requests_late_with_a_target():
+    def in_time(target: float | None) -> int:
+        cost = CostModel(QWEN2_5_1_5B, T4_GUESS)
+        config = SchedulerConfig(first_token_target=target)
+        engine = Engine(SimExecutor(cost), KVCache(20_000, 16), config)
+        burst = [Request(i, [i] * 3000, 20, arrival=0.0) for i in range(12)]
+        later = [Request(20 + i, [20 + i] * 300, 20, arrival=0.4 * i) for i in range(20)]
+        done = engine.run([*burst, *later]).requests
+        assert len(done) == 32
+        return sum(r.token_times[0] - r.arrival <= 2.0 for r in done)
+
+    assert in_time(2.0) > in_time(None) + 5
 
 
 def test_impossible_request_is_rejected_up_front():
@@ -251,11 +320,12 @@ class ScriptedExecutor(SimExecutor):
 
 
 @pytest.mark.parametrize(("draft_tokens", "overlap"), [(0, False), (5, False), (0, True)])
+@pytest.mark.parametrize("first_token_target", [None, 0.1])
 @pytest.mark.parametrize("policy", list(Policy))
 @pytest.mark.parametrize("prefix_caching", [False, True])
 @pytest.mark.parametrize("seed", range(6))
 def test_random_load_finishes_and_leaks_nothing(
-    policy, prefix_caching, seed, draft_tokens, overlap, monkeypatch
+    policy, prefix_caching, seed, draft_tokens, overlap, first_token_target, monkeypatch
 ):
     def checked_key(parent, tokens):
         assert PENDING not in tokens, "hashed a token before it was known"
@@ -270,6 +340,7 @@ def test_random_load_finishes_and_leaks_nothing(
         policy=policy,
         draft_tokens=draft_tokens,
         overlap=overlap,
+        first_token_target=first_token_target,
     )
     prefixes = [[rng.randrange(50) for _ in range(rng.randint(0, 30))] for _ in range(3)]
     requests = [
@@ -287,10 +358,10 @@ def test_random_load_finishes_and_leaks_nothing(
     engine = Engine(ScriptedExecutor(scripts), cache, config)
     schedule = engine.scheduler.schedule
 
-    def checked_schedule():
+    def checked_schedule(*args):
         # Between steps, only the newest running request may be part-way through its prompt.
         assert all(r.remaining == 1 for r in engine.scheduler.running[:-1])
-        plan = schedule()
+        plan = schedule(*args)
         cache.allocator.check()
         assert all(c.count > 0 for c in plan)
         ids = [c.request.id for c in plan]

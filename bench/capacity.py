@@ -70,10 +70,12 @@ def step_models(path: Path) -> dict[str, CostModel | LinearModel]:
     }
 
 
-def simulate(job: tuple[CostModel | LinearModel, str, float, int, int, float, int]) -> dict:
-    model, trace, rate, seed, count, kv_gb, kv_bytes = job
+def simulate(job: tuple) -> dict:
+    model, trace, rate, seed, count, kv_gb, kv_bytes, first_token_target = job
     cache = KVCache(int(kv_gb * 1e9) // (kv_bytes * BLOCK), BLOCK)
-    engine = Engine(SimExecutor(model), cache, SchedulerConfig())
+    engine = Engine(
+        SimExecutor(model), cache, SchedulerConfig(first_token_target=first_token_target)
+    )
     return summarize(engine.run(*make(trace, 32_000, seed, rate, count)), TARGET)
 
 
@@ -99,6 +101,7 @@ def predict(args: argparse.Namespace) -> None:
             args.requests,
             args.kv_gb,
             config.kv_bytes_per_token(),
+            args.first_token_target,
         )
         for name, seed in cases
         for rate in args.rates
@@ -120,6 +123,7 @@ def predict(args: argparse.Namespace) -> None:
                 "rates": args.rates,
                 "requests": args.requests,
                 "kv_gb": args.kv_gb,
+                "first_token_target": args.first_token_target,
                 "predictions": predictions,
             },
             indent=1,
@@ -141,7 +145,8 @@ def compare(args: argparse.Namespace) -> None:
         rates = [r["rate"] for r in runs]
         measured = show(f"MEASURED, {name}, window {seed}", rates, [r["summary"] for r in runs])
         for p in predicted["predictions"] if engine == "flux" and measured else []:
-            if p["seed"] == seed and p["capacity"]:
+            order = runs[0]["settings"].get("first_token_target")
+            if p["seed"] == seed and p["capacity"] and order == predicted.get("first_token_target"):
                 error = p["capacity"] / measured - 1
                 print(
                     f"  predicted with {p['model']} step times: {p['capacity']:.2f} ({error:+.0%})"
@@ -159,6 +164,7 @@ def main() -> None:
     first.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     first.add_argument("--requests", type=int, default=TRACE_REQUESTS)
     first.add_argument("--kv-gb", type=float, default=8.0)
+    first.add_argument("--first-token-target", type=float, help="see SchedulerConfig")
     first.add_argument("--out", type=Path, required=True)
     second = commands.add_parser("compare")
     second.set_defaults(run=compare)

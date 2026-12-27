@@ -33,7 +33,7 @@ class PromptChunk:
     begin: int  # position of its tokens in the packed batch
     end: int
     blocks: Tensor  # [blocks]
-    mask: Tensor  # [queries_per_kv_head * tokens, context], causal
+    mask: Tensor  # [tokens, context], causal: added to the scores, so 0 or -inf
 
 
 @dataclass(frozen=True)
@@ -171,8 +171,7 @@ class Qwen2:
         # Write first, then read, so every token sees itself and the rest of its chunk.
         pool.write(layer, batch.slots, k, heads[:, -c.num_kv_heads :])
 
-        # Several query heads share one KV head. Rather than copy the KV per query head, the
-        # extra heads are laid out as extra queries against the same KV.
+        # Several query heads share one KV head.
         q = q.view(n, c.num_kv_heads, c.queries_per_kv_head, c.head_dim)
         keys, values = pool.k[layer], pool.v[layer]
         out = []
@@ -187,11 +186,13 @@ class Qwen2:
             # work, and PyTorch's attention is well optimized for many queries.
             k_run = gather(keys, chunk.blocks, pool.block_size)
             v_run = gather(values, chunk.blocks, pool.block_size)
-            queries = q[chunk.begin : chunk.end].permute(1, 2, 0, 3).flatten(1, 2)
+            # The KV heads are a batch here, so that one mask serves all heads.
             y = F.scaled_dot_product_attention(
-                queries[None], k_run[None], v_run[None], attn_mask=chunk.mask
-            )[0]
-            y = y.view(c.num_kv_heads, c.queries_per_kv_head, size, c.head_dim)
+                q[chunk.begin : chunk.end].permute(1, 2, 0, 3),
+                k_run[:, None].expand(-1, c.queries_per_kv_head, -1, -1),
+                v_run[:, None].expand(-1, c.queries_per_kv_head, -1, -1),
+                attn_mask=chunk.mask,
+            )
             out.append(y.permute(2, 0, 1, 3).reshape(size, c.hidden_size))
         return F.linear(
             torch.cat(out) if len(out) > 1 else out[0],

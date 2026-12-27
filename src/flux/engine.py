@@ -50,6 +50,10 @@ class Run:
     evictions: int = 0
 
 
+SMOOTHING = 0.2
+"""The weight of the latest step in the running average of what prompts cost."""
+
+
 class Engine:
     def __init__(self, executor: Executor, cache: KVCache, config: SchedulerConfig) -> None:
         self.executor = executor
@@ -57,6 +61,7 @@ class Engine:
         self.scheduler = Scheduler(config, cache)
         self._launched: deque[Launched] = deque()  # at most two, oldest first
         self._last_end = 0.0
+        self._prompt_token_time = 0.0  # seconds, measured in the latest steps full of prompts
 
     @property
     def has_work(self) -> bool:
@@ -68,7 +73,7 @@ class Engine:
         Returns what happened in the step it waited for and which requests that one finished.
         """
         clock = time.perf_counter()
-        plan = self.scheduler.schedule()
+        plan = self.scheduler.schedule(self.executor.now(), self._prompt_token_time)
         planning = time.perf_counter() - clock
         if plan:
             shape, start = step_shape(plan, self.cache.block_size), self.executor.now()
@@ -94,6 +99,12 @@ class Engine:
         finished = self.scheduler.complete(step.plan, sampled, end)
         start = max(step.start, self._last_end)
         self._last_end = end
+        prompt_tokens = sum(tokens for tokens, _ in step.shape.chunks)
+        if 2 * prompt_tokens > self.scheduler.config.max_step_tokens:
+            latest = (end - start) / prompt_tokens
+            self._prompt_token_time += (latest - self._prompt_token_time) * (
+                SMOOTHING if self._prompt_token_time else 1
+            )
         record = StepRecord(
             shape=step.shape,
             start=start,
