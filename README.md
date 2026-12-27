@@ -22,22 +22,22 @@ and rescales its running sums when a larger one appears. The header of
 [`paged_attention.cu`](src/flux/paged_attention.cu) is the same algorithm in CUDA.
 
 Measured on an M1 with random weights in a small model (12 layers, 4 query heads per KV head, 64
-channels each), while other jobs were running:
+channels each):
 
 | Requests x longest history | Attention, copying | Attention, in place | | Whole step |
 |---|---|---|---|---|
-| 1 x 1024 | 0.90 ms | 0.18 ms | 5x | 1.3x faster |
-| 4 x 2048 | 2.61 ms | 0.21 ms | 12x | 2.3x faster |
-| 16 x 1024 | 5.41 ms | 0.35 ms | 16x | 3.2x faster |
-| 64 x 256 | 5.42 ms | 0.25 ms | 22x | 2.9x faster |
+| 1 x 1024 | 0.66 ms | 0.15 ms | 4x | 1.3x faster |
+| 4 x 2048 | 2.50 ms | 0.20 ms | 13x | 2.5x faster |
+| 16 x 1024 | 5.19 ms | 0.32 ms | 16x | 3.5x faster |
+| 64 x 256 | 5.24 ms | 0.21 ms | 25x | 3.0x faster |
 
-The kernel reaches at most about half of the M1's 68 GB/s, so it is not at the memory limit.
+The kernel reaches at most about 60% of the M1's 68 GB/s, so it is not at the memory limit.
 
 ## Against Hugging Face, on the M1
 
 32 prompts, 32 new tokens each, the same weights in both engines
-([`compare_hf.py`](bench/compare_hf.py)). flux produced 300 tokens/s and Hugging Face's
-continuous batching 135, and **all 32 outputs were identical**. Treat the ratio loosely: this is
+([`compare_hf.py`](bench/compare_hf.py)). flux produced 327 tokens/s and Hugging Face's
+continuous batching 191, and **all 32 outputs were identical**. Treat the ratio loosely: this is
 a small random model on a laptop GPU that Hugging Face's engine is not tuned for.
 
 ## Serve a model
@@ -72,10 +72,24 @@ vLLM, as released and with the change from
 
 ## Does the cost model work?
 
-Not shown yet. On the M1 its median error on unseen step shapes was 19%, against 21% for a
-three-parameter line that knows nothing about hardware. Replaying two recorded runs of the same
-workload gave a median step error of 4% on one and 44% on the other. The laptop was running
-other jobs, and its own speed varied more than the effect being measured.
+Partly. On the M1:
+
+- **Unseen step shapes:** median error 9.5%. A three-parameter line that knows nothing about
+  hardware does slightly better, at 7.3%.
+- **Three recorded serving runs:** median step error 12 to 13%. Total busy time was off by +3%,
+  +3% and -13%.
+- **Time to first token:** 37 to 48% too optimistic every time, and that has a cause.
+
+Calibration repeats each shape on a warm GPU. Real prompts nearly all have different lengths,
+and often arrive when the GPU is idle. [`first_use.py`](bench/first_use.py) times the same kind
+of prompt step in each situation:
+
+| | Length seen before | New length |
+|---|---|---|
+| GPU busy | 41 ms | 48 ms |
+| GPU idle for 0.25 s | 52 ms | 59 ms |
+
+The model leaves out both effects. They may be much smaller on a T4, which the notebook checks.
 
 ## Layout
 

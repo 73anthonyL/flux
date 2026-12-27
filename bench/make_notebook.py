@@ -66,6 +66,7 @@ print("DECODE ATTENTION:", ATTENTION)"""
 
 CALIBRATE = """if ATTENTION == "auto":
     sh(f"python bench/attention.py --model {MODEL} --out results/t4_attention.json", check=False)
+sh(f"python bench/first_use.py --model {MODEL} --out results/t4_first_use.json", check=False)
 sh(f"python bench/calibrate.py --model {MODEL} --attention {ATTENTION} "
    f"--out results/t4_hardware.json")"""
 
