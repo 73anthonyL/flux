@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import time
+from itertools import chain
 from typing import Protocol
 
 import torch
@@ -120,41 +121,41 @@ class TorchExecutor:
             positions += range(c.start, c.end)
             slots += [table[p // size] * size + p % size for p in range(c.start, c.end)]
 
-        def tensor(values: list) -> torch.Tensor:
-            return torch.tensor(values, device=device)
+        def blocks(c: Chunk) -> list[int]:
+            return cache.table(c.request.id)[: cache.blocks_for(c.end)]
 
-        def ints(values: list) -> torch.Tensor:
-            return torch.tensor(values, dtype=torch.int32, device=device)
+        width = max((cache.blocks_for(c.end) for c in singles), default=0)
+        tables = [t + [0] * (width - len(t)) for t in map(blocks, singles)]
+        lengths = [c.end for c in singles]
+        chunk_blocks = [blocks(c) for c in chunks]
 
-        decodes = None
-        if singles:
-            width = max(cache.blocks_for(c.end) for c in singles)
-            tables = [cache.table(c.request.id)[:width] for c in singles]
-            decodes = DecodeGroup(
-                blocks=ints([t + [0] * (width - len(t)) for t in tables]),
-                lengths=ints([c.end for c in singles]),
-            )
+        # A transfer to the GPU costs about the same whatever its size, so make only one.
+        lists = [tokens, positions, slots, sample, [*chain(*tables)], lengths, *chunk_blocks]
+        packed = torch.tensor([*chain(*lists)], dtype=torch.int32).to(device)
+        tokens, positions, slots, sample, tables, lengths, *chunk_blocks = packed.split(
+            [len(x) for x in lists]
+        )
+
         prompt_chunks, begin = [], len(singles)
-        for c in chunks:
-            blocks = cache.table(c.request.id)[: cache.blocks_for(c.end)]
-            context = torch.arange(len(blocks) * size, device=device)
+        for c, table in zip(chunks, chunk_blocks, strict=True):
+            context = torch.arange(len(table) * size, device=device)
             causal = context <= torch.arange(c.start, c.end, device=device)[:, None]
             prompt_chunks.append(
                 PromptChunk(
                     begin=begin,
                     end=begin + c.count,
-                    blocks=tensor(blocks),
+                    blocks=table,
                     mask=causal.repeat(self.model.config.queries_per_kv_head, 1),
                 )
             )
             begin += c.count
         return Batch(
-            tokens=tensor(tokens),
-            positions=tensor(positions),
-            slots=tensor(slots),
-            sample=torch.tensor(sample, dtype=torch.long, device=device),
+            tokens=tokens,
+            positions=positions,
+            slots=slots.long(),
+            sample=sample,
             num_decodes=len(singles),
-            decodes=decodes,
+            decodes=DecodeGroup(tables.view(-1, width), lengths) if singles else None,
             chunks=prompt_chunks,
         )
 
