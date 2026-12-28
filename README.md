@@ -17,7 +17,7 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | [Many versions of one model](docs/adapters.md) | 16 requests for 16 LoRA versions in one batch, 10 to 12 times faster than one version after the other |
 | [The same answer in any batch](docs/batch_invariance.md) | 24 of 24 sampled answers the same bit for bit, against 6 to 8 without, for steps that take 2.3 to 3.3 times as long |
 | [Cost model](docs/cost_model.md) | 6.6% median error on steps it was not fitted to, worse on served traffic |
-| [Against vLLM](#against-vllm) | vLLM is faster on nearly every measure, by 20 to 32% between tokens in chat. On recorded traffic it took 1.14 to 1.17 times the load, [on another T4](docs/cost_model.md), so that is not settled |
+| [Against vLLM](#against-vllm) | On the same T4, vLLM is faster on most measures: 7 to 10% between tokens, and it takes 1.13 to 1.17 times the load of recorded traffic |
 
 | | Of the server and the router, on an M1 |
 |---|---|
@@ -62,20 +62,23 @@ same engine with one thing changed:
 
 ### Against vLLM
 
-vLLM 0.36.0 is faster on nearly every measure. Each cell is flux, then vLLM, in milliseconds:
+vLLM 0.36.0 is faster on most measures. Both took turns on one T4, twice. Each cell is flux, then
+vLLM, in milliseconds, as the mean of the two turns ([numbers](results/t4_run8/serving.json)):
 
 | | Median gap | 99th percentile gap | Median time to first token | 95th percentile |
 |---|---|---|---|---|
-| Light chat | 19.5 / **15.6** | 76 / **46** | **60** / 72 | 299 / **237** |
-| Heavy chat | 26.9 / **20.3** | 115 / **79** | 112 / **102** | 533 / **308** |
-| Shared-prompt chat | 27.3 / **18.7** | 123 / **78** | 100 / **95** | 443 / **280** |
-| Simulated agents | 29.4 / **21.0** | 164 / **100** | 144 / **113** | 804 / **412** |
+| Light chat | 17.8 / **16.1** | 75 / **58** | **62** / 84 | 306 / **287** |
+| Heavy chat | 25.1 / **23.6** | 106 / **94** | **103** / 125 | 465 / **414** |
+| Shared-prompt chat | 22.3 / **20.5** | 110 / **93** | **94** / 112 | 398 / **359** |
+| Simulated agents | 26.3 / **23.9** | 149 / **110** | **137** / 141 | 595 / **436** |
+
+On recorded traffic, vLLM took [1.13 to 1.17 times the load](docs/cost_model.md) for the same share of
+requests served in time.
 
 Both got the same requests at the same times, the same KV memory, and at most 512 tokens per step.
-flux's numbers are from before [the joined weights](docs/attention.md). With vLLM's own step size of
-2048 its median gaps are the same, but its 99th percentile gap in
-heavy chat is 139 ms. vLLM's tokens are timed when its client receives them, flux's when the engine
-has them, which favors flux slightly. Each workload ran once.
+vLLM's tokens are timed when its client receives them, flux's when the engine has them, which favors
+flux slightly, above all in the time to the first token. The card's power limit held both back at 66 W
+and left flux the higher clock in chat, so without the limit vLLM's lead would probably be larger.
 
 Released vLLM 0.36.0 falls back to a slow attention path on this GPU
 ([issue #60821](https://github.com/vllm-project/vllm/issues/60821)). Beating that would prove
@@ -84,15 +87,17 @@ nothing, so this is vLLM with the fix from its unmerged
 
 Where flux loses the time:
 
-- **Between tokens**, to the CPU: see ["What limited a step then"](docs/attention.md).
+- **Between tokens**, 7 to 10%. An earlier comparison said 20 to 32%, but it used two T4s, which are not
+  equally fast, and flux was still without [the joined weights](docs/attention.md). What causes the rest
+  is not traced yet.
 - **On long prompts.** In light chat, flux returns the first token sooner for prompts of up to 512
-  tokens (41 against 50 ms at 65 to 128 tokens) and later for longer ones (628 against 476 ms above
-  2048). Each 512-token chunk of a prompt costs more the more history it attends to. Prompt chunks
-  do not use flux's kernel; they go through PyTorch's attention.
+  tokens (36 against 54 ms at 65 to 128 tokens), about as soon up to 2048, and later for the few longer
+  ones (619 against 555 ms).
 
 Raw numbers: [first run](results/t4_run1), [tuning](results/t4_tuning),
 [second run](results/t4_run2), [joined weights and guessing](results/t4_forward),
-[overlapping and prompt attention](results/t4_prompt).
+[overlapping and prompt attention](results/t4_prompt),
+[both engines on one T4](results/t4_run8).
 
 ## How it works, and what came out
 

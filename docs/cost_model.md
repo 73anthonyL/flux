@@ -119,8 +119,24 @@ limit it served 72% of the requests in time where the first run had managed 42%.
 from 2.03 to 2.71 is the machine, and that the prediction fits so well is partly luck, because its
 constants come from the slow one.
 
-vLLM's numbers are 1.14 to 1.17 times those of the second run. That is not settled either, since these
-are two machines again. The next run lets both engines take turns on one.
+**Both on one machine.** In a [third run](../results/t4_run8/serving.json) the engines took turns on one
+T4, twice. The means of the two turns:
+
+| Requests 1 to 300, per second | 2.5 | 3 | 3.5 | 4 |
+|---|---|---|---|---|
+| flux, served in time | 78% | 41% | 40% | 35% |
+| vLLM | 97% | 72% | 41% | 40% |
+
+| Requests 301 to 600, per second | 3.5 | 4 | 4.5 | 5 |
+|---|---|---|---|---|
+| flux, served in time | 69% | 50% | 47% | 29% |
+| vLLM | 95% | 66% | 50% | 48% |
+
+**For the same share served in time, vLLM took 1.13 to 1.17 times the load**, in all eight cases where
+its rates enclose flux's share. This T4 was a slow one. vLLM's capacity was 2.6 and 3.6 here, not 3.18
+and 4.21, and flux was below 90% at the lowest rates already, so its capacity on this machine is not
+known. The power limit held the card back in both turns, at 66 W
+([clock and power](../results/t4_run8/clocks.csv)).
 
 **Where a full step goes** ([`prompt_parts.py`](../bench/prompt_parts.py)): 64 requests that write and
 448 tokens of a prompt take 84 ms. More than half, 46 ms, is matrix products. Looking back takes 22 ms,
