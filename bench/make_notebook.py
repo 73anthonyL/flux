@@ -153,6 +153,24 @@ trace("flux_graphs", 1, "python", "flux --graphs")
 trace("vllm_no_graphs", 1, VPY, "vllm --no-graphs")
 os.killpg(watch.pid, 15)"""
 
+# Three ways take turns on one T4. The first is the control: what flux was before.
+FUSED_SERVING = """ENGINES = {
+    "separate": f"python bench/serve.py flux --separate --attention {ATTENTION}",
+    "flux": f"python bench/serve.py flux --attention {ATTENTION}",
+    "vllm": f"{VPY} bench/serve.py vllm --label '{label}' --vllm-step-tokens 512"}
+for turn in (1, 2):
+    for engine, serve in ENGINES.items():
+        for workload in ["chat-light", "chat-heavy", "chat-shared-prompt", "agents"]:
+            sh(f"{serve} --model {MODEL} --workload {workload} "
+               f"--out results/t4_{engine}_turn{turn}_{workload}.json 2>&1 | tail -20", check=False)
+        if engine == "separate":
+            continue
+        for window, rates in {0: "2 2.5 3", 1: "3 3.5 4"}.items():
+            sh(f"{serve} --model {MODEL} --workload azure-chat --seed {window} --rates {rates} "
+               f"--out results/t4_{engine}_turn{turn}_azure-chat_{window}.json 2>&1 | tail -60",
+               check=False)
+os.killpg(watch.pid, 15)"""
+
 HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 --new-tokens 128 "
    f"--kv-tokens 65536 --out results/t4_vs_hf.json", check=False)"""
 
@@ -378,6 +396,7 @@ def main() -> None:
             "at-once",
             "same-machine",
             "fused",
+            "fused-serving",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -432,6 +451,7 @@ def main() -> None:
         "at-once": [AT_ONCE],
         "same-machine": [VLLM, PATCH, SAME_MACHINE],
         "fused": [WATCH, FUSED, VLLM, PATCH, TRACE],
+        "fused-serving": [VLLM, PATCH, WATCH, FUSED_SERVING],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]
