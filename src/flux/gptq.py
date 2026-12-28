@@ -89,12 +89,10 @@ class Files:
         }
 
 
-def text_batch(length: int, device: str, dtype: torch.dtype) -> Batch:
+def text_batch(length: int, device: str) -> Batch:
     """One text from its beginning, as a chunk in the first blocks of the cache."""
     places = torch.arange(length, device=device)
-    mask = torch.zeros(length, length, dtype=dtype, device=device)
-    mask.masked_fill_(places > places[:, None], float("-inf"))
-    chunk = PromptChunk(0, length, places.int(), mask)  # blocks of one token
+    chunk = PromptChunk(0, length, places.int(), start=0)  # blocks of one token
     return Batch(places, places, places, None, 0, None, [chunk])
 
 
@@ -126,7 +124,7 @@ def round_model(path: Path, texts: Tensor, device: str, say=print) -> dict[str, 
 
     single = replace(config, num_layers=1)
     pool = KVPool(single, length, 1, dtype, torch.device(device))
-    batch, attention = text_batch(length, device, dtype), GatherAttention(1)
+    batch, attention = text_batch(length, device), GatherAttention(1)
     cos, sin = rope(rope_speeds(config, batch.positions.device), batch.positions, dtype)
     states = outside["model.embed_tokens.weight"][texts.to(device)]
     result: dict[str, Tensor | FourBit] = {}

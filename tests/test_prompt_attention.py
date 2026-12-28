@@ -65,7 +65,10 @@ def case(config, start: int, tokens: int, device: str, spread: float = 1.0, bloc
     shape = (num_blocks * block, heads, config.head_dim)
     keys, values = (torch.randn(shape, generator=g) * spread for _ in "kv")
     q = torch.randn((tokens, heads, config.queries_per_kv_head, config.head_dim), generator=g)
-    blocks = torch.randperm(num_blocks, generator=g)[:needed].int()
+    # Whoever reads past the end of the table ends far outside of the memory.
+    table = torch.randperm(num_blocks, generator=g)[: needed + 8].int()
+    table[needed:] = 2**24
+    blocks = table[:needed]
     # What nobody may see is large enough to be noticed.
     last = (start + tokens - 1) % block + 1
     keys[int(blocks[-1]) * block + last : (int(blocks[-1]) + 1) * block] = 90.0
@@ -149,7 +152,7 @@ def test_queries_that_lie_apart(libraries):
 
 def test_the_latest_mask_is_not_used_for_another_prompt():
     copying = CopyingAttention()
-    for start, tokens in ((0, 20), (0, 20), (4, 16), (0, 20), (0, 19)):
+    for start, tokens in ((0, 20), (0, 20), (4, 20), (4, 16), (0, 20), (0, 19)):
         q, keys, values, blocks = case(SMALL, start, tokens, "cpu")
         actual = copying(q, keys, values, blocks, start, BLOCK).float()
         expected = exact(q, keys, values, blocks, start)

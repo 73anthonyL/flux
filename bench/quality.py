@@ -54,9 +54,7 @@ def read(
         end = min(begin + step, len(window) - 1)
         places = torch.arange(begin, end, device=model.device)
         blocks = torch.arange(math.ceil(end / BLOCK), device=model.device, dtype=torch.int32)
-        later = torch.arange(len(blocks) * BLOCK, device=model.device) > places[:, None]
-        mask = torch.zeros(later.shape, dtype=model.dtype, device=model.device)
-        chunk = PromptChunk(0, end - begin, blocks, mask.masked_fill_(later, float("-inf")))
+        chunk = PromptChunk(0, end - begin, blocks, start=begin)
         batch = Batch(window[begin:end], places, places, None, 0, None, [chunk])
         logits = model.forward(batch, pool, GatherAttention(BLOCK)).float()
         surprise.append(F.cross_entropy(logits, window[begin + 1 : end + 1], reduction="none"))

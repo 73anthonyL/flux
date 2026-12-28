@@ -56,7 +56,7 @@ def test_texts_are_read_as_the_model_would_read_them():
     reference = hf_model(EVEN)
     model = Model(EVEN, dict(reference.state_dict()))
     text = torch.tensor(prompts(1, shared=20)[0])
-    places = text_batch(len(text), "cpu", torch.float32)
+    places = text_batch(len(text), "cpu")
     pool = KVPool(EVEN, len(text), 1, torch.float32, torch.device("cpu"))
     logits = model.forward(replace(places, tokens=text), pool, GatherAttention(1))
     assert torch.allclose(logits, reference(text[None]).logits[0], atol=1e-4)
@@ -74,7 +74,7 @@ def test_every_matrix_sees_the_inputs_that_it_has_in_the_model(tmp_path, monkeyp
     moments = gptq.Moments(model)
     pool = KVPool(EVEN, 30, 1, torch.float32, torch.device("cpu"))
     for text in texts:
-        batch = replace(text_batch(30, "cpu", torch.float32), tokens=text)
+        batch = replace(text_batch(30, "cpu"), tokens=text)
         model.forward(batch, pool, GatherAttention(1))
     assert len(seen) == 4 * EVEN.num_layers + 1
     for found, expected in zip(seen, moments.sums.values(), strict=True):
