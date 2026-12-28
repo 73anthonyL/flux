@@ -73,6 +73,7 @@ def main() -> None:
 
     recording = {}
     if args.device == "cuda":
+        torch.cuda.empty_cache()  # what loading left behind would be counted as free again later
         began, before = time.perf_counter(), torch.cuda.memory_reserved()
         executors[True].record_all(most_rows=64)
         recording["graphs"] = len(executors[True].graphs.steps)

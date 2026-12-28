@@ -13,6 +13,7 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | [Prefix cache](#results-on-a-tesla-t4) | First token after 0.10 s, not 2.1 s, when chats share 1,024 tokens |
 | [Guessing ahead](docs/guessing.md) | Code edits 3.8 times faster for one user, 1.7 times for eight |
 | [JSON schemas](docs/schemas.md) | 200 of 200 answers valid, against 154 without the rules; 82% of 2,855 real schemas supported |
+| [Weights in 4 bits](docs/four_bits.md) | A token every 7.5 ms for one user, not 16.9, from a third of the memory. Slower from 10 users on, and 3.2% worse in perplexity |
 | [Many versions of one model](docs/adapters.md) | 16 requests for 16 LoRA versions in one batch, 10 to 12 times faster than one version after the other |
 | [The same answer in any batch](docs/batch_invariance.md) | 24 of 24 sampled answers the same bit for bit, against 6 to 8 without, for steps that take 2.3 to 3.3 times as long |
 | [Cost model](docs/cost_model.md) | 6.6% median error on steps it was not fitted to, worse on served traffic |
@@ -118,8 +119,9 @@ calls use the same rules.
 
 **[Weights in 4 bits](docs/four_bits.md).** GPTQ rounds the weights, and kernels multiply with the
 packed numbers. On an M1 that is 1.8 times faster for one user and slower from 8 users on. On a T4 it
-is only 1.1 times faster, probably because the CPU cannot launch the work any sooner. GPTQ loses 3.2%
-in perplexity on a 1.5B model, where rounding to the nearest number loses 9.5%.
+is 2.2 times faster for one user, but only once a step is launched with a single call, because the CPU
+was the limit. GPTQ loses 3.2% in perplexity on a 1.5B model, where rounding to the nearest number
+loses 9.5%. A 7B model fits on the T4 this way.
 
 **[More cached prompts than fit on the GPU](docs/cached_prompts.md).** Blocks that are evicted go to
 main memory and come back when a prompt returns. On a T4 with 16 GB of it, 80% of the requests of a

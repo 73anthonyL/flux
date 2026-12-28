@@ -100,7 +100,8 @@ Served chat did not change either ([numbers](../results/t4_run4)). Since the wei
 request takes 11 ms to launch, and then the CPU waits 8 ms more for the GPU. So the GPU is the limit
 even there. Its memory explains most of that: the weights are 3.1 GB, which takes at least 9.6 ms at
 the 320 GB/s of the data sheet. Only smaller weights can change that, or more tokens per step.
-`--graphs` stays off by default.
+`--graphs` stays off by default. [In 4 bits](four_bits.md) the weights are small enough: there it
+brings a step for one request from 17.4 to 7.5 ms.
 
 ## Against Hugging Face, on the M1
 

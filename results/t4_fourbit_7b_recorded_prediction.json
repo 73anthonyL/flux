@@ -1,0 +1,18 @@
+{
+ "predicted": true,
+ "note": "Decode steps of Qwen2.5-7B with GPTQ weights, launched as recorded CUDA graphs (bench/launching.py). It has 28 layers like the 1.5B model, whose steps take the CPU about 15 ms to launch (t4_run7/step_parts_gptq.json). A step of the 7B model takes longer than that (t4_run7/fourbit_7b.json), so the GPU should be the limit already, and recording should save 0.5 ms, as it did for the 1.5B model in float16 (t4_run7/launching_float16.json).",
+ "rows": [
+  {
+   "requests": 1,
+   "prompt": 256,
+   "in_turn_s": 0.0289,
+   "recorded_s": 0.0284
+  },
+  {
+   "requests": 4,
+   "prompt": 256,
+   "in_turn_s": 0.0533,
+   "recorded_s": 0.0528
+  }
+ ]
+}

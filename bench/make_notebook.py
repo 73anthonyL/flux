@@ -199,8 +199,9 @@ def rounded(model, name):
     out = f"/kaggle/temp/{name}"
     sh("PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True "  # a 7B model leaves little to waste
        f"python -m flux.gptq --model {model} --text /kaggle/temp/c4.txt --out {out}")
-    return out
-SMALL4 = rounded(MODEL, "qwen2.5-1.5b-gptq")"""
+    return out"""
+
+SMALL = """SMALL4 = rounded(MODEL, "qwen2.5-1.5b-gptq")"""
 
 FOURBIT = """sh(f"python bench/fourbit.py --models {MODEL} {SMALL4} --out results/t4_fourbit.json")
 sh(f"python bench/quality.py --model {MODEL} --rounded {SMALL4} --out results/t4_quality.json")"""
@@ -221,7 +222,9 @@ SEVEN = """BIG = next(p.parent for p in Path("/kaggle/input").rglob("config.json
 BIG4 = rounded(BIG, "qwen2.5-7b-gptq")
 sh(f"python bench/fourbit.py --models {BIG4} --counts 1 4 8 16 32 "
    "--out results/t4_fourbit_7b.json")
+sh(f"python bench/launching.py --model {BIG4} --out results/t4_launching_7b.json", check=False)
 sh(f"python bench/quality.py --model {BIG4} --only-this --out results/t4_quality_7b.json")
+sh("pip install -q jsonschema")
 sh(f"python bench/calls.py --model {BIG4} --modes held --out results/t4_calls_7b.json")"""
 
 SERVER = """import json, time, urllib.request
@@ -348,6 +351,7 @@ def main() -> None:
             "routing",
             "fourbit",
             "recorded",
+            "seven",
             "memory",
             "parallel",
             "invariance",
@@ -396,10 +400,11 @@ def main() -> None:
         "launching": [LAUNCHING],
         "structured": [STRUCTURED],
         "calls": [CALLS],
-        "answers": [FLAW, CALLS, STRUCTURED, HUGGING_FACE, ROUND, FOURBIT_CALLS],
+        "answers": [FLAW, CALLS, STRUCTURED, HUGGING_FACE, ROUND, SMALL, FOURBIT_CALLS],
         "routing": [ROUTING],
-        "fourbit": [ROUND, FOURBIT, FOURBIT_CALLS, SEVEN],
-        "recorded": [ROUND, RECORDED, SEVEN],
+        "fourbit": [ROUND, SMALL, FOURBIT, FOURBIT_CALLS, SEVEN],
+        "recorded": [ROUND, SMALL, RECORDED, SEVEN],
+        "seven": [ROUND, SEVEN],
         "memory": [MAIN_MEMORY],
         "parallel": [PARALLEL],
         "invariance": [INVARIANCE],

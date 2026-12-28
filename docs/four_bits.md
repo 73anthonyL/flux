@@ -8,7 +8,7 @@ less to read. Every 32 weights in a row share a scale and an offset, 5 bits per 
 
 ```bash
 python -m flux.gptq --model DIR --text FILE --out ROUNDED_DIR   # once
-python -m flux.server --model ROUNDED_DIR
+python -m flux.server --model ROUNDED_DIR --graphs              # --graphs on NVIDIA GPUs only
 ```
 
 **The kernels multiply with the 4-bit numbers directly**, in Metal and in CUDA
@@ -31,22 +31,30 @@ So it is for one or a few users, or for a model that would not fit otherwise. Fr
 was slower here. The gain is also smaller than the 3.0x of a single product with one token, because
 attention, sampling and launching the work take as long as before.
 
-**On a T4 it hardly helps yet.** Qwen2.5-1.5B-Instruct ([numbers](../results/t4_run5/fourbit.json)):
+**On a T4 it needs `--graphs`.** Decode steps of Qwen2.5-1.5B-Instruct, all on the same machine
+([`launching.py`](../bench/launching.py), numbers for [float16](../results/t4_run7/launching_float16.json)
+and [4 bits](../results/t4_run7/launching_gptq.json)):
 
-| Requests | float16, 3.09 GB | 4 bits, 0.97 GB | |
-|---|---|---|---|
-| 1 | 16.8 ms | 15.3 ms | 1.1x |
-| 4 | 17.1 ms | 17.0 ms | 1.0x |
-| 8 | 17.7 ms | 18.8 ms | 0.9x |
-| 16 | 18.7 ms | 33.7 ms | 0.6x |
-| 64 | 27.7 ms | 49.7 ms | 0.6x |
+| Requests x prompt | float16, 3.09 GB | 4 bits, 0.97 GB | 4 bits with `--graphs` | Predicted | Against float16 |
+|---|---|---|---|---|---|
+| 1 x 256 | 16.9 ms | 17.4 ms | **7.5 ms** | 8.0 ms | 2.2x |
+| 3 x 256 | 17.2 ms | 21.6 ms | 11.7 ms | 10.6 ms | 1.5x |
+| 4 x 256 | 17.0 ms | 19.0 ms | 11.5 ms | 11.0 ms | 1.5x |
+| 10 x 600 | 18.3 ms | 25.9 ms | 28.5 ms | 31.3 ms | 0.6x |
+| 16 x 256 | 18.3 ms | 32.3 ms | 32.3 ms | 36.8 ms | 0.6x |
+| 64 x 256 | 27.6 ms | 49.7 ms | 49.4 ms | 53.2 ms | 0.6x |
 
-The expectation was 1.9x for one user. A single product does get 2.7 times faster, from 0.229 to
-0.085 ms, and over all weights that should save 8 ms of a step. It saved 1.5. The likely reason is
-the CPU, which takes [11 ms to launch a step](attention.md) in float16. With less to read, the GPU
-would be done first and wait for it. That is not measured yet. If it is right, `--graphs` should
-help here, although it did nothing in float16, because it launches a step with a single call: about
-8 ms for one user, by this [prediction](../results/t4_fourbit_recorded_prediction.json).
+The first expectation was 1.9x for one user, without `--graphs`, and it was wrong. A single product
+does get 2.7 times faster, but a [first run](../results/t4_run5/fourbit.json) gained 1.1x and this
+one nothing. The CPU was the limit: it took 15.1 of 15.9 ms to launch a step, and 0.6 ms later the
+GPU was done ([`step_parts.py`](../bench/step_parts.py),
+[numbers](../results/t4_run7/step_parts_gptq.json)). `--graphs` launches a step
+[with a single call](attention.md). It gains almost nothing in float16, where the GPU is the limit.
+The prediction in the table was [written down](../results/t4_fourbit_recorded_prediction.json)
+before the run.
+
+From 10 requests on, the GPU is the limit in 4 bits too, and float16 is faster. With 10 requests
+`--graphs` even costs 10%, because a recorded step has a fixed shape and this one is padded to 12.
 
 **Which numbers to round to matters as much as how many bits there are.**
 [`gptq.py`](../src/flux/gptq.py) implements [GPTQ](https://arxiv.org/abs/2210.17323). It runs
@@ -84,6 +92,24 @@ It calls less often. That is wrong in the first row and right in the second, so 
 67.6 against 69.8%, says little. In both models about 3% of the tasks suffer from
 [a flaw in PyTorch](schemas.md) that flux works around since, so this will be repeated.
 
-**The 7B model is not measured yet.** Rounding it filled the T4 after seven layers. A test then
-showed that every layer stayed in memory until Python's garbage collector came by. That is fixed,
-but has not run on a T4 again.
+**A 7B model fits on one T4 this way**, in 4.76 GB. In float16 its weights alone take 15 GB, all that
+the card has. Qwen2.5-7B-Instruct in 4 bits, next to the 1.5B model in float16:
+
+| | 1.5B, float16 | 7B, 4 bits |
+|---|---|---|
+| Weights | 3.09 GB | 4.76 GB |
+| Perplexity on the same text | 9.65 | 7.59 |
+| Tool calls, 2,311 tasks that need one | 71.1% | 80.2% |
+| Tool calls, 1,124 tasks that need none | 60.4% | 69.8% |
+| Decode step, 1 request | 16.9 ms | 28.9 ms |
+| Decode step, 8 requests | 17.7 ms | 72.7 ms |
+
+So the larger model is better at everything and slower at everything
+([steps](../results/t4_run7/fourbit_7b.json), [perplexity](../results/t4_run7/quality_7b.json),
+[tool calls](../results/t4_run7/calls_7b.json)). What rounding costs the 7B model is not known, as it
+cannot run here without. These steps are without `--graphs`, which should save
+[no more than 0.5 ms](../results/t4_fourbit_7b_recorded_prediction.json) here, and the tool calls
+have the flaw named above. Both will be measured again.
+
+The first attempt to round it filled the T4 after seven layers. A test then showed that every layer
+stayed in memory until Python's garbage collector came by. Without that, it went through.
