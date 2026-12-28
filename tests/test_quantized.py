@@ -139,6 +139,7 @@ def test_a_product_with_a_part_of_a_matrix(kernels):
 @needs_clang
 def test_cuda_kernels_compile_for_a_t4(tmp_path):
     ptx = machine_code("quantized", ["-DGROUPS=4", "-DROWS=4"], tmp_path / "k.ptx")
+    assert ptx.count(".entry") == 1 + len(CudaProduct.tiles)
     assert "st.local" not in ptx  # the sums stay in registers
     # Conversions from integers are slow on a T4.
     assert not re.search(r"cvt\.\S*f32\.[us](8|16|32)", ptx)

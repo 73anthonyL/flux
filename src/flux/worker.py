@@ -131,7 +131,7 @@ class Worker:
         return self.model.forward(self.batch(layout, chosen), self.pool, self.decode_attention)
 
     def batch(self, layout: Layout, chosen: torch.Tensor | None = None) -> Batch:
-        size, device = self.block_size, self.model.device
+        device = self.model.device
         # A transfer to the GPU costs about the same whatever its size, so make only one.
         lists = [layout.tokens, layout.positions, layout.slots, layout.sample, layout.pending]
         lists += [layout.source, layout.tables, layout.lengths, layout.adapters]
@@ -162,17 +162,7 @@ class Worker:
             in_use = self.bank.in_use(adapters, max(layout.adapters) + 1)
         prompt_chunks, begin = [], num_decodes
         for (first, last, _), table in zip(layout.chunks, chunk_blocks, strict=True):
-            context = torch.arange(len(table) * size, device=device)
-            later = context > torch.arange(first, last, device=device)[:, None]
-            mask = torch.zeros(later.shape, dtype=self.model.dtype, device=device)
-            prompt_chunks.append(
-                PromptChunk(
-                    begin=begin,
-                    end=begin + last - first,
-                    blocks=table,
-                    mask=mask.masked_fill_(later, float("-inf")),
-                )
-            )
+            prompt_chunks.append(PromptChunk(begin, begin + last - first, table, first))
             begin += last - first
         return Batch(
             tokens=tokens,

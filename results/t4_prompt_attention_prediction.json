@@ -1,0 +1,27 @@
+{
+ "predicted": true,
+ "note": "The kernel of prompt_attention.cu on a T4, before it ever ran on a GPU. PyTorch's attention took 0.77 ms per layer for 504 tokens of prompts of 2,048 (results/raw/t4_fused, flux_turn2), about 4 TFLOP/s. The tensor cores could do about 30 at the clock that the power limit leaves, and loading shared memory takes as long as multiplying, so at best a half is left, and waiting for the history will cost part of that: about 12 TFLOP/s, 3 times as fast. The copies of the blocks, of the result and the mask go away as well, about 1 ms per step.",
+ "alone": {
+  "tokens": 512,
+  "behind": 1536,
+  "times_as_fast": 3.0
+ },
+ "rows": [
+  {
+   "decodes": 8,
+   "history": 1024,
+   "tokens": 504,
+   "context": 1024,
+   "fused_ms": 83.4,
+   "with_the_kernel_ms": 74.0
+  },
+  {
+   "decodes": 0,
+   "history": 0,
+   "tokens": 512,
+   "context": 1024,
+   "fused_ms": 84.0,
+   "with_the_kernel_ms": 74.0
+  }
+ ]
+}

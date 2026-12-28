@@ -47,7 +47,7 @@ needs_clang = pytest.mark.skipif(
 def machine_code(kernel: str, defines: list[str], out: Path) -> str:
     """The kernel in PTX for a T4."""
     flags = "-x cuda --cuda-device-only -nocudainc -nocudalib -fdeclspec -std=c++17 -O3 -S"
-    target = ["--cuda-gpu-arch=sm_75", "--cuda-feature=+ptx63"]
+    target = ["--cuda-gpu-arch=sm_75", "--cuda-feature=+ptx65"]
     header = ["-include", str(HERE / "cuda_emulator/device_stub.h")]
     command = [find_clang(), *flags.split(), *target, *header, *defines, source(kernel)]
     subprocess.run([*command, "-o", str(out)], check=True)

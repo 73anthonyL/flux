@@ -20,8 +20,9 @@ from torch import Tensor
 from .adapters import InUse
 from .config import ModelConfig
 from .invariant import Invariant
-from .paged_attention import DecodeAttention, gather
+from .paged_attention import DecodeAttention
 from .passes import Passes, best_passes
+from .prompt_attention import PromptAttention, best_prompt_attention
 from .quantized import FourBit, best_product, quantize
 
 
@@ -39,8 +40,8 @@ class PromptChunk:
 
     begin: int  # position of its tokens in the packed batch
     end: int
-    blocks: Tensor  # [blocks]
-    mask: Tensor  # [tokens, context], causal: added to the scores, so 0 or -inf
+    blocks: Tensor  # [blocks], int32
+    start: int  # position of its first token in the prompt
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,9 @@ class Model:
         self.rope_speeds = rope_speeds(config, self.device)
         self.gate_up = [self.stack(p, ("gate_proj", "up_proj"), ".weight") for p in mlp]
         self.passes: Passes = best_passes(config, self.device, self.dtype)
+        self.prompt_attention: PromptAttention = best_prompt_attention(
+            config, self.device, self.dtype
+        )
         if any(isinstance(w, FourBit) for w in weights.values()):
             self.four_bit_product = best_product(self.device)
 
@@ -299,24 +303,10 @@ class Model:
             )
             out.append(y.reshape(batch.num_decodes, -1))
         for chunk in batch.chunks:
-            size = chunk.end - chunk.begin
-            # Copying is fine here: hundreds of queries share it, so it is a small part of the
-            # work, and PyTorch's attention is well optimized for many queries.
-            k_run = gather(keys, chunk.blocks, pool.block_size)
-            v_run = gather(values, chunk.blocks, pool.block_size)
-            queries, mask = q[chunk.begin : chunk.end], chunk.mask
-            if size % 32 == 1:
-                # The kernel of PyTorch 2.11 for NVIDIA GPUs works on 32 queries at a time. One that
-                # is alone in the last 32 gets the mask of the first and sees almost nothing.
-                queries, mask = (torch.cat((x, x[-1:])) for x in (queries, mask))
-            # The KV heads are a batch here, so that one mask serves all heads.
-            y = F.scaled_dot_product_attention(
-                queries.permute(1, 2, 0, 3),
-                k_run[:, None].expand(-1, c.queries_per_kv_head, -1, -1),
-                v_run[:, None].expand(-1, c.queries_per_kv_head, -1, -1),
-                attn_mask=mask,
+            y = self.prompt_attention(
+                q[chunk.begin : chunk.end], keys, values, chunk.blocks, chunk.start, pool.block_size
             )
-            out.append(y[:, :, :size].permute(2, 0, 1, 3).reshape(size, -1))
+            out.append(y.reshape(chunk.end - chunk.begin, -1))
         y = torch.cat(out) if len(out) > 1 else out[0]
         o_proj = self.w[f"model.layers.{layer}.self_attn.o_proj.weight"]
         return self.add_up(self.adapted("o", layer, y, batch, o_proj))

@@ -14,14 +14,14 @@ jobs:
           - part: kernels
             files: >-
               tests/test_paged_attention.py tests/test_quantized.py tests/test_gptq.py
-              tests/test_adapters.py tests/test_passes.py
+              tests/test_adapters.py tests/test_passes.py tests/test_prompt_attention.py
           # All that the others do not name, so that a new file cannot be forgotten.
           - part: rest
             files: >-
               tests --ignore tests/test_server.py --ignore tests/test_model.py
               --ignore tests/test_paged_attention.py --ignore tests/test_quantized.py
               --ignore tests/test_gptq.py --ignore tests/test_adapters.py
-              --ignore tests/test_passes.py
+              --ignore tests/test_passes.py --ignore tests/test_prompt_attention.py
     name: test (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v7

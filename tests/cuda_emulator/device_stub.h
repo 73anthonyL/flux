@@ -7,6 +7,9 @@
 #define __forceinline__ inline __attribute__((always_inline))
 #define __restrict__ __restrict
 #define INFINITY __builtin_inff()
+// Nothing is launched here, but kernels that are templates only exist once something names them.
+#define LAUNCH_ON(threads, kernel, blocks, ...) (void)&kernel
+inline int cudaGetLastError() { return 0; }
 
 struct __half { unsigned short bits; };
 __device__ inline float __half2float(__half x) {

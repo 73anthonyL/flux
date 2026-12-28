@@ -83,6 +83,13 @@ def alone(model: Model, versions: dict[str, Fused | Separate]) -> list[dict]:
     return rows
 
 
+def variant(model: Model, **changed) -> Model:
+    """The same weights in a model with other parts."""
+    other = object.__new__(Model)
+    other.__dict__.update(model.__dict__, **changed)
+    return other
+
+
 def add_in_the_product(model: Model) -> Model:
     """The same weights in a model whose last products of a block add to `x` themselves. That is one
     pass less, but it rounds once less as well, so the bits change."""
@@ -101,14 +108,15 @@ def add_in_the_product(model: Model) -> Model:
         h = self.passes.gated(self.adapted("gate_up", i, h, batch, self.gate_up[i]))
         return self.adapted("down", i, h, batch, self.w[p + "mlp.down_proj.weight"])
 
-    other = object.__new__(Model)
-    other.__dict__.update(model.__dict__)
+    other = variant(model)
     other.adapted = types.MethodType(adapted, other)
     other.layer = types.MethodType(layer, other)
     return other
 
 
-def whole_steps(model: Model, versions: dict[str, Model], rounds: int) -> list[dict]:
+def whole_steps(
+    model: Model, versions: dict[str, Model], rounds: int, reference: str = "separate"
+) -> list[dict]:
     num_blocks = 1 + max(d * dc + c for d, dc, _, c in SHAPES) // BLOCK + 64
     executor = TorchExecutor(model, num_blocks, BLOCK)
     pool = executor.pool.all
@@ -130,12 +138,14 @@ def whole_steps(model: Model, versions: dict[str, Model], rounds: int) -> list[d
             batch = executor.build(plan, cache)
             logits = version.forward(batch, executor.pool, executor.decode_attention)
             results[name] = logits, pool[:, slots]
-        expected = results["separate"]
+        expected = results[reference]
         same = {n: all(map(torch.equal, r, expected)) for n, r in results.items()}
+        most = {n: float((r[0] - expected[0]).abs().max()) for n, r in results.items()}
         calls = [lambda n=n: step(n) for n in versions]
         times = [1e3 * t for t in compare(calls, "cuda", calls=4, rounds=rounds)]
         row = dict(zip(("decodes", "history", "tokens", "context"), shape, strict=True))
-        rows.append(row | {"ms": dict(zip(versions, times, strict=True)), "same_bits": same})
+        rows.append(row | {"ms": dict(zip(versions, times, strict=True))})
+        rows[-1] |= {"same_bits": same, "largest_difference_of_logits": most}
         print(shape, "  ".join(f"{n} {t:.2f}" for n, t in rows[-1]["ms"].items()), same, flush=True)
     return rows
 
@@ -181,13 +191,8 @@ def main() -> None:
     versions |= {"groups 8": Fused(groups=8), "fast": fast}
     result["alone"] = alone(model, versions)
 
-    def using(passes: Fused | Separate) -> Model:
-        other = object.__new__(Model)
-        other.__dict__.update(model.__dict__)
-        other.passes = passes
-        return other
-
-    models = {"separate": using(Separate()), "fused": using(fused), "fused fast": using(fast)}
+    models = {"separate": Separate(), "fused": fused, "fused fast": fast}
+    models = {name: variant(model, passes=passes) for name, passes in models.items()}
     models["fused, adding"] = add_in_the_product(models["fused"])
     result["steps"] = whole_steps(model, models, args.rounds)
     result["products"] = products(model, args.rounds)

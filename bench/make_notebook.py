@@ -142,6 +142,10 @@ WATCH = """watch = subprocess.Popen("nvidia-smi -i 0 --query-gpu=timestamp,clock
 FUSED = """sh("python -m pytest -q -rs tests/test_passes.py tests/test_graphs.py", check=False)
 sh(f"python bench/passes.py --model {MODEL} --out results/t4_passes.json", check=False)"""
 
+PROMPT_ATTENTION = """sh("pip install -q pytest transformers==5.20.0")
+sh("python -m pytest -q -rs tests/test_prompt_attention.py tests/test_passes.py", check=False)
+sh(f"python bench/prompt_attention.py --model {MODEL} --out results/t4_prompt_attention.json")"""
+
 TRACE = """def trace(name, turn, python, engine):
     sh(f"set -o pipefail; {python} bench/trace_steps.py {engine} --model {MODEL} "
        f"--out results/t4_trace_{name}_turn{turn}.json 2>&1 | tail -30", check=False)
@@ -397,6 +401,7 @@ def main() -> None:
             "same-machine",
             "fused",
             "fused-serving",
+            "prompt-attention",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -453,8 +458,8 @@ def main() -> None:
         "fused": [WATCH, FUSED, VLLM, PATCH, TRACE],
         "fused-serving": [VLLM, PATCH, WATCH, FUSED_SERVING],
     }
-    if args.only == ["tune"]:
-        chosen = [TUNE]
+    if args.only in (["tune"], ["prompt-attention"]):  # without all the other tests
+        chosen = {"tune": [TUNE], "prompt-attention": [PROMPT_ATTENTION]}[args.only[0]]
     else:
         wanted = [cell for name in args.only for cell in parts[name]]
         wanted = wanted or [*flux, VLLM, STOCK, PATCH, *patched]
