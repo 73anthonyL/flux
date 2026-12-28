@@ -2,25 +2,30 @@
 
 import re
 import shutil
+import subprocess
+from collections import Counter
 from dataclasses import replace
 
 import pytest
 import torch
 import torch.nn.functional as F
-from emulator import emulate, machine_code, needs_clang
+from emulator import emulate, machine_code, needs_clang, source
 
 from flux.config import QWEN2_5_1_5B
 from flux.paged_attention import gather
 from flux.prompt_attention import (
+    CUDA_ROWS,
     CUDA_WARPS,
     CopyingAttention,
     TensorCoreAttention,
     best_prompt_attention,
     causal_mask,
+    cuda_defines,
 )
 
 BLOCK = 16
 SMALL = replace(QWEN2_5_1_5B, hidden_size=192, num_heads=6, num_kv_heads=2)  # 3 share one, 32 wide
+VARIANTS = {"rows": 32}, {"tile": 64}, {"prefetch": False}, {"rows": 32, "tile": 64}
 nvidia = pytest.mark.skipif(
     not torch.cuda.is_available() or shutil.which("nvcc") is None,
     reason="needs an NVIDIA GPU and nvcc",
@@ -28,8 +33,8 @@ nvidia = pytest.mark.skipif(
 
 
 class Emulated(TensorCoreAttention):
-    def __init__(self, library, config, warps: int) -> None:
-        self.library, self.dim, self.only = library, config.head_dim, warps
+    def __init__(self, library, config, warps: int, rows: int = CUDA_ROWS) -> None:
+        self.library, self.dim, self.only, self.rows = library, config.head_dim, warps, rows
 
     def warps(self, *_) -> int:
         return self.only
@@ -39,8 +44,8 @@ class Emulated(TensorCoreAttention):
 
 
 class Always(TensorCoreAttention):
-    def __init__(self, config, warps: int) -> None:
-        super().__init__(config)
+    def __init__(self, config, warps: int, **variant) -> None:
+        super().__init__(config, **variant)
         self.only = warps
 
     def warps(self, *_) -> int:
@@ -51,9 +56,7 @@ class Always(TensorCoreAttention):
 def libraries(tmp_path_factory):
     out = tmp_path_factory.mktemp("emulator")
     return {
-        c.head_dim: emulate(
-            "prompt_attention", [f"-DDIM={c.head_dim}", "-DGROUPS=4"], out / f"{c.head_dim}.so"
-        )
+        c.head_dim: emulate("prompt_attention", cuda_defines(c.head_dim), out / f"{c.head_dim}.so")
         for c in (SMALL, QWEN2_5_1_5B)
     }
 
@@ -116,6 +119,23 @@ def test_the_emulated_kernel_is_exact(libraries, name, warps):
     check(Emulated(libraries[SMALL.head_dim], SMALL, warps), SMALL, name, "cpu")
 
 
+@pytest.mark.parametrize("variant", VARIANTS, ids=str)
+def test_every_variant_is_exact(variant, tmp_path):
+    defines = cuda_defines(SMALL.head_dim, **variant)
+    library = emulate("prompt_attention", defines, tmp_path / "k.so")
+    kernel = Emulated(library, SMALL, 4, variant.get("rows", CUDA_ROWS))
+    for name in CASES:
+        check(kernel, SMALL, name, "cpu")
+
+
+@nvidia
+@pytest.mark.parametrize("variant", VARIANTS, ids=str)
+def test_every_variant_is_exact_on_a_gpu(variant):
+    for name in CASES:
+        for warps in CUDA_WARPS:
+            check(Always(QWEN2_5_1_5B, warps, **variant), QWEN2_5_1_5B, name, "cuda")
+
+
 @pytest.mark.parametrize("name", ["one more than a warp", "tiles and blocks end elsewhere"])
 def test_the_emulated_kernel_is_exact_in_the_size_of_qwen(libraries, name):
     check(Emulated(libraries[128], QWEN2_5_1_5B, 4), QWEN2_5_1_5B, name, "cpu")
@@ -161,9 +181,11 @@ def test_the_latest_mask_is_not_used_for_another_prompt():
 
 def test_more_warps_share_a_block_if_there_are_enough_blocks():
     kernel = object.__new__(TensorCoreAttention)
-    kernel.target_blocks = 80
-    chosen = {n: kernel.warps(n, kv_heads=2, sharing=6) for n in (1, 16, 112, 256, 512, 2048)}
-    assert chosen == {1: 1, 16: 1, 112: 1, 256: 2, 512: 4, 2048: 8}
+    kernel.target_blocks, kernel.rows = 80, 16
+    chosen = {n: kernel.warps(n, kv_heads=2, sharing=6) for n in (1, 256, 432, 512, 2048)}
+    assert chosen == {1: 2, 256: 2, 432: 4, 512: 4, 2048: 8}
+    kernel.rows = 32
+    assert kernel.warps(512, kv_heads=2, sharing=6) == 2
 
 
 def test_only_gpus_with_tensor_cores_get_the_kernel(monkeypatch):
@@ -196,11 +218,31 @@ def test_what_the_kernel_would_misread_is_refused(libraries):
         kernel(q[..., :16], keys, values, blocks, 0, BLOCK)
 
 
+def stays_in_registers(ptx: str, **variant) -> None:
+    # 16 groups of channels times those of tokens and queries, for scores and values.
+    products = 2 * 16 * (variant.get("tile", 32) // 8) * (variant.get("rows", 16) // 16)
+    assert ptx.count("mma.sync.aligned.m16n8k8") == products * len(CUDA_WARPS)
+    assert not re.search(r"\bst\.local", ptx)
+    assert not re.search(r"\bld\.global(\.nc)?\.[a-z]16\b", ptx)
+    # 16 bytes at a time: keys, and values of two tokens, for blocks of 256, 128 and 64 threads.
+    loads = sum(-(-variant.get("tile", 32) * 16 // n) * 2 for n in (256, 128, 64))
+    loads *= 2 if variant.get("prefetch", True) else 1  # before the first tile and in the loop
+    assert len(re.findall(r"\bld\.global(\.nc)?\.v4\.[a-z]32\b", ptx)) >= loads
+
+
 @needs_clang
-def test_the_kernel_compiles_for_a_t4(tmp_path):
-    ptx = machine_code("prompt_attention", ["-DDIM=128", "-DGROUPS=4"], tmp_path / "k.ptx")
+@pytest.mark.parametrize("variant", ({}, *VARIANTS), ids=str)
+def test_the_kernel_compiles_for_a_t4(variant, tmp_path):
+    ptx = machine_code("prompt_attention", cuda_defines(128, **variant), tmp_path / "k.ptx")
     assert ".target sm_75" in ptx
-    # 16 groups of channels times 4 of tokens, for scores and values, in blocks of 4 sizes.
-    assert ptx.count("mma.sync.aligned.m16n8k8") == 2 * 16 * 4 * 4
-    assert "st.local" not in ptx
-    assert not re.search(r"ld\.global(\.nc)?\.[a-z]16\b", ptx)
+    stays_in_registers(ptx, **variant)
+
+
+@nvidia
+def test_the_compiler_of_nvidia_does_not_spill_either(tmp_path):
+    out, flags = tmp_path / "k.ptx", ["-O3", "-use_fast_math", "-std=c++17", "-arch=sm_75", "--ptx"]
+    command = ["nvcc", *flags, *cuda_defines(128), source("prompt_attention"), "-o", str(out)]
+    subprocess.run(command, check=True)
+    ptx = out.read_text()
+    print(Counter(re.findall(r"\b((?:ld|st)\.(?:global|shared|local)[.\w]*)", ptx)))
+    stays_in_registers(ptx)

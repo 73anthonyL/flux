@@ -11,6 +11,7 @@
 #define LAUNCH_ON(threads, kernel, blocks, ...) (void)&kernel
 inline int cudaGetLastError() { return 0; }
 
+struct alignas(16) uint4 { unsigned x, y, z, w; };
 struct __half { unsigned short bits; };
 __device__ inline float __half2float(__half x) {
   float y;

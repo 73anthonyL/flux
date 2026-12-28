@@ -70,25 +70,41 @@ class CopyingAttention:
         return y[:, :, :tokens].permute(2, 0, 1, 3)
 
 
-CUDA_WARPS = (8, 4, 2, 1)
+CUDA_ROWS, CUDA_TILE, CUDA_PREFETCH = 16, 32, True
+CUDA_WARPS = (8, 4, 2)
 CUDA_TARGET_BLOCKS = 80
 """A T4 has 40 processors, and each can hold several blocks of this kernel at once."""
+
+
+def cuda_defines(
+    head_dim: int, rows: int = CUDA_ROWS, tile: int = CUDA_TILE, prefetch: bool = CUDA_PREFETCH
+) -> list[str]:
+    return [f"-DDIM={head_dim}", f"-DROWS={rows}", f"-DTILE={tile}", f"-DPREFETCH={int(prefetch)}"]
 
 
 class TensorCoreAttention:
     """Reads the history in place and multiplies on the tensor cores, see prompt_attention.cu."""
 
-    def __init__(self, config: ModelConfig, target_blocks: int = CUDA_TARGET_BLOCKS) -> None:
-        self.target_blocks, self.dim = target_blocks, config.head_dim
-        self.library = build("prompt_attention", [f"-DDIM={config.head_dim}", "-DGROUPS=4"])
+    def __init__(
+        self,
+        config: ModelConfig,
+        rows: int = CUDA_ROWS,
+        tile: int = CUDA_TILE,
+        prefetch: bool = CUDA_PREFETCH,
+        target_blocks: int = CUDA_TARGET_BLOCKS,
+    ) -> None:
+        self.dim, self.rows, self.target_blocks = config.head_dim, rows, target_blocks
+        defines = cuda_defines(config.head_dim, rows, tile, prefetch)
+        self.library = build("prompt_attention", defines)
 
     def stream(self) -> int | None:
         return torch.cuda.current_stream().cuda_stream
 
     def warps(self, tokens: int, kv_heads: int, sharing: int) -> int:
         """How many share a copy of the history. More of them copy less, but make fewer blocks."""
-        every = -(-tokens // 16) * sharing * kv_heads
-        return next((n for n in CUDA_WARPS if every >= n * self.target_blocks), 1)
+        every = -(-tokens // self.rows) * sharing * kv_heads
+        enough = (n for n in CUDA_WARPS if every >= n * self.target_blocks)
+        return next(enough, CUDA_WARPS[-1])
 
     def __call__(
         self, q: Tensor, keys: Tensor, values: Tensor, blocks: Tensor, start: int, block_size: int

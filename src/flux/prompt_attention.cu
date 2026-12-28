@@ -11,19 +11,23 @@
 // - The result lies in the lanes just like the left input. Scores become weights and go into the next
 //   product without leaving their registers.
 // - The right input is a word of two numbers per lane. A block first copies a tile of the history from
-//   its scattered pages into shared memory, so that the 32 words of each small matrix follow each
-//   other. That avoids conflicts between lanes, and all warps of the block share it.
+//   its scattered pages into shared memory, for all of its warps, so that the 32 words of each small
+//   matrix follow each other.
 //
-// Each warp has 16 queries of one head. The softmax is computed online, as in paged_attention.metal.
+// Shared memory has 32 banks, and lanes that want different words of the same bank take turns. So the
+// lanes that copy at the same time write next to each other as well. And every thread starts all of
+// its loads before it waits for the first. Without these two, a tile took more than twice as long.
 //
-// Compiled with -DDIM -DGROUPS (which has no effect here).
+// Each warp has ROWS queries of one head. The softmax is computed online, as in paged_attention.metal.
+//
+// Compiled with -DDIM -DROWS -DTILE -DPREFETCH.
 
+#define GROUPS 4  // for kernels.cuh, but the blocks here have WARPS warps
 #include "kernels.cuh"
 
-constexpr int TILE = 32;         // tokens of history at a time
-constexpr int PARTS = TILE / 8;  // small matrices along the tokens
-constexpr int SLICES = DIM / 8;  // and along the channels
-constexpr int ROWS = 16;         // queries per warp
+constexpr int PARTS = TILE / 8;   // small matrices along the tokens of a tile
+constexpr int SLICES = DIM / 8;   // and along the channels
+constexpr int STACKS = ROWS / 16;  // and along the queries
 
 __device__ __forceinline__ float quad_max(float x) {
   x = fmaxf(x, __shfl_xor_sync(ALL, x, 1));
@@ -33,6 +37,15 @@ __device__ __forceinline__ float quad_max(float x) {
 __device__ __forceinline__ float quad_sum(float x) {
   x += __shfl_xor_sync(ALL, x, 1);
   return x + __shfl_xor_sync(ALL, x, 2);
+}
+
+// Two tokens have two channels in each word. These have the two tokens of one channel.
+__device__ __forceinline__ unsigned firsts(unsigned a, unsigned b) { return a & 0xffff | b << 16; }
+__device__ __forceinline__ unsigned seconds(unsigned a, unsigned b) { return a >> 16 | b & ~0xffff; }
+
+// Compilers may put a structure that is copied as a whole into memory, but not single words.
+__device__ __forceinline__ void copy(unsigned (&to)[4], const uint4* from) {
+  to[0] = from->x, to[1] = from->y, to[2] = from->z, to[3] = from->w;
 }
 
 __device__ __forceinline__ int smaller(int a, int b) { return a < b ? a : b; }
@@ -46,9 +59,11 @@ __global__ void attend(
     __half* __restrict__ out,           // [tokens, kv_heads, queries, DIM]
     int start,                          // position of the first token
     int tokens, int kv_heads, int queries, int block_size) {
-  __shared__ Halves<8> some_keys[SLICES][PARTS][8];      // 4 lanes each
-  __shared__ Halves<2> some_values[SLICES][PARTS][32];   // 1 lane each
+  __shared__ uint4 some_keys[SLICES][PARTS][8];       // [token], for 4 lanes each
+  __shared__ uint4 some_values[SLICES][PARTS][4][2];  // [pair of tokens][half of the channels]
   constexpr int THREADS_PER_BLOCK = WARPS * 32;
+  constexpr int KEY_LOADS = (TILE * SLICES + THREADS_PER_BLOCK - 1) / THREADS_PER_BLOCK;
+  constexpr int VALUE_LOADS = (TILE / 2 * SLICES + THREADS_PER_BLOCK - 1) / THREADS_PER_BLOCK;
   const int lane = threadIdx.x % 32;
   const int quad = lane / 4;       // a row of the left input, or a column of the right one
   const int column = lane % 4 * 2;
@@ -63,12 +78,12 @@ __global__ void attend(
   const int last_group = smaller(first_warp + WARPS - 1, warps - 1) / queries;
   const int context = start + smaller(tokens, (last_group + 1) * ROWS);
 
-  int row[2];  // a lane has parts of two queries
-  long long place[2];
-  Halves<2> query[SLICES][2];
-  float peak[2], total[2], sum[SLICES][4];
+  int row[2 * STACKS];  // a lane has parts of two queries of 16
+  long long place[2 * STACKS];
+  Halves<2> query[SLICES][2 * STACKS];
+  float peak[2 * STACKS], total[2 * STACKS], sum[SLICES][STACKS][4];
   #pragma unroll
-  for (int r = 0; r < 2; r++) {
+  for (int r = 0; r < 2 * STACKS; r++) {
     // Rows past the end repeat the last token.
     row[r] = smaller(warp / queries * ROWS + quad + 8 * r, tokens - 1);
     place[r] = (((long long)row[r] * kv_heads + head) * queries + warp % queries) * DIM + column;
@@ -77,57 +92,84 @@ __global__ void attend(
     #pragma unroll
     for (int s = 0; s < SLICES; s++) {
       query[s][r] = *(const Halves<2>*)(q + place[r] + s * 8);
-      sum[s][2 * r] = sum[s][2 * r + 1] = 0;
+      sum[s][r / 2][r % 2 * 2] = sum[s][r / 2][r % 2 * 2 + 1] = 0;
     }
   }
 
   const float scale = 1.0f / sqrtf((float)DIM);
-  for (int first = 0; first < context; first += TILE) {
-    for (int i = threadIdx.x; i < TILE * SLICES; i += THREADS_PER_BLOCK) {
-      const int token = i / SLICES;
-      const int slice = i % SLICES;
-      const int at = smaller(first + token, context - 1);
-      const long long slot = (long long)table[at / block_size] * block_size + at % block_size;
-      const __half* from = keys + (slot * kv_heads + head) * DIM + slice * 8;
-      some_keys[slice][token / 8][token % 8] = *(const Halves<8>*)from;
+  unsigned key[KEY_LOADS][4], value[VALUE_LOADS][2][4];
+  const auto place_of = [&](int token) {  // tokens past the end repeat the last one
+    const int at = smaller(token, context - 1);
+    const long long slot = (long long)table[at / block_size] * block_size + at % block_size;
+    return (slot * kv_heads + head) * DIM;
+  };
+  const auto fetch = [&](int first) {
+    #pragma unroll
+    for (int n = 0; n < KEY_LOADS; n++) {
+      const int i = n * THREADS_PER_BLOCK + threadIdx.x;
+      const int slice = i / TILE % SLICES;
+      copy(key[n], (const uint4*)(keys + place_of(first + i % TILE) + slice * 8));
     }
-    for (int i = threadIdx.x; i < TILE / 2 * SLICES; i += THREADS_PER_BLOCK) {
-      const int token = i / SLICES * 2;
-      const int slice = i % SLICES;
-      Halves<8> two[2];
+    #pragma unroll
+    for (int n = 0; n < VALUE_LOADS; n++) {
+      const int i = n * THREADS_PER_BLOCK + threadIdx.x;
+      const int slice = i / (TILE / 2) % SLICES;
       #pragma unroll
       for (int t = 0; t < 2; t++) {
-        const int at = smaller(first + token + t, context - 1);
-        const long long slot = (long long)table[at / block_size] * block_size + at % block_size;
-        two[t] = *(const Halves<8>*)(values + (slot * kv_heads + head) * DIM + slice * 8);
-      }
-      #pragma unroll
-      for (int c = 0; c < 8; c++) {
-        Halves<2> word;
-        word.at[0] = two[0].at[c];
-        word.at[1] = two[1].at[c];
-        some_values[slice][token / 8][c * 4 + token % 8 / 2] = word;
+        const int token = first + i % (TILE / 2) * 2 + t;
+        copy(value[n][t], (const uint4*)(values + place_of(token) + slice * 8));
       }
     }
+  };
+
+  fetch(0);
+  for (int first = 0; first < context; first += TILE) {
+    __syncthreads();  // until nobody needs the tile before
+    #pragma unroll
+    for (int n = 0; n < KEY_LOADS; n++) {
+      const int i = n * THREADS_PER_BLOCK + threadIdx.x;
+      const int token = i % TILE;
+      const unsigned(&k)[4] = key[n];
+      if (i < TILE * SLICES) some_keys[i / TILE][token / 8][token % 8] = {k[0], k[1], k[2], k[3]};
+    }
+    #pragma unroll
+    for (int n = 0; n < VALUE_LOADS; n++) {
+      const int i = n * THREADS_PER_BLOCK + threadIdx.x;
+      const int pair = i % (TILE / 2);
+      if (i < TILE / 2 * SLICES) {
+        uint4* const pairs = some_values[i / (TILE / 2)][pair / 4][pair % 4];
+        #pragma unroll
+        for (int h = 0; h < 2; h++) {
+          const unsigned a = value[n][0][2 * h], b = value[n][1][2 * h];
+          const unsigned c = value[n][0][2 * h + 1], d = value[n][1][2 * h + 1];
+          pairs[h] = {firsts(a, b), seconds(a, b), firsts(c, d), seconds(c, d)};
+        }
+      }
+    }
+    if (PREFETCH) fetch(first + TILE);
     __syncthreads();
 
-    float score[PARTS][4];
+    float score[PARTS][STACKS][4];
     #pragma unroll
     for (int p = 0; p < PARTS; p++) {
       #pragma unroll
-      for (int i = 0; i < 4; i++) score[p][i] = 0;
+      for (int i = 0; i < 4 * STACKS; i++) score[p][i / 4][i % 4] = 0;
     }
     #pragma unroll
     for (int s = 0; s < SLICES; s++) {
       #pragma unroll
       for (int p = 0; p < PARTS; p++) {
-        multiply_add(score[p], query[s][0], query[s][1], ((const Halves<2>*)some_keys[s][p])[lane]);
+        const Halves<2> right = ((const Halves<2>*)some_keys[s][p])[lane];
+        #pragma unroll
+        for (int k = 0; k < STACKS; k++) {
+          multiply_add(score[p][k], query[s][2 * k], query[s][2 * k + 1], right);
+        }
       }
     }
 
-    Halves<2> weight[PARTS][2];
+    Halves<2> weight[PARTS][2 * STACKS];
     #pragma unroll
-    for (int r = 0; r < 2; r++) {
+    for (int r = 0; r < 2 * STACKS; r++) {
       float highest = -INFINITY;
       #pragma unroll
       for (int p = 0; p < PARTS; p++) {
@@ -135,7 +177,7 @@ __global__ void attend(
         for (int i = 0; i < 2; i++) {
           // Nobody sees the tokens after its own.
           const bool visible = first + p * 8 + column + i <= start + row[r];
-          float& x = score[p][2 * r + i];
+          float& x = score[p][r / 2][r % 2 * 2 + i];
           x = visible ? x * scale : -INFINITY;
           highest = fmaxf(highest, x);
         }
@@ -147,7 +189,8 @@ __global__ void attend(
       for (int p = 0; p < PARTS; p++) {
         #pragma unroll
         for (int i = 0; i < 2; i++) {
-          weight[p][r].at[i] = __float2half(expf(score[p][2 * r + i] - new_peak));
+          const float x = score[p][r / 2][r % 2 * 2 + i];
+          weight[p][r].at[i] = __float2half(expf(x - new_peak));
           added += __half2float(weight[p][r].at[i]);
         }
       }
@@ -155,8 +198,8 @@ __global__ void attend(
       if (new_peak != peak[r]) {
         #pragma unroll
         for (int s = 0; s < SLICES; s++) {
-          sum[s][2 * r] *= keep;
-          sum[s][2 * r + 1] *= keep;
+          sum[s][r / 2][r % 2 * 2] *= keep;
+          sum[s][r / 2][r % 2 * 2 + 1] *= keep;
         }
       }
       peak[r] = new_peak;
@@ -165,19 +208,23 @@ __global__ void attend(
     for (int s = 0; s < SLICES; s++) {
       #pragma unroll
       for (int p = 0; p < PARTS; p++) {
-        multiply_add(sum[s], weight[p][0], weight[p][1], some_values[s][p][lane]);
+        const Halves<2> right = ((const Halves<2>*)some_values[s][p][lane % 4])[quad];
+        #pragma unroll
+        for (int k = 0; k < STACKS; k++) {
+          multiply_add(sum[s][k], weight[p][2 * k], weight[p][2 * k + 1], right);
+        }
       }
     }
-    __syncthreads();  // before the next tile overwrites this one
+    if (!PREFETCH) fetch(first + TILE);
   }
 
   #pragma unroll
-  for (int r = 0; r < 2; r++) {
+  for (int r = 0; r < 2 * STACKS; r++) {
     #pragma unroll
     for (int s = 0; s < SLICES; s++) {
       Halves<2> result;
-      result.at[0] = __float2half(sum[s][2 * r] / total[r]);
-      result.at[1] = __float2half(sum[s][2 * r + 1] / total[r]);
+      result.at[0] = __float2half(sum[s][r / 2][r % 2 * 2] / total[r]);
+      result.at[1] = __float2half(sum[s][r / 2][r % 2 * 2 + 1] / total[r]);
       *(Halves<2>*)(out + place[r] + s * 8) = result;
     }
   }
@@ -195,7 +242,6 @@ extern "C" int launch_attend(const void* q, const void* keys, const void* values
   if (warps == 8) ATTEND(8);
   if (warps == 4) ATTEND(4);
   if (warps == 2) ATTEND(2);
-  if (warps == 1) ATTEND(1);
   return cudaGetLastError();
 }
 #endif

@@ -21,6 +21,7 @@
 #define __shared__ static  // one block runs at a time, so its threads share statics
 #define __restrict__ __restrict
 
+struct alignas(16) uint4 { unsigned x, y, z, w; };
 using __half = _Float16;
 static float __half2float(__half x) { return x; }
 static __half __float2half(float x) { return (__half)x; }

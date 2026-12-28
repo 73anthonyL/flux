@@ -143,8 +143,9 @@ FUSED = """sh("python -m pytest -q -rs tests/test_passes.py tests/test_graphs.py
 sh(f"python bench/passes.py --model {MODEL} --out results/t4_passes.json", check=False)"""
 
 PROMPT_ATTENTION = """sh("pip install -q pytest transformers==5.20.0")
-sh("python -m pytest -q -rs tests/test_prompt_attention.py tests/test_passes.py", check=False)
-sh(f"python bench/prompt_attention.py --model {MODEL} --out results/t4_prompt_attention.json")"""
+sh("python -m pytest -q -rsP tests/test_prompt_attention.py", check=False)
+sh(f"python bench/prompt_attention.py --tune --model {MODEL}"
+   " --out results/t4_prompt_attention.json")"""
 
 TRACE = """def trace(name, turn, python, engine):
     sh(f"set -o pipefail; {python} bench/trace_steps.py {engine} --model {MODEL} "

@@ -3,7 +3,8 @@
     python bench/prompt_attention.py --model DIR --out results/t4_prompt_attention.json
 
 First one layer, for prompts of several lengths, with the error of both against float32. Then whole
-steps with both. The versions take turns, so that a change of the clock hits all of them.
+steps with both. The versions take turns, so that a change of the clock hits all of them. With
+--tune, every variant of the kernel takes part as well.
 """
 
 from __future__ import annotations
@@ -31,8 +32,8 @@ TABLES = 8  # different histories in turn, or all of it would stay in the cache 
 
 
 class Fixed(TensorCoreAttention):
-    def __init__(self, config: ModelConfig, warps: int) -> None:
-        super().__init__(config)
+    def __init__(self, config: ModelConfig, warps: int, **variant) -> None:
+        super().__init__(config, **variant)
         self.only = warps
 
     def warps(self, *_) -> int:
@@ -47,10 +48,20 @@ def exact(q, keys, values, blocks, start: int) -> torch.Tensor:
     return (scores.softmax(-1) @ v).permute(2, 0, 1, 3)
 
 
-def alone(config: ModelConfig, rounds: int) -> list[dict]:
+def variants(config: ModelConfig) -> dict[str, Fixed]:
+    every = itertools.product((16, 32), (32, 64), (True, False), CUDA_WARPS)
+    return {
+        f"{rows} rows, tile {tile}, {'early' if early else 'late'}, {n} warps": Fixed(
+            config, n, rows=rows, tile=tile, prefetch=early
+        )
+        for rows, tile, early, n in every
+    }
+
+
+def alone(config: ModelConfig, rounds: int, tune: bool) -> list[dict]:
     copying, kernel = CopyingAttention(), TensorCoreAttention(config)
     versions = {"copying": copying, "kernel": kernel}
-    versions |= {f"{n} warps": Fixed(config, n) for n in CUDA_WARPS}
+    versions |= variants(config) if tune else {f"{n} warps": Fixed(config, n) for n in CUDA_WARPS}
     longest, heads = max(BEHIND) + max(TOKENS), config.num_kv_heads
     num_blocks = TABLES * -(-longest // BLOCK)
     keys, values = (
@@ -76,9 +87,10 @@ def alone(config: ModelConfig, rounds: int) -> list[dict]:
         us = dict(zip(versions, times, strict=True))
         chosen = kernel.warps(tokens, heads, config.queries_per_kv_head)
         rows.append({"tokens": tokens, "behind": start, "us": us, "error": errors, "warps": chosen})
+        best = sorted(us, key=us.get)[:3] if tune else us
         print(
-            f"{tokens:4} behind {start:4}  "
-            + "  ".join(f"{n} {t:.0f}" for n, t in us.items())
+            f"{tokens:4} behind {start:4}  copying {us['copying']:.0f}  kernel {us['kernel']:.0f}  "
+            + "  ".join(f"{n} {us[n]:.0f}" for n in best)
             + f"  ({chosen})  errors {errors['copying']:.1e} {errors['kernel']:.1e}",
             flush=True,
         )
@@ -98,11 +110,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--model", default="random-small")
     parser.add_argument("--rounds", type=int, default=9)
+    parser.add_argument("--tune", action="store_true")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     torch.manual_seed(0)
     model = load(args.model, "cuda", torch.float16)
-    result = {"alone": alone(model.config, args.rounds), "product_flops": rate(model.config)}
+    result = {
+        "alone": alone(model.config, args.rounds, args.tune),
+        "product_flops": rate(model.config),
+    }
     print(f"a matrix product: {result['product_flops'] / 1e12:.1f} TFLOP/s")
     before = variant(model, passes=Separate(), prompt_attention=CopyingAttention())
     versions = {
