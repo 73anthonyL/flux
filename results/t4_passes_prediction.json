@@ -1,0 +1,38 @@
+{
+ "predicted": true,
+ "note": "Steps of Qwen2.5-1.5B on a T4 with the kernels of passes.cu, before they ever ran on a GPU. From the parts of a step in t4_run6/prompt_parts.json. In a full step, silu, the product with it, the rotation and the stores took 9.8 ms. The fused activation still has to move 771 MB, about 3.3 ms at the 230 GB/s that a T4 reached, and the fused rotation 117 MB, 0.5 ms. In a step that only writes they took 0.7 ms, and 56 launches of about 4 us are left of them. It also has 168 launches less, at about 1.5 us between two. The bits of the results should be the same. For the comparison with vLLM (bench/trace_steps.py): matrix products and attention should take about the same time in both engines, within 5%, and most of the difference should lie between them.",
+ "rows": [
+  {
+   "decodes": 1,
+   "history": 256,
+   "tokens": 0,
+   "context": 0,
+   "separate_ms": 16.9,
+   "fused_ms": 16.1
+  },
+  {
+   "decodes": 8,
+   "history": 1024,
+   "tokens": 0,
+   "context": 0,
+   "separate_ms": 20.9,
+   "fused_ms": 20.1
+  },
+  {
+   "decodes": 8,
+   "history": 1024,
+   "tokens": 504,
+   "context": 1024,
+   "separate_ms": 86.0,
+   "fused_ms": 79.5
+  },
+  {
+   "decodes": 64,
+   "history": 1024,
+   "tokens": 448,
+   "context": 1024,
+   "separate_ms": 84.0,
+   "fused_ms": 77.5
+  }
+ ]
+}

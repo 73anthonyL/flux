@@ -25,7 +25,8 @@ from flux.engine import Engine
 from flux.executor import TorchExecutor
 from flux.invariant import MOST, least_rows
 from flux.kv_cache import KVCache
-from flux.model import Model, rope, rotate
+from flux.model import Model, rope
+from flux.passes import rotate
 from flux.scheduler import Request, SchedulerConfig
 
 BLOCK = 16

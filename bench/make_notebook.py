@@ -134,6 +134,25 @@ for turn in (1, 2):
                f"--out results/t4_{engine}_turn{turn}_{workload}.json 2>&1 | tail -20", check=False)
 os.killpg(watch.pid, 15)"""
 
+# What vLLM does faster: the same steps in both engines, flux also without its fused kernels.
+WATCH = """watch = subprocess.Popen("nvidia-smi -i 0 --query-gpu=timestamp,clocks.sm,"
+    "power.draw,temperature.gpu,clocks_throttle_reasons.active --format=csv -l 2 "
+    "> results/t4_clocks.csv", shell=True, executable="/bin/bash", start_new_session=True)"""
+
+FUSED = """sh("python -m pytest -q -rs tests/test_passes.py tests/test_graphs.py", check=False)
+sh(f"python bench/passes.py --model {MODEL} --out results/t4_passes.json", check=False)"""
+
+TRACE = """def trace(name, turn, python, engine):
+    sh(f"set -o pipefail; {python} bench/trace_steps.py {engine} --model {MODEL} "
+       f"--out results/t4_trace_{name}_turn{turn}.json 2>&1 | tail -30", check=False)
+for turn in (1, 2):
+    trace("flux_separate", turn, "python", "flux --separate")
+    trace("vllm", turn, VPY, "vllm")
+    trace("flux", turn, "python", "flux")
+trace("flux_graphs", 1, "python", "flux --graphs")
+trace("vllm_no_graphs", 1, VPY, "vllm --no-graphs")
+os.killpg(watch.pid, 15)"""
+
 HUGGING_FACE = """sh(f"python bench/compare_hf.py --model {MODEL} --requests 64 --new-tokens 128 "
    f"--kv-tokens 65536 --out results/t4_vs_hf.json", check=False)"""
 
@@ -358,6 +377,7 @@ def main() -> None:
             "adapters",
             "at-once",
             "same-machine",
+            "fused",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -411,6 +431,7 @@ def main() -> None:
         "adapters": [ADAPTERS],
         "at-once": [AT_ONCE],
         "same-machine": [VLLM, PATCH, SAME_MACHINE],
+        "fused": [WATCH, FUSED, VLLM, PATCH, TRACE],
     }
     if args.only == ["tune"]:
         chosen = [TUNE]

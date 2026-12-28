@@ -21,6 +21,7 @@ from .adapters import InUse
 from .config import ModelConfig
 from .invariant import Invariant
 from .paged_attention import DecodeAttention, gather
+from .passes import Passes, best_passes
 from .quantized import FourBit, best_product, quantize
 
 
@@ -72,10 +73,6 @@ class KVPool:
         self.k = list(self.all[: config.num_layers])
         self.v = list(self.all[config.num_layers :])
 
-    def write(self, layer: int, slots: Tensor, k: Tensor, v: Tensor) -> None:
-        self.k[layer].index_copy_(0, slots, k)
-        self.v[layer].index_copy_(0, slots, v)
-
 
 def rope_speeds(config: ModelConfig, device: torch.device) -> Tensor:
     """By which angle each pair of a head is rotated per position."""
@@ -98,15 +95,6 @@ def rope(speeds: Tensor, positions: Tensor, dtype: torch.dtype) -> tuple[Tensor,
         torch.cat((cos, cos), dim=-1)[:, None, :].to(dtype),
         torch.cat((-sin, sin), dim=-1)[:, None, :].to(dtype),
     )
-
-
-def rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
-    """Rotate the pairs (a, b) = (x[i], x[i + d/2]) by a position-dependent angle.
-
-    That is (a cos - b sin, b cos + a sin). Rolling by d/2 turns (a, b) into (b, a), and the minus
-    sign is already in `sin`, so three operations are enough.
-    """
-    return torch.addcmul(x * cos, x.roll(x.shape[-1] // 2, dims=-1), sin)
 
 
 def divided(name: str) -> int | None:
@@ -138,6 +126,7 @@ class Model:
         self.qk_scale = [self.query_key_scale(p) if config.qk_norm else None for p in attention]
         self.rope_speeds = rope_speeds(config, self.device)
         self.gate_up = [self.stack(p, ("gate_proj", "up_proj"), ".weight") for p in mlp]
+        self.passes: Passes = best_passes(config, self.device, self.dtype)
         if any(isinstance(w, FourBit) for w in weights.values()):
             self.four_bit_product = best_product(self.device)
 
@@ -275,8 +264,8 @@ class Model:
         h = self.norm(x, p + "input_layernorm.weight")
         x = x + self.attention(i, h, cos, sin, batch, pool, decode_attention)
         h = self.norm(x, p + "post_attention_layernorm.weight")
-        gate, up = self.adapted("gate_up", i, h, batch, self.gate_up[i]).chunk(2, dim=-1)
-        h, down = F.silu(gate) * up, self.w[p + "mlp.down_proj.weight"]
+        h = self.passes.gated(self.adapted("gate_up", i, h, batch, self.gate_up[i]))
+        down = self.w[p + "mlp.down_proj.weight"]
         return x + self.add_up(self.adapted("down", i, h, batch, down))
 
     def attention(
@@ -296,14 +285,13 @@ class Model:
         qk = heads[:, : -c.num_kv_heads]
         if c.qk_norm:
             qk = F.rms_norm(qk, (c.head_dim,), None, c.rms_norm_eps) * self.qk_scale[layer]
-        rotated = rotate(qk, cos, sin)
-        q, k = rotated.split([c.num_heads, c.num_kv_heads], dim=1)
+        keys, values = pool.k[layer], pool.v[layer]
         # Write first, then read, so every token sees itself and the rest of its chunk.
-        pool.write(layer, batch.slots, k, heads[:, -c.num_kv_heads :])
+        v = heads[:, -c.num_kv_heads :]
+        q = self.passes.rotate_and_store(qk, v, cos, sin, batch.slots, keys, values)
 
         # Several query heads share one KV head.
         q = q.view(n, c.num_kv_heads, c.queries_per_kv_head, c.head_dim)
-        keys, values = pool.k[layer], pool.v[layer]
         out = []
         if batch.decodes is not None:
             y = decode_attention(

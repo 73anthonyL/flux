@@ -15,9 +15,9 @@ from torch import Tensor
 HERE = Path(__file__).parent
 
 
-def build(name: str, defines: list[str]) -> ctypes.CDLL:
+def build(name: str, defines: list[str], fast_math: bool = True) -> ctypes.CDLL:
     major, minor = torch.cuda.get_device_capability()
-    flags = ["-O3", "-use_fast_math", "-shared", "-Xcompiler", "-fPIC", "-std=c++17"]
+    flags = ["-O3", *["-use_fast_math"] * fast_math, "-shared", "-Xcompiler", "-fPIC", "-std=c++17"]
     flags += [f"-arch=sm_{major}{minor}", *defines]
     source = HERE / f"{name}.cu"
     content = source.read_bytes() + (HERE / "kernels.cuh").read_bytes() + " ".join(flags).encode()
