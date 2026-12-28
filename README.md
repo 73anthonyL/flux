@@ -12,7 +12,7 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | [Attention kernel](docs/attention.md) | 3.4 to 5.7 times faster than copying the blocks first |
 | [Prefix cache](#results-on-a-tesla-t4) | First token after 0.10 s, not 2.1 s, when chats share 1,024 tokens |
 | [Guessing ahead](docs/guessing.md) | Code edits 3.8 times faster for one user, 1.7 times for eight |
-| [JSON schemas](docs/schemas.md) | 200 of 200 answers valid, against 154 without the rules; 82% of 2,855 real schemas supported |
+| [JSON schemas](docs/schemas.md) | 200 of 200 answers valid, against 156 without the rules; 82% of 2,855 real schemas supported |
 | [Weights in 4 bits](docs/four_bits.md) | A token every 7.5 ms for one user, not 16.9, from a third of the memory. Slower from 10 users on, and 3.2% worse in perplexity |
 | [Many versions of one model](docs/adapters.md) | 16 requests for 16 LoRA versions in one batch, 10 to 12 times faster than one version after the other |
 | [The same answer in any batch](docs/batch_invariance.md) | 24 of 24 sampled answers the same bit for bit, against 6 to 8 without, for steps that take 2.3 to 3.3 times as long |
@@ -56,7 +56,8 @@ same engine with one thing changed:
 | Static batching | 32 ms | 45 ms | 6.4 s |
 
 - **Offline, against Hugging Face's continuous batching:** 1146 against 362 tokens/s for 64
-  prompts of random tokens, with 61 of 64 outputs identical. In the other 3 the engines split
+  prompts of random tokens, with 61 of 64 outputs identical. A [later run](results/t4_run9/vs_hf.json)
+  gave 1184 against 370, and 64 of 64. In the 3 of the first run the engines split
   where the two likeliest tokens were at most 0.011 apart in float32, which float16 rounding can
   turn around. For scale, the median gap in the one that agreed for 41 tokens first was 0.71.
 
@@ -97,7 +98,7 @@ Where flux loses the time:
 Raw numbers: [first run](results/t4_run1), [tuning](results/t4_tuning),
 [second run](results/t4_run2), [joined weights and guessing](results/t4_forward),
 [overlapping and prompt attention](results/t4_prompt),
-[both engines on one T4](results/t4_run8).
+[both engines on one T4](results/t4_run8), [answers after the mask bug](results/t4_run9).
 
 ## How it works, and what came out
 
@@ -121,6 +122,10 @@ chat.
 out wrong tokens on the GPU. It supports 82% of 2,855 real schemas and refuses the others by name.
 Where the schema leaves no choice, the text is guessed, so valid answers also come sooner. Tool
 calls use the same rules.
+
+**[A bug that only an NVIDIA GPU shows](docs/mask_bug.md).** 3% of the answers began with nonsense. It
+came from PyTorch's attention kernel, which shows the last token of a prompt the wrong row of the mask if
+33, 65, 97... tokens are read at once. The page tells how it was found, and what it had spoiled.
 
 **[Weights in 4 bits](docs/four_bits.md).** GPTQ rounds the weights, and kernels multiply with the
 packed numbers. On an M1 that is 1.8 times faster for one user and slower from 8 users on. On a T4 it

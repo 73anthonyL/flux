@@ -1,0 +1,35 @@
+{
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ },
+ "settings": {
+  "model": "/kaggle/input/models/qwen-lm/qwen2.5/transformers/1.5b-instruct/1",
+  "device": "cuda",
+  "requests": "64",
+  "new_tokens": "128",
+  "step_tokens": "512",
+  "kv_tokens": "65536",
+  "rounds": "3",
+  "out": "results/t4_vs_hf.json"
+ },
+ "seconds": {
+  "flux": [
+   6.806673772000067,
+   6.920564592000119,
+   6.92761835500005
+  ],
+  "hugging face": [
+   22.046767492999606,
+   22.164893684999697,
+   22.29503345100011
+  ]
+ },
+ "output_tokens": 8192,
+ "identical_outputs": 64,
+ "splits": []
+}

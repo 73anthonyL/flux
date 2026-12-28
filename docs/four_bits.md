@@ -79,18 +79,17 @@ all 299,008:
 On multiple-choice tests GPTQ costs up to two points: 63.6 instead of 65.5% on ARC-Easy, 29.8
 instead of 30.7% on ARC-Challenge, 40.2 instead of 40.6% on HellaSwag ([accuracy](accuracy.md)).
 
-**Tool calls suffer more than that suggests.** The rounded 1.5B model did the tasks of the Berkeley
+**Tool calls suffer a little more.** The rounded 1.5B model did the tasks of the Berkeley
 Function Calling Leaderboard with the [rules for its calls](schemas.md) switched on
-([float16](../results/t4_run5/calls_float16.json), [4 bits](../results/t4_run5/calls_gptq.json)):
+([float16](../results/t4_run9/calls_float16.json), [4 bits](../results/t4_run9/calls_gptq.json)):
 
 | Tasks done right | float16 | 4 bits, GPTQ |
 |---|---|---|
-| 2,311 that need a call | 71.1% | 67.2% |
-| 1,124 that need none | 60.4% | 75.2% |
+| 2,311 that need a call | 74.1% | 71.0% |
+| 1,124 that need none | 59.9% | 74.3% |
 
 It calls less often. That is wrong in the first row and right in the second, so the sum of both,
-67.6 against 69.8%, says little. In both models about 3% of the tasks suffer from
-[a flaw in PyTorch](schemas.md) that flux works around since, so this will be repeated.
+69.5 against 72.1%, says little.
 
 **A 7B model fits on one T4 this way**, in 4.76 GB. In float16 its weights alone take 15 GB, all that
 the card has. Qwen2.5-7B-Instruct in 4 bits, next to the 1.5B model in float16:
@@ -99,8 +98,8 @@ the card has. Qwen2.5-7B-Instruct in 4 bits, next to the 1.5B model in float16:
 |---|---|---|
 | Weights | 3.09 GB | 4.76 GB |
 | Perplexity on the same text | 9.65 | 7.59 |
-| Tool calls, 2,311 tasks that need one | 71.1% | 80.2% |
-| Tool calls, 1,124 tasks that need none | 60.4% | 69.8% |
+| Tool calls, 2,311 tasks that need one | 74.1% | 80.2% |
+| Tool calls, 1,124 tasks that need none | 59.9% | 69.8% |
 | Decode step, 1 request | 16.9 ms | 28.9 ms |
 | Decode step, 8 requests | 17.7 ms | 72.7 ms |
 
@@ -109,7 +108,8 @@ So the larger model is better at everything and slower at everything
 [tool calls](../results/t4_run7/calls_7b.json)). What rounding costs the 7B model is not known, as it
 cannot run here without. These steps are without `--graphs`, which should save
 [no more than 0.5 ms](../results/t4_fourbit_7b_recorded_prediction.json) here, and the tool calls
-have the flaw named above. Both will be measured again.
+are from before the way around [a bug in PyTorch](mask_bug.md), which cost the 1.5B model 3 points in the
+first row. Both will be measured again.
 
 The first attempt to round it filled the T4 after seven layers. A test then showed that every layer
 stayed in memory until Python's garbage collector came by. Without that, it went through.

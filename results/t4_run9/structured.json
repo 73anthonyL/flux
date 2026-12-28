@@ -1,0 +1,134 @@
+{
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ },
+ "schemas": {
+  "Github_medium": 47,
+  "Glaiveai2K": 47,
+  "Kubernetes": 18,
+  "Github_trivial": 12,
+  "Snowplow": 14,
+  "Github_easy": 54,
+  "WashingtonPost": 3,
+  "Github_hard": 4,
+  "JsonSchemaStore": 1
+ },
+ "new_tokens": 512,
+ "rows": [
+  {
+   "mode": "free",
+   "concurrency": 8,
+   "requests": 200,
+   "tokens_per_s": [
+    361.5676332625809,
+    338.8353293454566
+   ],
+   "output_tokens": 22288,
+   "reached_the_limit": 5,
+   "right_guesses": 0.0,
+   "accepted_tokens": 0,
+   "same_as_enforced": 0,
+   "verdicts": {
+    "valid": 114,
+    "valid, in a code fence": 42,
+    "breaks the schema": 29,
+    "breaks the schema, in a code fence": 10,
+    "cut off": 5
+   }
+  },
+  {
+   "mode": "enforced",
+   "concurrency": 8,
+   "requests": 200,
+   "tokens_per_s": [
+    296.01356117824133,
+    292.308543750015
+   ],
+   "output_tokens": 18687,
+   "reached_the_limit": 3,
+   "right_guesses": 0.0,
+   "accepted_tokens": 0,
+   "same_as_enforced": 200,
+   "verdicts": {
+    "valid": 200
+   }
+  },
+  {
+   "mode": "guessing",
+   "concurrency": 8,
+   "requests": 200,
+   "tokens_per_s": [
+    452.942242544211,
+    443.74882357041446
+   ],
+   "output_tokens": 18258,
+   "reached_the_limit": 3,
+   "right_guesses": 0.8207446808510638,
+   "accepted_tokens": 9258,
+   "same_as_enforced": 192,
+   "verdicts": {
+    "valid": 200
+   }
+  },
+  {
+   "mode": "free",
+   "concurrency": 1,
+   "requests": 24,
+   "tokens_per_s": [
+    55.95296466310566,
+    55.51938438958764
+   ],
+   "output_tokens": 3084,
+   "reached_the_limit": 1,
+   "right_guesses": 0.0,
+   "accepted_tokens": 0,
+   "same_as_enforced": 0,
+   "verdicts": {
+    "valid": 12,
+    "valid, in a code fence": 5,
+    "breaks the schema": 4,
+    "breaks the schema, in a code fence": 2,
+    "cut off": 1
+   }
+  },
+  {
+   "mode": "enforced",
+   "concurrency": 1,
+   "requests": 24,
+   "tokens_per_s": [
+    50.92608837287896,
+    51.015796977695565
+   ],
+   "output_tokens": 2399,
+   "reached_the_limit": 0,
+   "right_guesses": 0.0,
+   "accepted_tokens": 0,
+   "same_as_enforced": 24,
+   "verdicts": {
+    "valid": 24
+   }
+  },
+  {
+   "mode": "guessing",
+   "concurrency": 1,
+   "requests": 24,
+   "tokens_per_s": [
+    98.1574545858985,
+    98.04158675331166
+   ],
+   "output_tokens": 2377,
+   "reached_the_limit": 0,
+   "right_guesses": 0.6863662960795787,
+   "accepted_tokens": 1173,
+   "same_as_enforced": 23,
+   "verdicts": {
+    "valid": 24
+   }
+  }
+ ]
+}

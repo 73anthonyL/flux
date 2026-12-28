@@ -1,0 +1,89 @@
+{
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ },
+ "most_queries": 300,
+ "rows": [
+  {
+   "dtype": "torch.float16",
+   "heads_share_keys": true,
+   "wrong_rows": {
+    "33": [
+     32
+    ],
+    "65": [
+     64
+    ],
+    "97": [
+     96
+    ],
+    "129": [
+     128
+    ],
+    "161": [
+     160
+    ],
+    "193": [
+     192
+    ],
+    "225": [
+     224
+    ],
+    "257": [
+     256
+    ],
+    "289": [
+     288
+    ]
+   }
+  },
+  {
+   "dtype": "torch.float16",
+   "heads_share_keys": false,
+   "wrong_rows": {}
+  },
+  {
+   "dtype": "torch.float32",
+   "heads_share_keys": true,
+   "wrong_rows": {
+    "33": [
+     32
+    ],
+    "65": [
+     64
+    ],
+    "97": [
+     96
+    ],
+    "129": [
+     128
+    ],
+    "161": [
+     160
+    ],
+    "193": [
+     192
+    ],
+    "225": [
+     224
+    ],
+    "257": [
+     256
+    ],
+    "289": [
+     288
+    ]
+   }
+  },
+  {
+   "dtype": "torch.float32",
+   "heads_share_keys": false,
+   "wrong_rows": {}
+  }
+ ]
+}

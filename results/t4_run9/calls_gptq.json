@@ -1,0 +1,197 @@
+{
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ },
+ "rows": [
+  {
+   "category": "simple_python",
+   "mode": "held",
+   "tasks": 400,
+   "schemas_not_supported": 0,
+   "right": 359,
+   "verdicts": {
+    "right": 359,
+    "value_error:string": 13,
+    "value_error:others": 10,
+    "value_error:list/tuple": 6,
+    "type_error:nested": 4,
+    "no call": 4,
+    "simple_function_checker:missing_optional": 2,
+    "simple_function_checker:wrong_count": 1,
+    "value_error:dict_key": 1
+   },
+   "calls": 397,
+   "calls_that_match_the_schema": 397,
+   "reached_the_limit": 0,
+   "prompt_tokens": 108019,
+   "output_tokens": 16323,
+   "accepted_guesses": 0,
+   "seconds_compiling": 1.9880075400014903,
+   "seconds_generating": 51.59195509199981
+  },
+  {
+   "category": "multiple",
+   "mode": "held",
+   "tasks": 200,
+   "schemas_not_supported": 0,
+   "right": 172,
+   "verdicts": {
+    "right": 172,
+    "value_error:string": 14,
+    "value_error:others": 6,
+    "simple_function_checker:missing_optional": 3,
+    "multiple_function_checker:wrong_count": 2,
+    "value_error:list/tuple": 2,
+    "no call": 1
+   },
+   "calls": 201,
+   "calls_that_match_the_schema": 201,
+   "reached_the_limit": 0,
+   "prompt_tokens": 101415,
+   "output_tokens": 7960,
+   "accepted_guesses": 0,
+   "seconds_compiling": 2.830212902000312,
+   "seconds_generating": 31.16964332599946
+  },
+  {
+   "category": "parallel",
+   "mode": "held",
+   "tasks": 200,
+   "schemas_not_supported": 0,
+   "right": 147,
+   "verdicts": {
+    "right": 147,
+    "parallel_function_checker_no_order:wrong_count": 27,
+    "parallel_function_checker_no_order:cannot_find_match": 20,
+    "no call": 6
+   },
+   "calls": 638,
+   "calls_that_match_the_schema": 638,
+   "reached_the_limit": 1,
+   "prompt_tokens": 61623,
+   "output_tokens": 26364,
+   "accepted_guesses": 0,
+   "seconds_compiling": 0.9997825549999106,
+   "seconds_generating": 64.94103977500072
+  },
+  {
+   "category": "parallel_multiple",
+   "mode": "held",
+   "tasks": 200,
+   "schemas_not_supported": 0,
+   "right": 154,
+   "verdicts": {
+    "right": 154,
+    "parallel_function_checker_no_order:cannot_find_match": 32,
+    "parallel_function_checker_no_order:wrong_count": 13,
+    "no call": 1
+   },
+   "calls": 645,
+   "calls_that_match_the_schema": 645,
+   "reached_the_limit": 0,
+   "prompt_tokens": 107919,
+   "output_tokens": 25301,
+   "accepted_guesses": 0,
+   "seconds_compiling": 2.5428871099993557,
+   "seconds_generating": 79.28152260799925
+  },
+  {
+   "category": "irrelevance",
+   "mode": "held",
+   "tasks": 240,
+   "schemas_not_supported": 0,
+   "right": 187,
+   "verdicts": {
+    "right": 187,
+    "called a function": 53
+   },
+   "calls": 66,
+   "calls_that_match_the_schema": 66,
+   "reached_the_limit": 6,
+   "prompt_tokens": 62229,
+   "output_tokens": 25560,
+   "accepted_guesses": 0,
+   "seconds_compiling": 1.5142641729999013,
+   "seconds_generating": 71.39702231200044
+  },
+  {
+   "category": "live_simple",
+   "mode": "held",
+   "tasks": 258,
+   "schemas_not_supported": 0,
+   "right": 168,
+   "verdicts": {
+    "right": 168,
+    "value_error:string": 38,
+    "no call": 23,
+    "value_error:others": 11,
+    "value_error:dict_key": 4,
+    "simple_function_checker:wrong_count": 4,
+    "simple_function_checker:missing_optional": 3,
+    "value_error:list/tuple": 3,
+    "value_error:dict_value": 2,
+    "type_error:simple": 1,
+    "type_error:nested": 1
+   },
+   "calls": 243,
+   "calls_that_match_the_schema": 243,
+   "reached_the_limit": 0,
+   "prompt_tokens": 87656,
+   "output_tokens": 12801,
+   "accepted_guesses": 0,
+   "seconds_compiling": 1.9844596620005177,
+   "seconds_generating": 42.16330185199968
+  },
+  {
+   "category": "live_multiple",
+   "mode": "held",
+   "tasks": 1053,
+   "schemas_not_supported": 0,
+   "right": 641,
+   "verdicts": {
+    "right": 641,
+    "value_error:string": 148,
+    "value_error:others": 81,
+    "no call": 58,
+    "simple_function_checker:wrong_func_name": 54,
+    "simple_function_checker:missing_optional": 39,
+    "multiple_function_checker:wrong_count": 16,
+    "simple_function_checker:unexpected_param": 11,
+    "value_error:dict_key": 3,
+    "value_error:list/tuple": 2
+   },
+   "calls": 1012,
+   "calls_that_match_the_schema": 1010,
+   "reached_the_limit": 1,
+   "prompt_tokens": 1120572,
+   "output_tokens": 48926,
+   "accepted_guesses": 0,
+   "seconds_compiling": 39.11293093600125,
+   "seconds_generating": 187.11994453800344
+  },
+  {
+   "category": "live_irrelevance",
+   "mode": "held",
+   "tasks": 884,
+   "schemas_not_supported": 4,
+   "right": 648,
+   "verdicts": {
+    "right": 648,
+    "called a function": 236
+   },
+   "calls": 336,
+   "calls_that_match_the_schema": 331,
+   "reached_the_limit": 11,
+   "prompt_tokens": 635215,
+   "output_tokens": 58491,
+   "accepted_guesses": 0,
+   "seconds_compiling": 29.335046854997017,
+   "seconds_generating": 232.19975946400154
+  }
+ ]
+}

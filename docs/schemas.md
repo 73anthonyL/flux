@@ -18,18 +18,18 @@ five refusals are schemas that would need more than 32,000 states.
 
 **On the T4 every answer was valid.** The model got 200 of the supported schemas, drawn at random
 from those that fit into a prompt of 1,024 tokens, and had to write a value for each
-([`structured.json`](../results/t4_run3/structured.json)):
+([`structured.json`](../results/t4_run9/structured.json)):
 
 | | Valid answers | All 200, eight at once | The first 24, one at a time |
 |---|---|---|---|
-| Schema only in the prompt | 154 of 200 | 68 s | 59 s |
-| Enforced | 200 of 200 | 65 s | 48 s |
-| Enforced, and certain text guessed | 200 of 200 | 43 s | 25 s |
+| Schema only in the prompt | 156 of 200 | 64 s | 55 s |
+| Enforced | 200 of 200 | 64 s | 47 s |
+| Enforced, and certain text guessed | 200 of 200 | 41 s | 24 s |
 
-Without the rules, 43 of the 154 were wrapped in a Markdown code fence, so only 111 could be parsed
-as they came. The times are for whole answers, because the enforced ones are shorter: 18,259 tokens
-and not 22,555. Per token, enforcing costs time, with 280 against 331 tokens/s at eight at once.
-Guessing brings that to 428.
+Without the rules, 42 of the 156 were wrapped in a Markdown code fence, so only 114 could be parsed
+as they came. The times are for whole answers, because the enforced ones are shorter: 18,687 tokens
+and not 22,288. Per token, enforcing costs time, with 294 against 350 tokens/s at eight at once.
+Guessing brings that to 448.
 
 - **Complete even at the length limit.** The automaton knows how many bytes are still missing from
   each state. A token that leaves too little room for the rest is ruled out as well, so
@@ -54,35 +54,21 @@ function marked `strict` is refused instead. OpenAI's Python client was tried by
 model: calls to two functions in one reply, streamed or not, their results sent back, and the
 answer.
 
-**The rules make calls valid, but hardly more often right.** The 1.5B model did 2,551 tasks of the
+**The rules make calls valid, but not more often right.** The 1.5B model did 3,435 tasks of the
 Berkeley Function Calling Leaderboard on the T4, judged by its official checker
-([`calls.py`](../bench/calls.py), [numbers](../results/t4_run4/calls.json)):
+([`calls.py`](../bench/calls.py), [numbers](../results/t4_run9/calls.json)):
 
 | | Calls that match the schema | Tasks done right | Time to generate |
 |---|---|---|---|
-| Without rules | 2,814 of 2,962 (95.0%) | 1,793 (70.3%) | 380 s |
-| With rules | 3,041 of 3,045 (99.9%) | 1,799 (70.5%) | 388 s |
-| With rules, and guessing | 3,088 of 3,092 (99.9%) | 1,825 (71.5%) | 323 s |
+| Without rules | 3,198 of 3,445 (92.8%) | 2,418 (70.4%) | 493 s |
+| With rules | 3,527 of 3,535 (99.8%) | 2,386 (69.5%) | 534 s |
+| With rules, and guessing | 3,525 of 3,533 (99.8%) | 2,386 (69.5%) | 458 s |
 
 Most mistakes are wrong values, which no schema can prevent. When no function fits, the model calls
-one anyway in 35 to 37% of 240 tasks, with rules or without.
+one anyway in 39 to 40% of 1,124 tasks, with rules or without. Compiling the schemas took another 80 s.
 
-**These numbers contain a flaw that flux works around since.** The run was repeated to read its
-answers. Without rules, 107 prompts had a last chunk of 33, 65, 97... tokens. 102 of the answers to
-them began with nonsense, such as `">`, and 31% of the tasks were done right. For all others it was 3
-of 3,328 and 69%. PyTorch's attention for NVIDIA GPUs works on 32 tokens at a time. Up to version 2.13, one that
-is alone in the last 32 gets the mask of the first one, if heads share their keys as they do here. So
-the last token of the prompt could not see the prompt. PyTorch 2.14
-[has a fix](https://github.com/pytorch/pytorch/pull/191984), but Kaggle has 2.11, so flux now gives
-such a token a second row as company ([`model.py`](../src/flux/model.py)). The flaw hit each row of
-the table equally often, about 3% of the tasks. It was not caught before because the tests against
-Hugging Face run on a CPU. A run without it is prepared.
-
-**Not explained yet:** guessing should not change what is right, except by rounding, but 14 of its
-extra tasks come from one category of 200. The repeated run gave the same 139 and 153. In most of these
-tasks the model stops after one call without guesses, and goes on to the next one with them. On an M1
-with the 0.5B model, 40 tasks of that category in float16 and 24 in float32 had the same answers with
-guessing and without, token for token.
+An earlier run gave 1 to 3 points less. It suffered from [a bug in PyTorch](mask_bug.md) that hid a part
+of some prompts from the model, and that this benchmark brought to light.
 
 The tests do the same with random schemas made of parts that are easy to combine wrongly. They also
 let an untrained model write at a high temperature, where every answer has to be valid. The idea is
