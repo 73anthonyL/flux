@@ -55,6 +55,8 @@ known. Kaggle still has 2.11.
 - **It explains the 153 against 139.** With guesses, a step is filled differently, so other prompts were
   hit. Now both do 158 of 200 right, and 3,374 of all 3,435 answers are the same text with guesses and
   without. Before it was 3,103.
+- **A 7B model in 4 bits lost less.** It did 1,853 of the 2,311 tasks that need a call right before, and
+  [1,868 now](../results/t4_run10/calls_7b.json).
 - **Speeds are not affected.** Results on an M1 are not either, as this kernel is for NVIDIA GPUs only.
 
 **Why the tests missed it.** They compare flux with Hugging Face for every way of cutting a prompt, but on

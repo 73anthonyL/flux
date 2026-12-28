@@ -98,18 +98,36 @@ the card has. Qwen2.5-7B-Instruct in 4 bits, next to the 1.5B model in float16:
 |---|---|---|
 | Weights | 3.09 GB | 4.76 GB |
 | Perplexity on the same text | 9.65 | 7.59 |
-| Tool calls, 2,311 tasks that need one | 74.1% | 80.2% |
-| Tool calls, 1,124 tasks that need none | 59.9% | 69.8% |
-| Decode step, 1 request | 16.9 ms | 28.9 ms |
-| Decode step, 8 requests | 17.7 ms | 72.7 ms |
+| Tool calls, 2,311 tasks that need one | 74.1% | 80.8% |
+| Tool calls, 1,124 tasks that need none | 59.9% | 70.0% |
+| Decode step, 1 request | 16.9 ms | 29.3 ms |
+| Decode step, 8 requests | 17.7 ms | 79.6 ms |
 
 So the larger model is better at everything and slower at everything
-([steps](../results/t4_run7/fourbit_7b.json), [perplexity](../results/t4_run7/quality_7b.json),
-[tool calls](../results/t4_run7/calls_7b.json)). What rounding costs the 7B model is not known, as it
-cannot run here without. These steps are without `--graphs`, which should save
-[no more than 0.5 ms](../results/t4_fourbit_7b_recorded_prediction.json) here, and the tool calls
-are from before the way around [a bug in PyTorch](mask_bug.md), which cost the 1.5B model 3 points in the
-first row. Both will be measured again.
+([steps](../results/t4_run10/fourbit_7b.json), [perplexity](../results/t4_run10/quality_7b.json),
+[tool calls](../results/t4_run10/calls_7b.json)). What rounding costs the 7B model is not known, as it
+cannot run here without. An [earlier run](../results/t4_run7/calls_7b.json), before the way around
+[a bug in PyTorch](mask_bug.md), did 80.2% of the tasks that need a call.
+
+**For the 7B model `--graphs` is not worth it**, except with 3 requests
+([`launching.py`](../bench/launching.py), [numbers](../results/t4_run10/launching_7b.json)):
+
+| Requests x prompt | 4 bits | 4 bits with `--graphs` | Predicted, without and with |
+|---|---|---|---|
+| 1 x 256 | 34.4 ms | 34.6 ms | 28.9 and 28.4 ms |
+| 3 x 256 | 78.0 ms | 54.8 ms | |
+| 4 x 256 | 55.0 ms | 54.8 ms | 53.3 and 52.8 ms |
+| 10 x 600 | 123.9 ms | 138.0 ms | |
+| 16 x 256 | 163.3 ms | 163.9 ms | |
+| 64 x 256 | 201.8 ms | 199.0 ms | |
+
+A step of this model takes the GPU longer than the CPU needs to launch it, so launching it faster saves
+nothing. The [prediction](../results/t4_fourbit_7b_recorded_prediction.json) was 0.5 ms, less than the
+rounds differ from each other. The gain with 3 requests comes from the padding. There are kernels for
+8, 4, 2 and 1 tokens, so 3 requests read the weights twice, and 3 padded to 4 only once.
+
+One request took 29.3 ms per step in `fourbit.py` and 34.4 ms in `launching.py` right after it, on the
+same GPU. The reason is not known, as the clock of the GPU was not recorded.
 
 The first attempt to round it filled the T4 after seven layers. A test then showed that every layer
 stayed in memory until Python's garbage collector came by. Without that, it went through.
