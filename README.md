@@ -241,11 +241,11 @@ Qwen2.5 and Qwen3 do.
 | `src/flux/router.py`, `routing.py` | One address in front of several servers, and which one gets a request |
 | `src/flux/limits.py` | API keys, requests per minute, longest answers |
 | `src/flux/demo.py`, `demo.html` | The page on which visitors kill servers |
-| `src/flux/front.py`, `score.py` | The same page while the GPU is off, and what visitors did so far |
+| `src/flux/front.py`, `score.py` | [The public door](docs/demo.md) to these servers, which wakes the GPU, and what visitors did so far |
 | `src/flux/cluster.py` | Several simulated engines behind the router |
 | `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |
 | `Dockerfile`, `compose.yaml` | Two servers, the router and Prometheus as containers |
-| `deploy/modal_app.py` | The page and a rented GPU that it wakes, written but not deployed yet |
+| `deploy/modal_app.py` | The door and a rented GPU behind it, written but not deployed yet |
 | `bench/` | Every number here and in `docs/`, plus serving runs and a simulated ablation |
 
 ## Run

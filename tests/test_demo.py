@@ -209,15 +209,6 @@ def test_a_reader_who_leaves_during_the_pause_is_counted(front, workers):
     wait_for(lambda: counts(front) == {"left": 1})
 
 
-def test_the_page_may_come_from_another_address(front, workers):
-    workers[0].mood = workers[1].mood = "writes"
-    for what in ((STREAM,), ({"prompt": "x"},), ({}, "/state", "GET"), ({"x": 1}, "/kill/9")):
-        connection, response = front.open(*what)
-        assert response.headers["Access-Control-Allow-Origin"] == "*", what
-        response.read()
-        connection.close()
-
-
 def test_nothing_starts_once_the_time_is_used_up(front, workers):
     front.gateway.score = Score(hours=0)
     for path in ("/v1/completions", "/v1/chat/completions", "/kill/0", "/crowd"):
@@ -226,7 +217,7 @@ def test_nothing_starts_once_the_time_is_used_up(front, workers):
     assert not any(worker.seen for worker in workers) and not front.gateway.team.killed
     assert not json.loads(front.ask({}, "/state", "GET")[1])["score"]["open"]
     about = json.loads(front.ask({}, "/about", "GET")[1])
-    assert about["live"] == "" and not about["score"]["open"]
+    assert not about["door"] and not about["score"]["open"]
 
 
 def test_the_buttons_count_as_requests_too(front, workers):

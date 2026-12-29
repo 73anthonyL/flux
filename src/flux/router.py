@@ -234,31 +234,32 @@ async def read_head(reader: asyncio.StreamReader) -> tuple[list[str], dict[str, 
     return parts, {name.strip().lower(): value.strip() for name, _, value in pairs}
 
 
-class Gateway:
-    """The router over HTTP. One thread carries all connections, because most of them only wait."""
+class Listener:
+    """HTTP for many clients in one thread, because most of their connections only wait."""
 
-    names_workers = False
-    """Whether a streamed answer says, in comments that clients ignore, which worker writes."""
-    WAIT = 30.0
-    """How many seconds an answer that was cut off waits if no worker is up."""
+    MOST_BYTES = MAX_BODY
+    """The longest body of a request."""
 
-    def __init__(self, fleet: Fleet, patience: float = 600.0, limits: Limits | None = None) -> None:
-        """`patience` is how long a worker may stay silent before the router gives up on it."""
-        self.fleet, self.patience, self.limits = fleet, patience, limits or Limits()
+    def __init__(self, patience: float = 600.0, limits: Limits | None = None) -> None:
+        """`patience` is how long whoever writes an answer may stay silent before we give up."""
+        self.patience, self.limits = patience, limits or Limits()
         self.open: set[asyncio.Task] = set()
         # An answer takes two files. The rest is for the checks, and to refuse clients politely.
         self.most_open = max(1, (resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 64) // 2)
-        self.to_workers: list[set[asyncio.WriteTransport]] = [set() for _ in fleet.addresses]
 
     async def listen(self, host: str, port: int) -> asyncio.Server:
-        loop = asyncio.get_running_loop()
-        self.fleet.on_silence = lambda i: loop.call_soon_threadsafe(self.hang_up, i)
         return await asyncio.start_server(self.serve, host, port, backlog=4096)
 
-    def hang_up(self, worker: int) -> None:
-        """On a worker that is frozen. Whoever waits for it then goes to another one."""
-        for transport in self.to_workers[worker]:
-            transport.abort()
+    def admitted(self, who: str, headers: dict[str, str]) -> None:
+        """This client may send this request. For subclasses, which may still refuse it."""
+
+    async def own(self, method: str, path: str) -> tuple[int, bytes, str] | None:
+        """The answer to what needs nobody else, or None."""
+        return None
+
+    async def route(self, writer: asyncio.StreamWriter, method: str, path: str, raw: bytes) -> None:
+        """Answer everything else."""
+        raise NotImplementedError
 
     async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """One request. Every connection carries only one."""
@@ -273,7 +274,8 @@ class Gateway:
             if method not in ("GET", "POST"):
                 return self.fail(writer, 405, "only GET and POST are supported")
             if method == "POST":
-                self.limits.admit(headers, writer.get_extra_info("peername")[0])
+                who = self.limits.admit(headers, writer.get_extra_info("peername")[0])
+                self.admitted(who, headers)
             if own := await self.own(method, path):
                 self.reply(writer, *own)
             else:
@@ -294,17 +296,6 @@ class Gateway:
             finally:
                 writer.transport.abort()  # does nothing if it is closed
                 self.open.discard(task)
-
-    async def own(self, method: str, path: str) -> tuple[int, bytes, str] | None:
-        """The answer to what the router can answer itself, or None."""
-        if (method, path) == ("GET", "/health"):
-            workers = self.fleet.state()
-            up = any(worker["up"] for worker in workers)
-            text = json.dumps({"workers": workers})
-            return 200 if up else 503, text.encode(), "application/json"
-        if (method, path) == ("GET", "/metrics"):
-            return 200, self.fleet.metrics().encode(), "text/plain; version=0.0.4"
-        return None
 
     @staticmethod
     async def unless_gone(reader: asyncio.StreamReader, work: Coroutine) -> None:
@@ -332,7 +323,7 @@ class Gateway:
         value = headers.get("content-length", "")
         length = int(value) if value.isdecimal() else 0
         waiting = headers.get("expect", "").lower() == "100-continue"
-        if not 0 < length <= MAX_BODY:
+        if not 0 < length <= self.MOST_BYTES:
             # Closing a connection with unread data resets it, and the answer may be lost.
             left = 0 if waiting else min(length, MOST_DISCARDED)
             while left > 0 and (data := await reader.read(65_536)):
@@ -371,6 +362,40 @@ class Gateway:
         lines += ["WWW-Authenticate: Bearer"] if status == 401 else []
         lines += ["Cache-Control: no-cache"] if length is None else [f"Content-Length: {length}"]
         return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+
+
+class Gateway(Listener):
+    """The router over HTTP."""
+
+    names_workers = False
+    """Whether a streamed answer says, in comments that clients ignore, which worker writes."""
+    WAIT = 30.0
+    """How many seconds an answer that was cut off waits if no worker is up."""
+
+    def __init__(self, fleet: Fleet, patience: float = 600.0, limits: Limits | None = None) -> None:
+        super().__init__(patience, limits)
+        self.fleet = fleet
+        self.to_workers: list[set[asyncio.WriteTransport]] = [set() for _ in fleet.addresses]
+
+    async def listen(self, host: str, port: int) -> asyncio.Server:
+        loop = asyncio.get_running_loop()
+        self.fleet.on_silence = lambda i: loop.call_soon_threadsafe(self.hang_up, i)
+        return await super().listen(host, port)
+
+    def hang_up(self, worker: int) -> None:
+        """On a worker that is frozen. Whoever waits for it then goes to another one."""
+        for transport in self.to_workers[worker]:
+            transport.abort()
+
+    async def own(self, method: str, path: str) -> tuple[int, bytes, str] | None:
+        if (method, path) == ("GET", "/health"):
+            workers = self.fleet.state()
+            up = any(worker["up"] for worker in workers)
+            text = json.dumps({"workers": workers})
+            return 200 if up else 503, text.encode(), "application/json"
+        if (method, path) == ("GET", "/metrics"):
+            return 200, self.fleet.metrics().encode(), "text/plain; version=0.0.4"
+        return None
 
     def ended(self, answer: Answer) -> None:
         """An answer is over, complete or not. For subclasses."""

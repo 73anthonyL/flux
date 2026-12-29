@@ -19,7 +19,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from .front import shared
+from .front import USED_UP, shared
 from .limits import Refused
 from .router import (
     BROKEN,
@@ -108,7 +108,7 @@ class Demo(Gateway):
         self.asking = asyncio.Lock()
 
     async def own(self, method: str, path: str) -> tuple[int, bytes, str] | None:
-        if method == "GET" and (found := shared(path, "", self.score.total)):
+        if method == "GET" and (found := shared(path, self.score.total())):
             return found
         if (method, path) == ("GET", "/state"):
             return 200, await self.state(), "application/json"
@@ -122,17 +122,9 @@ class Demo(Gateway):
             return 200, b"{}", "application/json"
         return await super().own(method, path)
 
-    @staticmethod
-    def head(*args: object, **options: object) -> bytes:
-        """The page may come from another address, see front.py. There is nothing to steal here: no
-        visitor has a name or a cookie."""
-        head = Gateway.head(*args, **options)
-        return head[:-2] + b"Access-Control-Allow-Origin: *\r\n\r\n"
-
     def still_open(self) -> None:
         if not self.score.total()["open"]:
-            message = "the GPU time for today is used up, it starts again at midnight UTC"
-            raise Refused(503, message)
+            raise Refused(503, USED_UP)
 
     def ended(self, answer: Answer) -> None:
         if answer.complete:
@@ -162,6 +154,7 @@ class Demo(Gateway):
         connections to one address, and the buttons and the numbers need some of them."""
         if self.crowd:
             raise Refused(409, "the other readers are still here")
+        self.score.add("crowds")
         system = "You explain things to curious children, in simple words and with one example."
         for topic in TOPICS:
             messages = [{"role": "system", "content": system}]

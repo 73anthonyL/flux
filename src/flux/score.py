@@ -14,7 +14,9 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-COUNTS = ("kills", "answers", "rescued", "lost", "left")
+COUNTS = ("kills", "answers", "rescued", "lost", "left", "crowds", "visits")
+"""Every one of the `crowds` asked for 16 of the `answers`. The `visits` are addresses that pressed
+a button, each counted once until the page's own machine is switched off."""
 
 
 def day_of(moment: float) -> str:
@@ -55,8 +57,10 @@ class Score:
         folder: Path | None = None,
         hours: float | None = None,
         clock: Callable[[], float] = time.time,
+        gpu: bool = True,
     ) -> None:
-        self.hours, self.clock = hours, clock
+        """`gpu` is whether this runs on the machine with the GPU, whose time is counted."""
+        self.hours, self.clock, self.gpu = hours, clock, gpu
         self.path = folder and folder / f"{uuid.uuid4().hex}.json"
         if folder:
             folder.mkdir(parents=True, exist_ok=True)
@@ -87,5 +91,6 @@ class Score:
         """Count the time since the last call. The GPU costs the same with and without work."""
         now = self.clock()
         days = self.mine["days"]
-        days[day_of(now)] = days.get(day_of(now), 0.0) + max(0.0, now - self.counted)
+        if self.gpu:
+            days[day_of(now)] = days.get(day_of(now), 0.0) + max(0.0, now - self.counted)
         self.counted = now

@@ -1,25 +1,29 @@
 """The demo on Modal: a page that is always there, and one T4 that runs while somebody uses it.
 
     pip install modal
+    modal workspace proxy-tokens create --name flux-demo
+    modal secret create flux-demo-door KEY=wk-... SECRET=ws-...    # what the line above printed
     modal deploy deploy/modal_app.py
 
-`page` needs no GPU and shows a recording and the score. Its button wakes `demo`, which stops taking
-requests after HOURS per day. That is counted by the demo itself and is no guarantee, so set a
-spending limit in Modal's settings as well.
+`page` needs no GPU and shows a recording and the score. Its button wakes `demo`, which only
+answers to the token that `page` has, so nobody else can keep the GPU running. After HOURS per day
+`page` lets nothing through. That is counted by the demo itself and is no guarantee, so set a
+workspace budget in Modal's settings as well.
 """
 
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
-from collections.abc import Callable
 from pathlib import Path
 
 import modal
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 PORT = 8000
+MOST_TOKENS = 400
 HOURS = 1.5
 """At $0.54 for an hour of a T4, plus CPU and memory, a month of this stays below the $30 that
 Modal's Starter plan gives away every month (December 2026)."""
@@ -73,21 +77,33 @@ score = modal.Volume.from_name("flux-demo-score", create_if_missing=True)
     volumes={str(SCORE): score},  # Modal saves it every few seconds, and when the container ends
 )
 @modal.concurrent(max_inputs=100)
-@modal.web_server(PORT, startup_timeout=120)
+@modal.web_server(PORT, startup_timeout=120, requires_proxy_auth=True)
 def demo() -> None:
     options = ["--model", MODEL, "--servers", "2", "--kv-gb", "1.5", "--draft-tokens", "8"]
-    limits = ["--most-each", "32", "--most-tokens", "400", "--hours", str(HOURS)]
-    # Modal removes this header if a visitor sent it, and puts in the address that it saw.
-    limits += ["--per-minute", "20", "--burst", "20", "--client-header", "X-Forwarded-For"]
+    limits = ["--most-each", "32", "--most-tokens", str(MOST_TOKENS), "--hours", str(HOURS)]
     address = ["--host", "0.0.0.0", "--port", str(PORT), "--score", str(SCORE)]
     alone = os.environ | {"HF_HUB_OFFLINE": "1"}  # the model is in the image
     subprocess.Popen([sys.executable, "-m", "flux.demo", *options, *limits, *address], env=alone)
 
 
-@app.function(image=small, volumes={str(SCORE): score}, max_containers=1)
+@app.function(
+    image=small,
+    volumes={str(SCORE): score},
+    secrets=[modal.Secret.from_name("flux-demo-door", required_keys=["KEY", "SECRET"])],
+    max_containers=1,
+)
 @modal.concurrent(max_inputs=100)
-@modal.wsgi_app(label="flux")
-def page() -> Callable:
-    from flux.front import Front
+@modal.web_server(PORT, label="flux")
+def page() -> None:
+    import asyncio
 
-    return Front(SCORE, demo.get_web_url(), HOURS, refresh=score.reload)
+    from flux.front import Front
+    from flux.limits import Limits
+
+    # Modal removes this header if a visitor sent it, and puts in the address that it saw.
+    limits = Limits(
+        per_minute=20, burst=20, most_tokens=MOST_TOKENS, client_header="X-Forwarded-For"
+    )
+    secret = {"Modal-Key": os.environ["KEY"], "Modal-Secret": os.environ["SECRET"]}
+    front = Front(SCORE, demo.get_web_url(), HOURS, secret, score.reload, limits=limits)
+    threading.Thread(target=asyncio.run, args=(front.stay("0.0.0.0", PORT),), daemon=True).start()

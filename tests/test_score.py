@@ -1,9 +1,5 @@
 """The score of the demo, and the page that is there while the GPU is not."""
 
-import json
-from wsgiref.util import setup_testing_defaults
-
-from flux.front import Front
 from flux.score import Score, total
 
 NOON = 1_798_372_800.0  # 2026-12-27 12:00 UTC
@@ -75,35 +71,11 @@ def test_a_day_that_has_not_begun_yet():
     assert empty["since"] == "2026-12-27"
 
 
-def ask(front: Front, path: str, method: str = "GET") -> tuple[str, dict, bytes]:
-    environ, said = {}, []
-    setup_testing_defaults(environ)
-    environ |= {"PATH_INFO": path, "REQUEST_METHOD": method}
-    data = b"".join(front(environ, lambda status, headers: said.extend([status, dict(headers)])))
-    return said[0], said[1], data
-
-
-def test_the_front_page_needs_no_servers(tmp_path, monkeypatch):
-    monkeypatch.setattr("flux.front.RECORDING", tmp_path / "recording.json")
-    score, refreshed = Score(tmp_path / "score"), []
-    front = Front(tmp_path / "score", "https://gpu.example/", 2, lambda: refreshed.append(1))
-    status, headers, data = ask(front, "/")
-    assert status == "200 OK" and b"<title>flux" in data and "text/html" in headers["Content-Type"]
-    assert not refreshed  # only the score needs it
-    about = json.loads(ask(front, "/about")[2])
-    assert about["live"] == "https://gpu.example" and not about["recording"]
-    assert about["score"]["kills"] == 0 and about["score"]["open"]
-    assert ask(front, "/recording")[0].startswith("404")
-    assert ask(front, "/", "POST")[0].startswith("404")
-    assert ask(front, "/kill/0")[0].startswith("404")
-
-    score.add("kills")
-    score.save(score.written())
-    (tmp_path / "recording.json").write_text("{}")
-    assert json.loads(ask(front, "/about")[2])["score"]["kills"] == 0  # read a moment ago
-    assert len(refreshed) == 1
-    monkeypatch.setattr(Front, "FRESH", 0.0)
-    about = json.loads(ask(front, "/about")[2])
-    assert about["score"]["kills"] == 1 and about["recording"] and len(refreshed) == 2
-    status, headers, data = ask(front, "/recording", "HEAD")
-    assert status == "200 OK" and headers["Content-Length"] == "2" and data == b""
+def test_the_machine_without_a_gpu_counts_no_time(tmp_path):
+    clock = Clock()
+    page = Score(tmp_path, clock=clock, gpu=False)
+    page.add("visits")
+    clock.now += 3600
+    page.save(page.written())
+    found = Score(tmp_path, hours=1, clock=clock).total()
+    assert found["visits"] == 1 and found["hours_today"] == 0 and found["open"]

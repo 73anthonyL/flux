@@ -107,6 +107,7 @@ summary { cursor: pointer; font-weight: 600; }
       </form>
       <div id="answer" tabindex="0" aria-label="Answer"><span class="hint">Ask something, then kill the server that is writing.</span></div>
       <div id="facts" role="status"></div>
+      <p class="small">A small model writes this, and it makes things up. Your questions are not kept.</p>
     </section>
     <section aria-label="Servers">
       <p id="resting" role="status"></p>
@@ -162,7 +163,7 @@ def repeats(tokens, count, match=3):
     return guesses
 `;
 let addresses = [], before = [], writing = null, busy = false, ready = false;
-let live = "";          // where the servers are, if not here
+let door = false;       // whether the servers are behind one, and asleep while nobody presses a button
 let mode = "live";      // or "recording"
 let recording = null, playing = null;
 
@@ -172,12 +173,13 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-/* Reads server-sent events, and the comments that say which server writes. The body goes out as
-   plain text, because a browser asks for permission first before it sends JSON to another address. */
+function press(path, body = {}) {
+  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+/* Reads server-sent events, and the comments that say which server writes. */
 async function stream(options, on) {
-  const reply = await fetch(live + "/v1/chat/completions", {
-    method: "POST", body: JSON.stringify({ stream: true, stream_options: { include_usage: true }, ...options }),
-  });
+  const reply = await press("/v1/chat/completions", { stream: true, stream_options: { include_usage: true }, ...options });
   if (!reply.ok) {
     const body = await reply.json().catch(() => ({}));
     throw new Error(body.error ? body.error.message : `status ${reply.status}`);
@@ -298,7 +300,7 @@ $("race").addEventListener("click", () => alone(async () => {
 $("crowd").addEventListener("click", () => tell("/crowd"));
 
 async function tell(path) {
-  const reply = await fetch(live + path, { method: "POST", body: "{}" });
+  const reply = await press(path);
   if (!reply.ok) $("facts").textContent = (await reply.json()).error.message;
 }
 
@@ -364,15 +366,16 @@ function tally(score) {
 }
 
 async function look() {
-  const { servers, crowd, score } = await (await fetch(live + "/state")).json();
+  const { servers, crowd, score, asleep } = await (await fetch("/state")).json();
   if (mode !== "live") return;
+  if (asleep && !busy) return score.open ? slept() : closed();
   $("crowd").disabled = crowd > 0 || !servers.some((s) => s.up);
   $("crowd").textContent = crowd ? `${crowd} other readers` : "Add 16 more readers";
   addresses = servers.map((s) => s.address);
   ready = servers.some((s) => s.up);
   enable(); draw(servers, performance.now()); tally(score);
   if (!score.open && !busy) return closed();
-  if (ready && live) $("source").hidden = true;
+  if (ready && door) $("source").hidden = true;
   if (!resting) $("resting").hidden = true;
 }
 
@@ -455,6 +458,15 @@ function closed() {
   document.querySelectorAll("button.stop").forEach((button) => { button.disabled = true; });
 }
 
+/* Nobody has pressed a button for some minutes, so the machine with the GPU is switched off. */
+function slept() {
+  mode = "recording"; ready = false; resting = true; $("resting").hidden = true; enable();
+  $("news").textContent = "The live servers are switched off while nobody uses them.";
+  $("source").hidden = false; $("start").hidden = false; $("start").disabled = false; $("replay").hidden = !recording;
+  $("crowd").disabled = true;
+  document.querySelectorAll("button.stop").forEach((button) => { button.disabled = true; });
+}
+
 /* Wakes the machine with the GPU. The recording goes on until the servers are there. */
 $("start").addEventListener("click", async () => {
   $("start").disabled = true;
@@ -462,10 +474,13 @@ $("start").addEventListener("click", async () => {
   const clock = setInterval(() => {
     $("news").textContent = `Starting a machine with a GPU: ${((performance.now() - began) / 1000).toFixed(0)} s. This takes about a minute. ` + (playing ? told() : "");
   }, 500);
+  let asked = false;
   for (;;) {
-    const state = await fetch(live + "/state").then((reply) => reply.json()).catch(() => null);
+    if (!asked) asked = await press("/start").then((reply) => reply.ok).catch(() => false);
+    const state = await fetch("/state").then((reply) => reply.ok ? reply.json() : null).catch(() => null);
     if (state && !state.score.open) { clearInterval(clock); return closed(); }
     if (state && state.servers.some((s) => s.up)) break;
+    if (state && state.asleep) asked = false;
     await new Promise((done) => setTimeout(done, 1000));
   }
   clearInterval(clock); stopped();
@@ -482,8 +497,8 @@ async function begin() {
   if (about.recording) recording = await (await fetch("/recording")).json();
   for (const event of ["pointermove", "pointerdown", "keydown", "scroll"]) addEventListener(event, wake, { passive: true });
   document.addEventListener("visibilitychange", wake);
-  if (!about.live) return about.score.open ? wake() : closed();
-  live = about.live; mode = "recording"; enable();
+  if (!about.door) return about.score.open ? wake() : closed();
+  door = true; mode = "recording"; enable();
   $("crowd").disabled = true; $("resting").hidden = true;
   if (!about.score.open) closed();
   $("source").hidden = false; $("replay").hidden = !recording;
