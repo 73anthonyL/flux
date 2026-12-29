@@ -1,0 +1,13 @@
+{
+ "predicted": true,
+ "note": "The steps of results/t4_run11/traces.json again, with prompt_attention.cu as well, before the run. In a step where 8 requests write and the rest are prompts of 2,048 tokens, attention took 24.1 ms, about 22 of them for the prompts. The kernel needed 0.68 to 0.75 of the time for 512 tokens behind 512 to 3,584 others (results/t4_run11/prompt_attention.json). Decode-only steps should not change. As ratios within one run, since T4s are not equally fast.",
+ "8 requests and prompts": {
+  "attention_ms_from_24.1_to": 17.0,
+  "step_to_flux_before": 0.85,
+  "step_to_vllm": 0.99
+ },
+ "64 requests and prompts": {
+  "step_to_flux_before": 0.88,
+  "step_to_vllm": 0.99
+ }
+}

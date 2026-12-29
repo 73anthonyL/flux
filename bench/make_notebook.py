@@ -403,6 +403,7 @@ def main() -> None:
             "fused",
             "fused-serving",
             "prompt-attention",
+            "trace",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -459,8 +460,13 @@ def main() -> None:
         "fused": [WATCH, FUSED, VLLM, PATCH, TRACE],
         "fused-serving": [HUGGING_FACE, VLLM, PATCH, WATCH, FUSED_SERVING],
     }
-    if args.only in (["tune"], ["prompt-attention"]):  # without all the other tests
-        chosen = {"tune": [TUNE], "prompt-attention": [PROMPT_ATTENTION]}[args.only[0]]
+    alone = {  # without all the other tests
+        "tune": [TUNE],
+        "prompt-attention": [PROMPT_ATTENTION],
+        "trace": [WATCH, VLLM, PATCH, TRACE],
+    }
+    if len(args.only) == 1 and args.only[0] in alone:
+        chosen = alone[args.only[0]]
     else:
         wanted = [cell for name in args.only for cell in parts[name]]
         wanted = wanted or [*flux, VLLM, STOCK, PATCH, *patched]
