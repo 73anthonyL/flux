@@ -83,9 +83,9 @@ def alone(model: Model, versions: dict[str, Fused | Separate]) -> list[dict]:
     return rows
 
 
-def variant(model: Model, **changed) -> Model:
+def variant(model: Model, kind: type[Model] = Model, **changed) -> Model:
     """The same weights in a model with other parts."""
-    other = object.__new__(Model)
+    other = object.__new__(kind)
     other.__dict__.update(model.__dict__, **changed)
     return other
 

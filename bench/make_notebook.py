@@ -147,6 +147,9 @@ sh("python -m pytest -q -rs tests/test_prompt_attention.py", check=False)
 sh(f"python bench/prompt_attention.py --model {MODEL}"
    " --out results/t4_prompt_attention.json")"""
 
+SIDE_BY_SIDE = """sh(f"python bench/side_by_side.py --model {MODEL}"
+   " --out results/t4_side_by_side.json")"""
+
 TRACE = """def trace(name, turn, python, engine):
     sh(f"set -o pipefail; {python} bench/trace_steps.py {engine} --model {MODEL} "
        f"--out results/t4_trace_{name}_turn{turn}.json 2>&1 | tail -30", check=False)
@@ -404,6 +407,7 @@ def main() -> None:
             "fused-serving",
             "prompt-attention",
             "trace",
+            "side-by-side",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -464,6 +468,7 @@ def main() -> None:
         "tune": [TUNE],
         "prompt-attention": [PROMPT_ATTENTION],
         "trace": [WATCH, VLLM, PATCH, TRACE],
+        "side-by-side": [SIDE_BY_SIDE],
     }
     if len(args.only) == 1 and args.only[0] in alone:
         chosen = alone[args.only[0]]

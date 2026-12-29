@@ -1,0 +1,23 @@
+{
+ "predicted": true,
+ "note": "Attention for requests that write and for prompts at once, from two streams, before it was measured (bench/side_by_side.py). In the trace beside vLLM of 2026-12-28, 18:47, attention for 8 requests that write takes 3 ms of a step with prompts, and for 64 it takes 5 ms. It waits for memory, and the prompt kernel for arithmetic, so about half of that time could be hidden. Launching the prompts first should be better: they have few blocks, and the many small ones of the other kernel fill the processors that are left. The card is at its power limit, so a part of the gain may be lost to a lower clock. Two streams that wait for each other in 28 layers cost the CPU about 0.3 ms.",
+ "saved_ms": [
+  {
+   "decodes": 8,
+   "history": 1024,
+   "tokens": 504,
+   "context": 1024,
+   "reading first": 1.5,
+   "writing first": 0.5
+  },
+  {
+   "decodes": 64,
+   "history": 1024,
+   "tokens": 448,
+   "context": 1024,
+   "reading first": 2.5,
+   "writing first": 1.0
+  }
+ ],
+ "worth_keeping_if": "a step with prompts gets at least 1% faster in most shapes, and none slower"
+}

@@ -262,6 +262,25 @@ class Model:
         down = self.w[p + "mlp.down_proj.weight"]
         return x + self.add_up(self.adapted("down", i, h, batch, down))
 
+    def look_back(
+        self,
+        q: Tensor,
+        keys: Tensor,
+        values: Tensor,
+        batch: Batch,
+        block_size: int,
+        decode_attention: DecodeAttention,
+    ) -> Tensor:
+        """Attention of requests that write, and of parts of prompts, in the shape of `q`."""
+        out = []
+        if batch.decodes is not None:
+            blocks, lengths = batch.decodes.blocks, batch.decodes.lengths
+            out.append(decode_attention(q[: batch.num_decodes], keys, values, blocks, lengths))
+        if batch.chunks:
+            some = q[batch.num_decodes :]
+            out.append(self.prompt_attention(some, keys, values, batch.chunks, block_size))
+        return torch.cat(out) if len(out) > 1 else out[0]
+
     def attention(
         self,
         layer: int,
@@ -286,17 +305,6 @@ class Model:
 
         # Several query heads share one KV head.
         q = q.view(n, c.num_kv_heads, c.queries_per_kv_head, c.head_dim)
-        out = []
-        if batch.decodes is not None:
-            y = decode_attention(
-                q[: batch.num_decodes], keys, values, batch.decodes.blocks, batch.decodes.lengths
-            )
-            out.append(y.reshape(batch.num_decodes, -1))
-        if batch.chunks:
-            y = self.prompt_attention(
-                q[batch.num_decodes :], keys, values, batch.chunks, pool.block_size
-            )
-            out.append(y.reshape(n - batch.num_decodes, -1))
-        y = torch.cat(out) if len(out) > 1 else out[0]
+        y = self.look_back(q, keys, values, batch, pool.block_size, decode_attention).reshape(n, -1)
         o_proj = self.w[f"model.layers.{layer}.self_attn.o_proj.weight"]
         return self.add_up(self.adapted("o", layer, y, batch, o_proj))
