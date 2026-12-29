@@ -457,7 +457,7 @@ def main() -> None:
         "at-once": [AT_ONCE],
         "same-machine": [VLLM, PATCH, SAME_MACHINE],
         "fused": [WATCH, FUSED, VLLM, PATCH, TRACE],
-        "fused-serving": [VLLM, PATCH, WATCH, FUSED_SERVING],
+        "fused-serving": [HUGGING_FACE, VLLM, PATCH, WATCH, FUSED_SERVING],
     }
     if args.only in (["tune"], ["prompt-attention"]):  # without all the other tests
         chosen = {"tune": [TUNE], "prompt-attention": [PROMPT_ATTENTION]}[args.only[0]]

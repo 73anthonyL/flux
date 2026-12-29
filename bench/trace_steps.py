@@ -48,11 +48,12 @@ class Flux:
         from flux.graphs import CudaRecorder
         from flux.kv_cache import KVCache
         from flux.passes import Separate
+        from flux.prompt_attention import CopyingAttention
         from flux.scheduler import SchedulerConfig
 
         model = load(args.model, "cuda", torch.float16)
         if args.separate:
-            model.passes = Separate()
+            model.passes, model.prompt_attention = Separate(), CopyingAttention()
         blocks = TorchExecutor.blocks_that_fit(model.config, BLOCK, int(args.kv_gb * 1e9), 2)
         record = CudaRecorder() if args.graphs else None
         executor = TorchExecutor(model, blocks, BLOCK, record=record)
@@ -62,6 +63,7 @@ class Flux:
         self.new = lambda: Engine(executor, KVCache(blocks, BLOCK, prefix_caching=False), config)
         self.settings = {
             "passes": type(model.passes).__name__,
+            "prompt_attention": type(model.prompt_attention).__name__,
             "graphs": args.graphs,
             "overlap": args.overlap,
         }
@@ -207,7 +209,9 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=12)
     parser.add_argument("--rounds", type=int, default=2)
     parser.add_argument("--kv-gb", type=float, default=4.0)
-    parser.add_argument("--separate", action="store_true", help="flux without its fused kernels")
+    parser.add_argument(
+        "--separate", action="store_true", help="flux before passes.cu and prompt_attention.cu"
+    )
     parser.add_argument("--graphs", action="store_true", help="flux with recorded decode steps")
     parser.add_argument("--overlap", action="store_true", help="flux with overlapped steps")
     parser.add_argument("--no-graphs", action="store_true", help="vLLM without CUDA graphs")

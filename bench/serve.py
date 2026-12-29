@@ -34,6 +34,7 @@ from flux.kv_cache import KVCache
 from flux.metrics import summarize
 from flux.paged_attention import GatherAttention
 from flux.passes import Separate
+from flux.prompt_attention import CopyingAttention
 from flux.scheduler import Policy, Request, SchedulerConfig
 
 BLOCK = 16
@@ -43,7 +44,7 @@ Save = Callable[[float | None, Run, dict], None]
 def serve_flux(args: argparse.Namespace, save: Save) -> None:
     model = load(args.model, args.device, getattr(torch, args.dtype))
     if args.separate:
-        model.passes = Separate()
+        model.passes, model.prompt_attention = Separate(), CopyingAttention()
     blocks = TorchExecutor.blocks_that_fit(model.config, BLOCK, int(args.kv_gb * 1e9), 2)
     settings = SchedulerConfig(
         max_running=args.max_running,
@@ -64,6 +65,7 @@ def serve_flux(args: argparse.Namespace, save: Save) -> None:
         "graphs": args.graphs,
         "decode_attention": type(executor.decode_attention).__name__,
         "passes": type(model.passes).__name__,
+        "prompt_attention": type(model.prompt_attention).__name__,
     }
 
     def run(workload: str, seed: int, rate: float | None = None) -> Run:
@@ -163,7 +165,9 @@ def main() -> None:
     flux.add_argument("--max-running", type=int, default=SchedulerConfig.max_running)
     flux.add_argument("--overlap", action="store_true")
     flux.add_argument("--graphs", action="store_true", help="record decode steps, see graphs.py")
-    flux.add_argument("--separate", action="store_true", help="without the kernels of passes.cu")
+    flux.add_argument(
+        "--separate", action="store_true", help="only kernels of PyTorch around decode attention"
+    )
     flux.add_argument("--first-token-target", type=float, help="see SchedulerConfig")
     other = parser.add_argument_group("vllm only")
     other.add_argument("--attention-backend")
