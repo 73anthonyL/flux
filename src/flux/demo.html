@@ -202,6 +202,8 @@ async function stream(options, on) {
   if (!done) throw new Error("the answer broke off");
 }
 
+const MOST = 400; // tokens of an answer
+
 /* Shows an answer as it comes. All times are in ms, from the clock of the page or of a recording. */
 function answer(began) {
   const box = $("answer"), gaps = [];
@@ -222,7 +224,13 @@ function answer(began) {
       const middle = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
       $("facts").textContent = `First word after ${(first / 1000).toFixed(2)} s` + (middle ? `, then one every ${middle.toFixed(0)} ms` : "") + `. ${pieces} so far` + (cuts ? `, ${cuts} ${cuts > 1 ? "deaths" : "death"} survived.` : ".");
     },
-    tokens() {},
+    tokens(n) {
+      const facts = $("facts");
+      facts.textContent = facts.textContent.replace("so far", "in all");
+      if (n >= MOST) facts.textContent += ` The demo ends every answer after ${MOST} tokens.`;
+      const cut = box.querySelector(".cut"); // on a phone, the box has scrolled past it
+      if (cut) box.scrollTop += cut.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2;
+    },
   };
 }
 
@@ -265,7 +273,7 @@ $("ask").addEventListener("submit", (event) => {
   alone(async () => {
     const messages = [{ role: "user", content: $("prompt").value }];
     try {
-      await stream({ messages, max_tokens: 400, temperature: 0.7, guess_ahead: false }, answer(performance.now()));
+      await stream({ messages, max_tokens: MOST, temperature: 0.7, guess_ahead: false }, answer(performance.now()));
     } catch (error) {
       $("answer").append(el("span", { className: "cut", textContent: error.message }));
     }
@@ -278,7 +286,7 @@ $("race").addEventListener("click", () => alone(async () => {
   try {
     for (const name of ["plain", "guessing"]) {
       const on = run(name);
-      await stream({ messages: [{ role: "user", content }], max_tokens: 400, temperature: 0, guess_ahead: name === "guessing" }, on);
+      await stream({ messages: [{ role: "user", content }], max_tokens: MOST, temperature: 0, guess_ahead: name === "guessing" }, on);
       results.push(on.result());
     }
     verdict(...results);
@@ -410,6 +418,7 @@ function play() {
   const story = answer(0), runs = {}, results = [];
   for (const [at, state] of ask.states) plan.push([at, () => draw(state.servers, at)]);
   for (const [at, kind, what] of ask.events) plan.push([at, () => story[kind](what, at)]);
+  plan.push([ask.events.at(-1)[0] + 1, () => story.tokens(ask.tokens)]);
   const end = Math.max(...plan.map(([at]) => at));
   let offset = 0;
   for (const name of ["plain", "guessing"]) {
