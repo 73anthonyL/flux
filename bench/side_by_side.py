@@ -3,7 +3,8 @@
     python bench/side_by_side.py --model DIR --out results/t4_side_by_side.json
 
 The first waits for memory and the second for arithmetic. Whole steps with one after the other, and
-with both at once from two streams, launching one or the other first.
+with both at once from two streams, launching one or the other first. On a T4 this gained nothing
+(results/t4_run11/side_by_side.json), so the engine does one after the other.
 """
 
 from __future__ import annotations

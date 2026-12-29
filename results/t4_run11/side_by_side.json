@@ -1,0 +1,139 @@
+{
+ "note": "Whole steps on a T4 with attention for requests that write and for prompts one after the other, and at once from two streams. No gain: 0.8% less to 1.3% more time, where 1.5 to 2.5 ms less had been predicted, so flux does not do it. From bench/side_by_side.py at commit 7b8720c.",
+ "steps": [
+  {
+   "decodes": 4,
+   "history": 512,
+   "tokens": 252,
+   "context": 512,
+   "ms": {
+    "one after the other": 40.54139374999011,
+    "writing first": 40.581114000005414,
+    "reading first": 40.565686500002585
+   },
+   "same_bits": {
+    "one after the other": true,
+    "writing first": true,
+    "reading first": true
+   },
+   "largest_difference_of_logits": {
+    "one after the other": 0.0,
+    "writing first": 0.0,
+    "reading first": 0.0
+   }
+  },
+  {
+   "decodes": 8,
+   "history": 1024,
+   "tokens": 504,
+   "context": 1024,
+   "ms": {
+    "one after the other": 77.78894700000194,
+    "writing first": 77.64576050000471,
+    "reading first": 78.01866225000254
+   },
+   "same_bits": {
+    "one after the other": true,
+    "writing first": true,
+    "reading first": true
+   },
+   "largest_difference_of_logits": {
+    "one after the other": 0.0,
+    "writing first": 0.0,
+    "reading first": 0.0
+   }
+  },
+  {
+   "decodes": 8,
+   "history": 256,
+   "tokens": 504,
+   "context": 2048,
+   "ms": {
+    "one after the other": 84.91405200000202,
+    "writing first": 85.26137974999415,
+    "reading first": 85.70193699999606
+   },
+   "same_bits": {
+    "one after the other": true,
+    "writing first": true,
+    "reading first": true
+   },
+   "largest_difference_of_logits": {
+    "one after the other": 0.0,
+    "writing first": 0.0,
+    "reading first": 0.0
+   }
+  },
+  {
+   "decodes": 16,
+   "history": 1024,
+   "tokens": 496,
+   "context": 512,
+   "ms": {
+    "one after the other": 86.94351649999987,
+    "writing first": 87.15050074999908,
+    "reading first": 87.47689649999302
+   },
+   "same_bits": {
+    "one after the other": true,
+    "writing first": true,
+    "reading first": true
+   },
+   "largest_difference_of_logits": {
+    "one after the other": 0.0,
+    "writing first": 0.0,
+    "reading first": 0.0
+   }
+  },
+  {
+   "decodes": 64,
+   "history": 256,
+   "tokens": 448,
+   "context": 1024,
+   "ms": {
+    "one after the other": 96.84022999999797,
+    "writing first": 96.05927024999517,
+    "reading first": 97.52638474999742
+   },
+   "same_bits": {
+    "one after the other": true,
+    "writing first": true,
+    "reading first": true
+   },
+   "largest_difference_of_logits": {
+    "one after the other": 0.0,
+    "writing first": 0.0,
+    "reading first": 0.0
+   }
+  },
+  {
+   "decodes": 64,
+   "history": 1024,
+   "tokens": 448,
+   "context": 1024,
+   "ms": {
+    "one after the other": 112.44398750000073,
+    "writing first": 112.986761749994,
+    "reading first": 113.91704150000237
+   },
+   "same_bits": {
+    "one after the other": true,
+    "writing first": true,
+    "reading first": true
+   },
+   "largest_difference_of_logits": {
+    "one after the other": 0.0,
+    "writing first": 0.0,
+    "reading first": 0.0
+   }
+  }
+ ],
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ }
+}
