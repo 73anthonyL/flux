@@ -1,0 +1,26 @@
+{
+ "predicted": true,
+ "note": "All parts of prompts of a step in one launch, before it was measured. In results of the trace beside vLLM (2026-12-28, 18:15), a full step had one launch for a long part (12.9 ms in 28 layers) and one for the short end of another prompt (3.2 ms), which made only 6 blocks for 40 processors. In one launch the short one should be almost free, because it runs on idle processors.",
+ "us_per_layer": [
+  {
+   "tokens_behind": [
+    [
+     32,
+     2016
+    ],
+    [
+     480,
+     0
+    ]
+   ],
+   "apart": 240,
+   "joined": 170
+  },
+  {
+   "tokens_behind": "8 x [64, 0]",
+   "apart": 260,
+   "joined": 50
+  }
+ ],
+ "8 requests and prompts, step_to_vllm": 1.01
+}

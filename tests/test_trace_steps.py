@@ -41,6 +41,7 @@ def test_time_and_launches_are_given_per_step():
         ("merge_splits(Partial const*, __half*, int)", "attention"),
         ("void at::native::mem_eff_attention::attention_kernel<...>", "attention"),
         ("flashinfer::BatchDecodeWithPagedKVCacheKernel", "attention"),
+        ("void attend<Shape<32, 8> >(__half const*, __half const*)", "attention"),
         ("triton_poi_fused_mul_silu_0", "between"),
         ("rotate_and_store(__half const*)", "between"),
         ("gated(__half const*)", "between"),

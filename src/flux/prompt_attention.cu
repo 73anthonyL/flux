@@ -1,4 +1,4 @@
-// Attention for a part of a prompt: many tokens in a row that look back at the same history.
+// Attention for parts of prompts: many tokens in a row that look back at the same history.
 //
 // Here the arithmetic is the limit and not the memory, unlike in paged_attention.cu. For Qwen2.5-1.5B,
 // 512 tokens behind 1024 others take 3.2 billion multiply-adds per layer. So this uses the tensor
@@ -17,6 +17,9 @@
 // Shared memory has 32 banks, and lanes that want different words of the same bank take turns. So the
 // lanes that copy at the same time write next to each other as well. And every thread starts all of
 // its loads before it waits for the first. Without these two, a tile took more than twice as long.
+//
+// One launch computes the chunks of all prompts in a step. A short one behind a long history makes few
+// blocks, which then run beside those of the others.
 //
 // Each warp has ROWS queries of one head. The softmax is computed online, as in paged_attention.metal.
 //
@@ -55,15 +58,27 @@ __device__ __forceinline__ void copy(unsigned (&to)[4], const uint4* from) {
 
 __device__ __forceinline__ int smaller(int a, int b) { return a < b ? a : b; }
 
+struct Chunk {
+  const int* table;  // the blocks of its history, up to its last token
+  int row;           // of its first token in q and out
+  int tokens;
+  int start;         // position of the first token
+  int first_block;   // of those that compute it
+};
+
+constexpr int MOST_CHUNKS = 64;  // the arguments of a kernel must not exceed 4 KB
+struct Chunks {
+  int count;
+  Chunk at[MOST_CHUNKS];
+};
+
 template <class Shape>
 __global__ void attend(
     const __half* __restrict__ q,       // [tokens, kv_heads, queries, DIM]
     const __half* __restrict__ keys,    // [slots, kv_heads, DIM]
     const __half* __restrict__ values,  // [slots, kv_heads, DIM]
-    const int* __restrict__ table,      // [blocks]
     __half* __restrict__ out,           // [tokens, kv_heads, queries, DIM]
-    int start,                          // position of the first token
-    int tokens, int kv_heads, int queries, int block_size) {
+    const Chunks chunks, int kv_heads, int queries, int block_size) {
   __shared__ uint4 some_keys[SLICES][PARTS][8];       // [token], for 4 lanes each
   __shared__ uint4 some_values[SLICES][PARTS][4][2];  // [pair of tokens][half of the channels]
   constexpr int ROWS = Shape::ROWS, WARPS = Shape::WARPS;
@@ -75,12 +90,18 @@ __global__ void attend(
   const int quad = lane / 4;       // a row of the left input, or a column of the right one
   const int column = lane % 4 * 2;
 
+  int c = chunks.count - 1;
+  while (blockIdx.x < chunks.at[c].first_block) c--;
+  const Chunk& chunk = chunks.at[c];
+  const int* const table = chunk.table;
+  const int tokens = chunk.tokens, start = chunk.start, block = blockIdx.x - chunk.first_block;
+
   // The warps of a block share a KV head and, as far as possible, their tokens.
   const int groups = (tokens + ROWS - 1) / ROWS;
   const int warps = groups * queries;
   const int blocks_per_head = (warps + WARPS - 1) / WARPS;
-  const int head = blockIdx.x / blocks_per_head;
-  const int first_warp = blockIdx.x % blocks_per_head * WARPS;
+  const int head = block / blocks_per_head;
+  const int first_warp = block % blocks_per_head * WARPS;
   const int warp = smaller(first_warp + threadIdx.x / 32, warps - 1);
   const int last_group = smaller(first_warp + WARPS - 1, warps - 1) / queries;
   const int context = start + smaller(tokens, (last_group + 1) * ROWS);
@@ -93,7 +114,8 @@ __global__ void attend(
   for (int r = 0; r < 2 * STACKS; r++) {
     // Rows past the end repeat the last token.
     row[r] = smaller(warp / queries * ROWS + quad + 8 * r, tokens - 1);
-    place[r] = (((long long)row[r] * kv_heads + head) * queries + warp % queries) * DIM + column;
+    const long long heads = (long long)(chunk.row + row[r]) * kv_heads + head;
+    place[r] = (heads * queries + warp % queries) * DIM + column;
     peak[r] = -INFINITY;
     total[r] = 0;
     #pragma unroll
@@ -237,14 +259,21 @@ __global__ void attend(
 }
 
 #ifdef LAUNCH
-extern "C" int launch_attend(const void* q, const void* keys, const void* values, const void* table,
-                             void* out, int start, int tokens, int kv_heads, int queries,
+extern "C" int launch_attend(const void* q, const void* keys, const void* values, void* out,
+                             const Chunk* chunk, int count, int kv_heads, int queries,
                              int block_size, int rows, int warps, void* stream) {
-  const int per_head = ((tokens + rows - 1) / rows * queries + warps - 1) / warps;
-#define ATTEND(shape)                                                                        \
-  LAUNCH_ON(shape::WARPS * 32, attend<shape>, per_head * kv_heads, (const __half*)q,          \
-            (const __half*)keys, (const __half*)values, (const int*)table, (__half*)out, start, \
-            tokens, kv_heads, queries, block_size)
+  Chunks chunks;
+  chunks.count = count;
+  int blocks = 0;
+  for (int c = 0; c < count; c++) {
+    chunks.at[c] = chunk[c];
+    chunks.at[c].first_block = blocks;
+    const int groups = (chunk[c].tokens + rows - 1) / rows;
+    blocks += (groups * queries + warps - 1) / warps * kv_heads;
+  }
+#define ATTEND(shape)                                                                    \
+  LAUNCH_ON(shape::WARPS * 32, attend<shape>, blocks, (const __half*)q, (const __half*)keys, \
+            (const __half*)values, (__half*)out, chunks, kv_heads, queries, block_size)
   using Large = Shape<32, 8>;
   using Medium = Shape<16, 8>;
   using Small = Shape<16, 4>;

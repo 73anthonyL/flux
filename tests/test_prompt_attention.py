@@ -15,7 +15,9 @@ from flux.config import QWEN2_5_1_5B
 from flux.paged_attention import gather
 from flux.prompt_attention import (
     CUDA_SHAPES,
+    MOST_CHUNKS,
     CopyingAttention,
+    PromptChunk,
     TensorCoreAttention,
     best_prompt_attention,
     causal_mask,
@@ -32,6 +34,7 @@ nvidia = pytest.mark.skipif(
 class Emulated(TensorCoreAttention):
     def __init__(self, library, config, shape: tuple[int, int]) -> None:
         self.library, self.dim, self.only = library, config.head_dim, shape
+        self._chunks = None
 
     def shape(self, *_) -> tuple[int, int]:
         return self.only
@@ -58,55 +61,58 @@ def libraries(tmp_path_factory):
     }
 
 
-def case(config, start: int, tokens: int, device: str, spread: float = 1.0, block: int = BLOCK):
-    g = torch.Generator().manual_seed(1000 * start + tokens)
-    heads = config.num_kv_heads
-    needed, num_blocks = -(-(start + tokens) // block), 60
+def case(config, parts, device: str = "cpu", spread: float = 1.0, block: int = BLOCK):
+    """Queries, keys and values, and a chunk for each part (position of its first token, tokens)."""
+    g = torch.Generator().manual_seed(sum(1000 * start + tokens for start, tokens in parts))
+    heads, sharing = config.num_kv_heads, config.queries_per_kv_head
+    needed = [-(-(start + tokens) // block) for start, tokens in parts]
+    num_blocks = sum(needed) + 9
     shape = (num_blocks * block, heads, config.head_dim)
-    keys, values = (torch.randn(shape, generator=g) * spread for _ in "kv")
-    q = torch.randn((tokens, heads, config.queries_per_kv_head, config.head_dim), generator=g)
-    # Whoever reads past the end of the table ends far outside of the memory.
-    table = torch.randperm(num_blocks, generator=g)[: needed + 8].int()
-    table[needed:] = 2**24
-    blocks = table[:needed]
-    # What nobody may see is large enough to be noticed.
-    last = (start + tokens - 1) % block + 1
-    keys[int(blocks[-1]) * block + last : (int(blocks[-1]) + 1) * block] = 90.0
-    return *(
-        (x * s).half().to(device) for x, s in ((q, spread), (keys, 1), (values, 1))
-    ), blocks.to(device)
+    keys, values = (torch.randn(shape, generator=g) * s for s in (spread, 1))
+    q = torch.randn((sum(n for _, n in parts), heads, sharing, config.head_dim), generator=g)
+    # Whoever reads past the end of a table ends far outside of the memory.
+    tables = torch.randperm(num_blocks, generator=g).int().split([*needed, 9])
+    row, chunks = 7, []  # behind some tokens that are not in chunks
+    for (start, tokens), blocks in zip(parts, tables[:-1], strict=True):
+        table = F.pad(blocks, (0, 8), value=2**24).to(device)
+        chunks.append(PromptChunk(row, row + tokens, table[: len(blocks)], start))
+        row += tokens
+        # What nobody may see is large enough to be noticed.
+        last = (start + tokens - 1) % block + 1
+        keys[int(blocks[-1]) * block + last : (int(blocks[-1]) + 1) * block] = 90.0
+    return *(x.half().to(device) for x in (q * spread, keys, values)), chunks
 
 
-def exact(q, keys, values, blocks, start: int, block: int = BLOCK) -> torch.Tensor:
-    q, keys, values, blocks = (
-        q.cpu().float(),
-        keys.cpu().float(),
-        values.cpu().float(),
-        blocks.cpu(),
-    )
-    k, v = (gather(x, blocks, block)[:, None] for x in (keys, values))
-    mask = causal_mask(start, len(q), k.shape[-2], q)
-    y = F.scaled_dot_product_attention(q.permute(1, 2, 0, 3), k, v, attn_mask=mask)
-    return y.permute(2, 0, 1, 3)
+def exact(q, keys, values, chunks, block: int = BLOCK) -> torch.Tensor:
+    out, (q, keys, values) = [], (x.cpu().float() for x in (q, keys, values))
+    for c in chunks:
+        k, v = (gather(x, c.blocks.cpu(), block)[:, None] for x in (keys, values))
+        rows = q[c.begin - chunks[0].begin : c.end - chunks[0].begin]
+        mask = causal_mask(c.start, len(rows), k.shape[-2], rows)
+        y = F.scaled_dot_product_attention(rows.permute(1, 2, 0, 3), k, v, attn_mask=mask)
+        out.append(y.permute(2, 0, 1, 3))
+    return torch.cat(out)
 
 
-CASES = {  # position of the first token, tokens, how far apart the scores are
-    "one token": (0, 1, 1.0),
-    "one token behind others": (70, 1, 1.0),
-    "two": (31, 2, 1.0),
-    "a full warp from the start": (0, 16, 1.0),
-    "one more than a warp": (5, 17, 1.0),
-    "tiles and blocks end elsewhere": (43, 50, 1.0),
-    "one score dominates": (20, 40, 4.0),
+CASES = {  # for each chunk the position of its first token and its tokens; the spread of the scores
+    "one token": ([(0, 1)], 1.0),
+    "one token behind others": ([(70, 1)], 1.0),
+    "two": ([(31, 2)], 1.0),
+    "a full warp from the start": ([(0, 16)], 1.0),
+    "one more than a warp": ([(5, 17)], 1.0),
+    "tiles and blocks end elsewhere": ([(43, 50)], 1.0),
+    "one score dominates": ([(20, 40)], 4.0),
+    "the end of one prompt and the start of another": ([(90, 6), (0, 43)], 1.0),
+    "five prompts": ([(0, 1), (3, 33), (64, 16), (0, 20), (17, 2)], 1.0),
 }
 
 
 def check(kernel, config, name: str, device: str) -> None:
-    start, tokens, spread = CASES[name]
-    q, keys, values, blocks = case(config, start, tokens, device, spread)
-    actual = kernel(q, keys, values, blocks, start, BLOCK)
+    parts, spread = CASES[name]
+    q, keys, values, chunks = case(config, parts, device, spread)
+    actual = kernel(q, keys, values, chunks, BLOCK)
     assert actual.shape == q.shape
-    expected = exact(q, keys, values, blocks, start)
+    expected = exact(q, keys, values, chunks)
     torch.testing.assert_close(actual.cpu().float(), expected, atol=4e-3 * spread, rtol=2e-3)
 
 
@@ -136,38 +142,46 @@ def test_copying_is_exact(name):
 
 def test_blocks_of_another_size(libraries):
     kernel = Emulated(libraries[SMALL.head_dim], SMALL, (16, 4))
-    q, keys, values, blocks = case(SMALL, 9, 20, "cpu", block=4)
-    actual = kernel(q, keys, values, blocks, 9, 4).float()
-    torch.testing.assert_close(actual, exact(q, keys, values, blocks, 9, 4), atol=4e-3, rtol=2e-3)
+    given = case(SMALL, [(9, 20), (2, 5)], block=4)
+    actual = kernel(*given, 4).float()
+    torch.testing.assert_close(actual, exact(*given, 4), atol=4e-3, rtol=2e-3)
 
 
 def test_queries_that_lie_apart(libraries):
-    """The queries of a chunk are a part of those of the batch, and may be a view of more."""
+    """The queries of the chunks are a part of those of the batch, and may be a view of more."""
     kernel = Emulated(libraries[SMALL.head_dim], SMALL, (16, 4))
-    q, *rest = case(SMALL, 3, 18, "cpu")
+    q, *rest = case(SMALL, [(3, 18)])
     apart = torch.stack((q, -q), dim=1)[:, 0]
     assert not apart.is_contiguous()
-    assert kernel(apart, *rest, 3, BLOCK).equal(kernel(q, *rest, 3, BLOCK))
+    assert kernel(apart, *rest, BLOCK).equal(kernel(q, *rest, BLOCK))
 
 
-def test_the_latest_mask_is_not_used_for_another_prompt():
-    copying = CopyingAttention()
-    for start, tokens in ((0, 20), (0, 20), (4, 20), (4, 16), (0, 20), (0, 19)):
-        q, keys, values, blocks = case(SMALL, start, tokens, "cpu")
-        actual = copying(q, keys, values, blocks, start, BLOCK).float()
-        expected = exact(q, keys, values, blocks, start)
-        torch.testing.assert_close(actual, expected, atol=4e-3, rtol=2e-3)
+def test_more_chunks_than_fit_into_one_launch(libraries):
+    kernel = Emulated(libraries[SMALL.head_dim], SMALL, (16, 4))
+    given = case(SMALL, [(n % 5, 1 + n % 3) for n in range(MOST_CHUNKS + 3)])
+    assert len(kernel.launches(given[-1], BLOCK, 2, 3)) == 2
+    torch.testing.assert_close(kernel(*given, BLOCK).float(), exact(*given), atol=4e-3, rtol=2e-3)
+
+
+def test_nothing_is_kept_for_the_chunks_of_another_step(libraries):
+    for attention in (CopyingAttention(), Emulated(libraries[SMALL.head_dim], SMALL, (16, 4))):
+        for start, tokens in ((0, 20), (0, 20), (4, 20), (4, 16), (0, 20), (0, 19)):
+            given = case(SMALL, [(start, tokens)])
+            for _ in range(2):  # layers
+                actual = attention(*given, BLOCK).float()
+                torch.testing.assert_close(actual, exact(*given), atol=4e-3, rtol=2e-3)
 
 
 def test_more_queries_share_a_copy_if_there_are_enough_blocks():
     shape = object.__new__(TensorCoreAttention).shape
-    chosen = {n: shape(n, kv_heads=2, sharing=6) for n in (1, 208, 209, 256, 416, 417, 2048)}
+    chosen = {n: shape([n], kv_heads=2, sharing=6) for n in (1, 208, 209, 256, 416, 417, 2048)}
     small, medium, large = (16, 4), (16, 8), (32, 8)
     assert chosen == {
         1: small, 208: small, 209: medium, 256: medium, 416: medium, 417: large, 2048: large
     }  # fmt: skip
-    assert shape(256, kv_heads=8, sharing=4) == large
-    assert (shape(80, kv_heads=8, sharing=4), shape(64, kv_heads=8, sharing=4)) == (medium, small)
+    assert shape([256], kv_heads=8, sharing=4) == large
+    assert (shape([80], kv_heads=8, sharing=4), shape([64], 8, 4)) == (medium, small)
+    assert (shape([100, 60, 60], 2, 6), shape([16] * 10, 2, 6)) == (medium, medium)
 
 
 def test_the_chosen_shape_is_the_one_that_runs():
@@ -176,7 +190,8 @@ def test_the_chosen_shape_is_the_one_that_runs():
     kernel.library = SimpleNamespace(launch_attend=lambda *a: launched.append(a[-3:-1]) or 0)
     kernel.dim = SMALL.head_dim
     for kernel.only in CUDA_SHAPES:
-        kernel(*case(SMALL, 0, 20, "cpu"), 0, BLOCK)
+        kernel._chunks = None
+        kernel(*case(SMALL, [(0, 20)]), BLOCK)
     assert [tuple(x.value for x in sizes) for sizes in launched] == [*CUDA_SHAPES]
 
 
@@ -199,15 +214,16 @@ def test_only_gpus_with_tensor_cores_get_the_kernel(monkeypatch):
 
 def test_what_the_kernel_would_misread_is_refused(libraries):
     kernel = Emulated(libraries[SMALL.head_dim], SMALL, (16, 4))
-    q, keys, values, blocks = case(SMALL, 0, 20, "cpu")
+    q, keys, values, (chunk,) = case(SMALL, [(0, 20)])
     with pytest.raises(TypeError, match="float16"):
-        kernel(q.float(), keys, values, blocks, 0, BLOCK)
+        kernel(q.float(), keys, values, [chunk], BLOCK)
     with pytest.raises(TypeError, match="int32"):
-        kernel(q, keys, values, blocks.long(), 0, BLOCK)
-    with pytest.raises(ValueError, match="another size"):
-        kernel(q, keys, values, blocks, 13, BLOCK)
-    with pytest.raises(ValueError, match="another size"):
-        kernel(q[..., :16], keys, values, blocks, 0, BLOCK)
+        kernel(q, keys, values, [replace(chunk, blocks=chunk.blocks.long())], BLOCK)
+    with pytest.raises(ValueError, match="more tokens than its blocks"):
+        kernel(q, keys, values, [replace(chunk, start=13)], BLOCK)
+    for other in (q[..., :16], q[:19]):
+        with pytest.raises(ValueError, match="another size"):
+            kernel(other, keys, values, [chunk], BLOCK)
 
 
 def stays_in_registers(ptx: str) -> None:

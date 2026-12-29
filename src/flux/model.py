@@ -22,7 +22,7 @@ from .config import ModelConfig
 from .invariant import Invariant
 from .paged_attention import DecodeAttention
 from .passes import Passes, best_passes
-from .prompt_attention import PromptAttention, best_prompt_attention
+from .prompt_attention import PromptAttention, PromptChunk, best_prompt_attention
 from .quantized import FourBit, best_product, quantize
 
 
@@ -32,16 +32,6 @@ class DecodeGroup:
 
     blocks: Tensor  # [requests, blocks], int32, short tables padded with block 0
     lengths: Tensor  # [requests], int32, history including the new token
-
-
-@dataclass(frozen=True)
-class PromptChunk:
-    """Several consecutive tokens of one request."""
-
-    begin: int  # position of its tokens in the packed batch
-    end: int
-    blocks: Tensor  # [blocks], int32
-    start: int  # position of its first token in the prompt
 
 
 @dataclass(frozen=True)
@@ -302,11 +292,11 @@ class Model:
                 q[: batch.num_decodes], keys, values, batch.decodes.blocks, batch.decodes.lengths
             )
             out.append(y.reshape(batch.num_decodes, -1))
-        for chunk in batch.chunks:
+        if batch.chunks:
             y = self.prompt_attention(
-                q[chunk.begin : chunk.end], keys, values, chunk.blocks, chunk.start, pool.block_size
+                q[batch.num_decodes :], keys, values, batch.chunks, pool.block_size
             )
-            out.append(y.reshape(chunk.end - chunk.begin, -1))
+            out.append(y.reshape(n - batch.num_decodes, -1))
         y = torch.cat(out) if len(out) > 1 else out[0]
         o_proj = self.w[f"model.layers.{layer}.self_attn.o_proj.weight"]
         return self.add_up(self.adapted("o", layer, y, batch, o_proj))

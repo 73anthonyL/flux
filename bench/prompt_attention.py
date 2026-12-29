@@ -2,8 +2,8 @@
 
     python bench/prompt_attention.py --model DIR --out results/t4_run11/prompt_attention.json
 
-First one layer, for prompts of several lengths, with the error of both against float32. Then whole
-steps with both. The versions take turns, so that a change of the clock hits all of them.
+First one layer, for one part of a prompt and for several, with the error of both against float32.
+Then whole steps with both. The versions take turns, so that a change of the clock hits all of them.
 """
 
 from __future__ import annotations
@@ -22,12 +22,31 @@ from passes import variant, whole_steps
 from flux.config import ModelConfig
 from flux.paged_attention import gather
 from flux.passes import Separate
-from flux.prompt_attention import CUDA_SHAPES, CopyingAttention, TensorCoreAttention, causal_mask
+from flux.prompt_attention import (
+    CUDA_SHAPES,
+    CopyingAttention,
+    PromptChunk,
+    TensorCoreAttention,
+    causal_mask,
+)
 
 BLOCK = 16
-TOKENS = (1, 8, 32, 64, 128, 256, 448, 512)
-BEHIND = (0, 512, 1536, 3584)
-TABLES = 8  # different histories in turn, or all of it would stay in the cache of the GPU
+# For each part of a prompt its tokens, and how many of the same prompt come before them.
+ONE = [[(n, behind)] for n in (1, 32, 64, 128, 256, 512) for behind in (0, 512, 1536, 3584)]
+SEVERAL = [
+    [(32, 2016), (480, 0)],  # the end of a long prompt, and the start of the next
+    [(128, 1920), (384, 0)],
+    [(256, 1792), (256, 0)],
+    [(384, 1664), (128, 0)],
+    [(480, 1536), (32, 0)],
+    [(200, 312), (312, 0)],
+    [(128, 0)] * 4,  # short prompts
+    [(64, 0)] * 8,
+    [(64, 1024)] * 4,  # new messages in chats whose history is in the cache
+    [(128, 2048)] * 4,
+    [(32, 512)] * 16,
+]
+LAYERS = 8  # with keys and values of their own, or all of them would stay in the cache of the GPU
 
 
 class Fixed(TensorCoreAttention):
@@ -39,45 +58,66 @@ class Fixed(TensorCoreAttention):
         return self.only
 
 
-def exact(q, keys, values, blocks, start: int) -> torch.Tensor:
-    k, v = (gather(x, blocks, BLOCK)[:, None].float() for x in (keys, values))
-    y = q.float().permute(1, 2, 0, 3)
-    mask = causal_mask(start, len(q), k.shape[-2], y)
-    scores = y @ k.transpose(-1, -2) / q.shape[-1] ** 0.5 + mask
-    return (scores.softmax(-1) @ v).permute(2, 0, 1, 3)
+class Apart(TensorCoreAttention):
+    """A launch for every chunk, in the shape that suits it."""
+
+    def launches(self, chunks, *sizes) -> list[tuple]:
+        launches = []
+        for chunk in chunks:
+            ((only,), *rest) = super().launches([chunk], *sizes)[0]
+            only.row = chunk.begin - chunks[0].begin
+            launches.append(((type(only) * 1)(only), *rest))
+        return launches
+
+
+def exact(q, keys, values, chunks) -> torch.Tensor:
+    out = []
+    for c in chunks:
+        k, v = (gather(x, c.blocks, BLOCK)[:, None].float() for x in (keys, values))
+        y = q[c.begin : c.end].float().permute(1, 2, 0, 3)
+        mask = causal_mask(c.start, c.end - c.begin, k.shape[-2], y)
+        scores = y @ k.transpose(-1, -2) / q.shape[-1] ** 0.5 + mask
+        out.append((scores.softmax(-1) @ v).permute(2, 0, 1, 3))
+    return torch.cat(out)
 
 
 def alone(config: ModelConfig, rounds: int) -> list[dict]:
     copying, kernel = CopyingAttention(), TensorCoreAttention(config)
-    versions = {"copying": copying, "kernel": kernel}
+    versions = {"copying": copying, "apart": Apart(config), "kernel": kernel}
     versions |= {f"{rows} x {warps}": Fixed(config, (rows, warps)) for rows, warps in CUDA_SHAPES}
-    longest, heads = max(BEHIND) + max(TOKENS), config.num_kv_heads
-    num_blocks = TABLES * -(-longest // BLOCK)
-    keys, values = (
-        torch.randn((num_blocks * BLOCK, heads, config.head_dim), device="cuda").half()
-        for _ in "kv"
-    )
-    order, rows = torch.randperm(num_blocks).int().cuda().view(TABLES, -1), []
-    for tokens, start in itertools.product(TOKENS, BEHIND):
-        q = torch.randn((tokens, heads, config.queries_per_kv_head, config.head_dim)).half().cuda()
-        tables = [t[: -(-(start + tokens) // BLOCK)] for t in order]
+    heads, sharing = config.num_kv_heads, config.queries_per_kv_head
+    num_blocks = max(sum(-(-(n + b) // BLOCK) for n, b in parts) for parts in ONE + SEVERAL)
+    shape = (num_blocks * BLOCK, heads, config.head_dim)
+    pools = [[torch.randn(shape, device="cuda").half() for _ in "kv"] for _ in range(LAYERS)]
+    order, rows = torch.randperm(num_blocks).int().cuda(), []
+    for parts in ONE + SEVERAL:
+        tokens = [n for n, _ in parts]
+        needed = [-(-(n + behind) // BLOCK) for n, behind in parts]
+        tables = order[: sum(needed)].split(needed)
+        ends = [*itertools.accumulate(tokens)]
+        chunks = [
+            PromptChunk(end - n, end, table, behind)
+            for end, table, (n, behind) in zip(ends, tables, parts, strict=True)
+        ]
+        q = torch.randn((ends[-1], heads, sharing, config.head_dim)).half().cuda()
 
-        def layer(version, q=q, tables=tables, start=start) -> None:
-            for table in tables:
-                version(q, keys, values, table, start, BLOCK)
+        def layers(version, q=q, chunks=chunks) -> None:
+            for keys, values in pools:
+                version(q, keys, values, chunks, BLOCK)
 
-        calls = [lambda v=v: layer(v) for v in versions.values()]
-        times = [1e6 * t / TABLES for t in compare(calls, "cuda", calls=2, rounds=rounds)]
-        true = exact(q, keys, values, tables[0], start)
+        calls = [lambda v=v: layers(v) for v in versions.values()]
+        times = [1e6 * t / LAYERS for t in compare(calls, "cuda", calls=2, rounds=rounds)]
+        true = exact(q, *pools[0], chunks)
         errors = {
-            n: float((v(q, keys, values, tables[0], start, BLOCK) - true).abs().max())
+            n: float((v(q, *pools[0], chunks, BLOCK) - true).abs().max())
             for n, v in (("copying", copying), ("kernel", kernel))
         }
         us = dict(zip(versions, times, strict=True))
-        chosen = kernel.shape(tokens, heads, config.queries_per_kv_head)
-        rows.append({"tokens": tokens, "behind": start, "us": us, "error": errors, "shape": chosen})
+        chosen = kernel.shape(tokens, heads, sharing)
+        rows.append({"tokens_behind": parts, "us": us, "error": errors, "shape": chosen})
+        name = f"{len(parts)} x {parts[0]}" if len({*parts}) == 1 else " ".join(map(str, parts))
         print(
-            f"{tokens:4} behind {start:4}  "
+            f"{name:24} "
             + "  ".join(f"{n} {t:.0f}" for n, t in us.items())
             + f"  {chosen}  errors {errors['copying']:.1e} {errors['kernel']:.1e}",
             flush=True,

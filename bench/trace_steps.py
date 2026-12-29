@@ -37,7 +37,7 @@ SCENES = {  # requests that write, their prompt, and whether prompts fill up eve
 LONG = 2048  # tokens of the prompts that fill up the steps
 KINDS = {
     "products": r"gemm|gemv|cublas|matmul",
-    "attention": r"scan_history|merge_splits|attention|prefill|decode|pagedkv|flashinfer|softmax",
+    "attention": r"scan_history|merge_splits|\battend\b|attention|flashinfer|softmax",
 }
 
 
