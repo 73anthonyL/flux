@@ -8,7 +8,7 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 
 | | On one Tesla T4 with Qwen2.5-1.5B-Instruct |
 |---|---|
-| [Throughput](#results-on-a-tesla-t4) | 1,146 tokens/s, 3.2 times Hugging Face's continuous batching |
+| [Throughput](#results-on-a-tesla-t4) | 1,319 tokens/s, 3.6 times Hugging Face's continuous batching |
 | [Attention kernel](docs/attention.md) | 3.4 to 5.7 times faster than copying the blocks first |
 | [Prefix cache](#results-on-a-tesla-t4) | First token after 0.10 s, not 2.1 s, when chats share 1,024 tokens |
 | [Guessing ahead](docs/guessing.md) | Code edits 3.8 times faster for one user, 1.7 times for eight |
@@ -17,7 +17,7 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | [Many versions of one model](docs/adapters.md) | 16 requests for 16 LoRA versions in one batch, 10 to 12 times faster than one version after the other |
 | [The same answer in any batch](docs/batch_invariance.md) | 24 of 24 sampled answers the same bit for bit, against 6 to 8 without, for steps that take 2.3 to 3.3 times as long |
 | [Cost model](docs/cost_model.md) | 6.6% median error on steps it was not fitted to, worse on served traffic |
-| [Against vLLM](#against-vllm) | On the same T4, vLLM is faster on most measures: 7 to 10% between tokens, and it takes 1.13 to 1.17 times the load of recorded traffic |
+| [Against vLLM](#against-vllm) | On the same T4, vLLM is 4 to 9% faster between tokens and takes 1.03 to 1.09 times the load of recorded traffic. flux returns the first token sooner |
 
 | | Of the server and the router, on an M1 |
 |---|---|
@@ -55,31 +55,33 @@ same engine with one thing changed:
 | No prefix cache | 121 ms | 145 ms | 2.1 s |
 | Static batching | 32 ms | 45 ms | 6.4 s |
 
-- **Offline, against Hugging Face's continuous batching:** 1146 against 362 tokens/s for 64
-  prompts of random tokens, with 61 of 64 outputs identical. A [later run](results/t4_run9/vs_hf.json)
-  gave 1184 against 370, and 64 of 64. In the 3 of the first run the engines split
+- **Offline, against Hugging Face's continuous batching:** [1,319 against 363 tokens/s](results/t4_run11/vs_hf.json)
+  for 64 prompts of random tokens, with the same 64 outputs. Two earlier versions of flux gave 1,146 and
+  [1,184](results/t4_run9/vs_hf.json). In the first of them 3 of the 64 outputs differed. The engines split
   where the two likeliest tokens were at most 0.011 apart in float32, which float16 rounding can
   turn around. For scale, the median gap in the one that agreed for 41 tokens first was 0.71.
 
 ### Against vLLM
 
-vLLM 0.36.0 is faster on most measures. Both took turns on one T4, twice. Each cell is flux, then
-vLLM, in milliseconds, as the mean of the two turns ([numbers](results/t4_run8/serving.json)):
+vLLM 0.36.0 is faster between tokens. flux returns the first token sooner. Both took turns on one T4,
+twice. Each cell is flux, then vLLM, in milliseconds, as the mean of the two turns
+([numbers](results/t4_run11/serving.json)):
 
 | | Median gap | 99th percentile gap | Median time to first token | 95th percentile |
 |---|---|---|---|---|
-| Light chat | 17.8 / **16.1** | 75 / **58** | **62** / 84 | 306 / **287** |
-| Heavy chat | 25.1 / **23.6** | 106 / **94** | **103** / 125 | 465 / **414** |
-| Shared-prompt chat | 22.3 / **20.5** | 110 / **93** | **94** / 112 | 398 / **359** |
-| Simulated agents | 26.3 / **23.9** | 149 / **110** | **137** / 141 | 595 / **436** |
+| Light chat | 16.8 / **15.8** | 61 / **50** | **52** / 78 | **256** / 271 |
+| Heavy chat | 23.0 / **21.5** | 90 / **87** | **84** / 111 | 350 / 349 |
+| Shared-prompt chat | 20.7 / **19.1** | 91 / **85** | **79** / 101 | **289** / 316 |
+| Simulated agents | 24.0 / **22.1** | 115 / **103** | **99** / 126 | 438 / **406** |
 
-On recorded traffic, vLLM took [1.13 to 1.17 times the load](docs/cost_model.md) for the same share of
+On recorded traffic, vLLM took [1.03 to 1.09 times the load](docs/cost_model.md) with 90% of the
 requests served in time.
 
 Both got the same requests at the same times, the same KV memory, and at most 512 tokens per step.
 vLLM's tokens are timed when its client receives them, flux's when the engine has them, which favors
-flux slightly, above all in the time to the first token. The card's power limit held both back at 66 W
-and left flux the higher clock in chat, so without the limit vLLM's lead would probably be larger.
+flux slightly, above all in the time to the first token. The card's power limit holds both back at 66 W.
+In [an earlier run](results/t4_run8/clocks.csv) it left flux the higher clock in chat, so without the limit
+vLLM's lead would probably be larger.
 
 Released vLLM 0.36.0 falls back to a slow attention path on this GPU
 ([issue #60821](https://github.com/vllm-project/vllm/issues/60821)). Beating that would prove
@@ -88,17 +90,18 @@ nothing, so this is vLLM with the fix from its unmerged
 
 Where flux loses the time:
 
-- **Between tokens**, 7 to 10%. An earlier comparison said 20 to 32%, but it used two T4s, which are not
-  equally fast, and flux was still without [the joined weights](docs/attention.md). What causes the rest
-  is not traced yet.
-- **On long prompts.** In light chat, flux returns the first token sooner for prompts of up to 512
-  tokens (36 against 54 ms at 65 to 128 tokens), about as soon up to 2048, and later for the few longer
-  ones (619 against 555 ms).
+- **Between tokens**, 6 to 9% here, and 4 to 7% in [a run on another T4](results/t4_run11/serving_first.json).
+  Without the two kernels that came out of [tracing both engines](docs/against_vllm.md), it was 13 to 17% and
+  9 to 12% in the same runs. So the lead depends on the card, and the kernels closed about half of it.
+- **On very long prompts** nobody is ahead any more. In light chat, flux returns the first token sooner for
+  prompts of up to 2,048 tokens (33 against 52 ms at 65 to 128 tokens), and as soon as vLLM for the ten
+  longer ones (519 against 516 ms).
 
 Raw numbers: [first run](results/t4_run1), [tuning](results/t4_tuning),
 [second run](results/t4_run2), [joined weights and guessing](results/t4_forward),
 [overlapping and prompt attention](results/t4_prompt),
-[both engines on one T4](results/t4_run8), [answers after the mask bug](results/t4_run9).
+[both engines on one T4](results/t4_run8), [answers after the mask bug](results/t4_run9),
+[kernels for prompts and small operations](results/t4_run11).
 
 ## How it works, and what came out
 
@@ -224,6 +227,8 @@ Qwen2.5 and Qwen3 do.
 | `src/flux/grammar.py`, `schemas.py`, `patterns.py` | Turns a JSON schema into an automaton |
 | `src/flux/compiler.py` | Compiles schemas in a process of its own |
 | `src/flux/constrain.py` | Rules out the tokens that would leave the automaton |
+| `src/flux/prompt_attention.*` | Attention for parts of prompts on the tensor cores of NVIDIA GPUs |
+| `src/flux/passes.*` | What lies between the matrix products, in fewer launches with the same bits |
 | `src/flux/quantized.*` | 4-bit weights: the Metal and CUDA kernels, and a portable version |
 | `src/flux/gptq.py` | Rounds a model to 4 bits with the least harm to its outputs |
 | `src/flux/model.py`, `config.py` | Forward pass over a mixed batch of decodes and prompt chunks, and the shapes of the models |

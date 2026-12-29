@@ -103,6 +103,10 @@ the 320 GB/s of the data sheet. Only smaller weights can change that, or more to
 `--graphs` stays off by default. [In 4 bits](four_bits.md) the weights are small enough: there it
 brings a step for one request from 17.4 to 7.5 ms.
 
+**Prompts have a kernel of their own by now.** A part of a prompt brings many tokens that look back at
+the same history, so there the arithmetic is the limit and not the memory. How that kernel uses the
+tensor cores, and what it brought, is on [the page about vLLM](against_vllm.md).
+
 ## Against Hugging Face, on the M1
 
 32 prompts, 32 new tokens each, the same weights in both engines

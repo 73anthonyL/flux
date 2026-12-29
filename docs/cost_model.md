@@ -138,12 +138,28 @@ and 4.21, and flux was below 90% at the lowest rates already, so its capacity on
 known. The power limit held the card back in both turns, at 66 W
 ([clock and power](../results/t4_run8/clocks.csv)).
 
+**With the kernels for prompts and small operations,** both engines took turns again, on two other T4s. The
+load at which 90% of the requests are in time, by a straight line between the rates:
+
+| | Requests 1 to 300 | Requests 301 to 600 |
+|---|---|---|
+| [One T4](../results/t4_run11/serving.json): flux, vLLM | 2.70, 2.79 | 3.65, 3.97 |
+| [Another](../results/t4_run11/serving_first.json): flux, vLLM | 2.63, 2.74 | 3.55, 3.70 |
+
+So vLLM takes 1.03 to 1.09 times the load. flux without the kernels did not run on these cards, so how much of
+the change comes from the kernels is not known. Above the capacity vLLM keeps more: at 4 requests per
+second, 90% against 75% on the first card.
+
 **Where a full step goes** ([`prompt_parts.py`](../bench/prompt_parts.py)): 64 requests that write and
 448 tokens of a prompt take 84 ms. More than half, 46 ms, is matrix products. Looking back takes 22 ms,
 half for the prompt and half for those that write. About 13 ms go to small operations between them, such as
 activations and rotations, each launched on its own. The GPU is idle for 2 ms. This page once said that
 flux loses on prompts because its kernel covers only the decode part of a step. In the recorded steps,
 what a prompt costs for looking back is 3 to 7% of the time, so that was wrong.
+
+Since then the small operations and attention for prompts have got [kernels of their
+own](against_vllm.md), and such steps were 1.08 to 1.13 times as fast in the test. The numbers of this
+paragraph are older.
 
 **What fails first, and a better order.** In the simulation it is always the first token. A burst
 arrives, a queue forms, and requests that are too late already hold up those that could still be in
