@@ -70,41 +70,27 @@ class CopyingAttention:
         return y[:, :, :tokens].permute(2, 0, 1, 3)
 
 
-CUDA_ROWS, CUDA_TILE, CUDA_PREFETCH = 16, 32, True
-CUDA_WARPS = (8, 4, 2)
-CUDA_TARGET_BLOCKS = 80
-"""A T4 has 40 processors, and each can hold several blocks of this kernel at once."""
-
-
-def cuda_defines(
-    head_dim: int, rows: int = CUDA_ROWS, tile: int = CUDA_TILE, prefetch: bool = CUDA_PREFETCH
-) -> list[str]:
-    return [f"-DDIM={head_dim}", f"-DROWS={rows}", f"-DTILE={tile}", f"-DPREFETCH={int(prefetch)}"]
+CUDA_SHAPES = ((32, 8), (16, 8), (16, 4))  # queries of a warp, and warps that share a copy
+CUDA_ENOUGH_BLOCKS = 20
+"""For half of the 40 processors of a T4. See results/t4_prompt_attention_tuning.json."""
 
 
 class TensorCoreAttention:
     """Reads the history in place and multiplies on the tensor cores, see prompt_attention.cu."""
 
-    def __init__(
-        self,
-        config: ModelConfig,
-        rows: int = CUDA_ROWS,
-        tile: int = CUDA_TILE,
-        prefetch: bool = CUDA_PREFETCH,
-        target_blocks: int = CUDA_TARGET_BLOCKS,
-    ) -> None:
-        self.dim, self.rows, self.target_blocks = config.head_dim, rows, target_blocks
-        defines = cuda_defines(config.head_dim, rows, tile, prefetch)
-        self.library = build("prompt_attention", defines)
+    def __init__(self, config: ModelConfig) -> None:
+        self.dim = config.head_dim
+        self.library = build("prompt_attention", [f"-DDIM={config.head_dim}"])
 
     def stream(self) -> int | None:
         return torch.cuda.current_stream().cuda_stream
 
-    def warps(self, tokens: int, kv_heads: int, sharing: int) -> int:
-        """How many share a copy of the history. More of them copy less, but make fewer blocks."""
-        every = -(-tokens // self.rows) * sharing * kv_heads
-        enough = (n for n in CUDA_WARPS if every >= n * self.target_blocks)
-        return next(enough, CUDA_WARPS[-1])
+    def shape(self, tokens: int, kv_heads: int, sharing: int) -> tuple[int, int]:
+        """Queries that share a copy of the history save work, but fewer blocks can run at once."""
+        for rows, warps in CUDA_SHAPES:
+            if -(-tokens // rows) * sharing * kv_heads >= warps * CUDA_ENOUGH_BLOCKS:
+                break
+        return rows, warps
 
     def __call__(
         self, q: Tensor, keys: Tensor, values: Tensor, blocks: Tensor, start: int, block_size: int
@@ -119,8 +105,8 @@ class TensorCoreAttention:
             raise ValueError("the heads or the history have another size")
         q, out = q.contiguous(), torch.empty_like(q, memory_format=torch.contiguous_format)
         pointers = [pointer(t) for t in (q, keys, values, blocks, out)]
-        warps = self.warps(tokens, kv_heads, sharing)
-        sizes = map(ctypes.c_int, (start, tokens, kv_heads, sharing, block_size, warps))
+        rows, warps = self.shape(tokens, kv_heads, sharing)
+        sizes = map(ctypes.c_int, (start, tokens, kv_heads, sharing, block_size, rows, warps))
         error = self.library.launch_attend(*pointers, *sizes, ctypes.c_void_p(self.stream()))
         if error:
             raise RuntimeError(f"launch_attend failed, CUDA error {error}")

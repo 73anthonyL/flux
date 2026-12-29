@@ -20,14 +20,19 @@
 //
 // Each warp has ROWS queries of one head. The softmax is computed online, as in paged_attention.metal.
 //
-// Compiled with -DDIM -DROWS -DTILE -DPREFETCH.
+// Compiled with -DDIM.
 
 #define GROUPS 4  // for kernels.cuh, but the blocks here have WARPS warps
 #include "kernels.cuh"
 
-constexpr int PARTS = TILE / 8;   // small matrices along the tokens of a tile
-constexpr int SLICES = DIM / 8;   // and along the channels
-constexpr int STACKS = ROWS / 16;  // and along the queries
+constexpr int TILE = 32;         // tokens of the history that are in shared memory at once
+constexpr int PARTS = TILE / 8;  // small matrices along them
+constexpr int SLICES = DIM / 8;  // and along the channels
+
+template <int R, int W>
+struct Shape {
+  static constexpr int ROWS = R, WARPS = W;
+};
 
 __device__ __forceinline__ float quad_max(float x) {
   x = fmaxf(x, __shfl_xor_sync(ALL, x, 1));
@@ -50,7 +55,7 @@ __device__ __forceinline__ void copy(unsigned (&to)[4], const uint4* from) {
 
 __device__ __forceinline__ int smaller(int a, int b) { return a < b ? a : b; }
 
-template <int WARPS>
+template <class Shape>
 __global__ void attend(
     const __half* __restrict__ q,       // [tokens, kv_heads, queries, DIM]
     const __half* __restrict__ keys,    // [slots, kv_heads, DIM]
@@ -61,6 +66,8 @@ __global__ void attend(
     int tokens, int kv_heads, int queries, int block_size) {
   __shared__ uint4 some_keys[SLICES][PARTS][8];       // [token], for 4 lanes each
   __shared__ uint4 some_values[SLICES][PARTS][4][2];  // [pair of tokens][half of the channels]
+  constexpr int ROWS = Shape::ROWS, WARPS = Shape::WARPS;
+  constexpr int STACKS = ROWS / 16;  // small matrices along the queries of a warp
   constexpr int THREADS_PER_BLOCK = WARPS * 32;
   constexpr int KEY_LOADS = (TILE * SLICES + THREADS_PER_BLOCK - 1) / THREADS_PER_BLOCK;
   constexpr int VALUE_LOADS = (TILE / 2 * SLICES + THREADS_PER_BLOCK - 1) / THREADS_PER_BLOCK;
@@ -146,7 +153,7 @@ __global__ void attend(
         }
       }
     }
-    if (PREFETCH) fetch(first + TILE);
+    fetch(first + TILE);
     __syncthreads();
 
     float score[PARTS][STACKS][4];
@@ -215,7 +222,6 @@ __global__ void attend(
         }
       }
     }
-    if (!PREFETCH) fetch(first + TILE);
   }
 
   #pragma unroll
@@ -233,15 +239,22 @@ __global__ void attend(
 #ifdef LAUNCH
 extern "C" int launch_attend(const void* q, const void* keys, const void* values, const void* table,
                              void* out, int start, int tokens, int kv_heads, int queries,
-                             int block_size, int warps, void* stream) {
-  const int all = (tokens + ROWS - 1) / ROWS * queries;
-#define ATTEND(WARPS)                                                                       \
-  LAUNCH_ON(WARPS * 32, attend<WARPS>, (all + WARPS - 1) / WARPS * kv_heads,                \
-            (const __half*)q, (const __half*)keys, (const __half*)values, (const int*)table, \
-            (__half*)out, start, tokens, kv_heads, queries, block_size)
-  if (warps == 8) ATTEND(8);
-  if (warps == 4) ATTEND(4);
-  if (warps == 2) ATTEND(2);
+                             int block_size, int rows, int warps, void* stream) {
+  const int per_head = ((tokens + rows - 1) / rows * queries + warps - 1) / warps;
+#define ATTEND(shape)                                                                        \
+  LAUNCH_ON(shape::WARPS * 32, attend<shape>, per_head * kv_heads, (const __half*)q,          \
+            (const __half*)keys, (const __half*)values, (const int*)table, (__half*)out, start, \
+            tokens, kv_heads, queries, block_size)
+  using Large = Shape<32, 8>;
+  using Medium = Shape<16, 8>;
+  using Small = Shape<16, 4>;
+  if (rows == 32) {
+    ATTEND(Large);
+  } else if (warps == 8) {
+    ATTEND(Medium);
+  } else {
+    ATTEND(Small);
+  }
   return cudaGetLastError();
 }
 #endif

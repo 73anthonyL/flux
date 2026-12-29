@@ -1,0 +1,2221 @@
+{
+ "note": "How the defaults of prompt_attention.py were chosen: microseconds per layer on a T4. 'first' is the kernel of commit 0a754f1, which copied the history into shared memory with bank conflicts and waited for each load. 'variants' are those of commit a5ca86f: queries per warp, tokens of the history in shared memory at once, whether the next tile is loaded before the arithmetic (early) or after (late), and warps that share a copy. 'kernel' is the default of each commit, not the present one. Two different runs, on machines that may differ in speed, so compare each only with its own 'copying'.",
+ "first": {
+  "alone": [
+   {
+    "tokens": 1,
+    "behind": 0,
+    "us": {
+     "copying": 158.6,
+     "kernel": 34.8,
+     "8 warps": 29.7,
+     "4 warps": 30.9,
+     "2 warps": 29.0,
+     "1 warps": 30.5
+    },
+    "error": {
+     "copying": 0.0,
+     "kernel": 0.0
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 1,
+    "behind": 512,
+    "us": {
+     "copying": 171.9,
+     "kernel": 325.0,
+     "8 warps": 204.0,
+     "4 warps": 175.1,
+     "2 warps": 217.2,
+     "1 warps": 320.1
+    },
+    "error": {
+     "copying": 7.934868335723877e-05,
+     "kernel": 0.00011216104030609131
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 1,
+    "behind": 1536,
+    "us": {
+     "copying": 167.7,
+     "kernel": 506.4,
+     "8 warps": 247.4,
+     "4 warps": 207.4,
+     "2 warps": 276.0,
+     "1 warps": 439.9
+    },
+    "error": {
+     "copying": 5.4836273193359375e-05,
+     "kernel": 5.4836273193359375e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 1,
+    "behind": 3584,
+    "us": {
+     "copying": 262.6,
+     "kernel": 1001.7,
+     "8 warps": 531.6,
+     "4 warps": 465.7,
+     "2 warps": 620.6,
+     "1 warps": 1000.8
+    },
+    "error": {
+     "copying": 4.217028617858887e-05,
+     "kernel": 4.217028617858887e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 8,
+    "behind": 0,
+    "us": {
+     "copying": 114.5,
+     "kernel": 33.5,
+     "8 warps": 29.9,
+     "4 warps": 29.3,
+     "2 warps": 28.6,
+     "1 warps": 29.2
+    },
+    "error": {
+     "copying": 0.0009236335754394531,
+     "kernel": 0.0009236335754394531
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 8,
+    "behind": 512,
+    "us": {
+     "copying": 120.8,
+     "kernel": 144.1,
+     "8 warps": 84.5,
+     "4 warps": 72.2,
+     "2 warps": 91.8,
+     "1 warps": 139.9
+    },
+    "error": {
+     "copying": 0.00012886524200439453,
+     "kernel": 0.00012886524200439453
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 8,
+    "behind": 1536,
+    "us": {
+     "copying": 133.2,
+     "kernel": 435.9,
+     "8 warps": 236.7,
+     "4 warps": 205.5,
+     "2 warps": 271.0,
+     "1 warps": 435.3
+    },
+    "error": {
+     "copying": 6.6414475440979e-05,
+     "kernel": 6.246566772460938e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 8,
+    "behind": 3584,
+    "us": {
+     "copying": 264.8,
+     "kernel": 1001.2,
+     "8 warps": 533.9,
+     "4 warps": 467.0,
+     "2 warps": 620.0,
+     "1 warps": 1000.1
+    },
+    "error": {
+     "copying": 3.54275107383728e-05,
+     "kernel": 4.618614912033081e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 32,
+    "behind": 0,
+    "us": {
+     "copying": 124.6,
+     "kernel": 34.1,
+     "8 warps": 29.2,
+     "4 warps": 29.6,
+     "2 warps": 28.2,
+     "1 warps": 29.3
+    },
+    "error": {
+     "copying": 0.0009667873382568359,
+     "kernel": 0.0009667873382568359
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 32,
+    "behind": 512,
+    "us": {
+     "copying": 123.0,
+     "kernel": 148.5,
+     "8 warps": 86.3,
+     "4 warps": 73.9,
+     "2 warps": 94.2,
+     "1 warps": 144.5
+    },
+    "error": {
+     "copying": 0.00013580918312072754,
+     "kernel": 0.00013619661331176758
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 32,
+    "behind": 1536,
+    "us": {
+     "copying": 128.0,
+     "kernel": 437.7,
+     "8 warps": 237.9,
+     "4 warps": 207.3,
+     "2 warps": 274.9,
+     "1 warps": 437.0
+    },
+    "error": {
+     "copying": 7.280707359313965e-05,
+     "kernel": 6.793439388275146e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 32,
+    "behind": 3584,
+    "us": {
+     "copying": 281.7,
+     "kernel": 1002.8,
+     "8 warps": 535.0,
+     "4 warps": 469.4,
+     "2 warps": 627.4,
+     "1 warps": 1001.0
+    },
+    "error": {
+     "copying": 4.540383815765381e-05,
+     "kernel": 4.493445158004761e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 64,
+    "behind": 0,
+    "us": {
+     "copying": 116.8,
+     "kernel": 34.1,
+     "8 warps": 29.9,
+     "4 warps": 29.3,
+     "2 warps": 27.9,
+     "1 warps": 28.8
+    },
+    "error": {
+     "copying": 0.0009534358978271484,
+     "kernel": 0.0009534358978271484
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 64,
+    "behind": 512,
+    "us": {
+     "copying": 122.1,
+     "kernel": 161.2,
+     "8 warps": 91.4,
+     "4 warps": 78.7,
+     "2 warps": 101.4,
+     "1 warps": 157.3
+    },
+    "error": {
+     "copying": 0.00014719367027282715,
+     "kernel": 0.0001221001148223877
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 64,
+    "behind": 1536,
+    "us": {
+     "copying": 141.0,
+     "kernel": 454.4,
+     "8 warps": 244.5,
+     "4 warps": 212.8,
+     "2 warps": 283.6,
+     "1 warps": 452.5
+    },
+    "error": {
+     "copying": 8.036196231842041e-05,
+     "kernel": 8.036196231842041e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 64,
+    "behind": 3584,
+    "us": {
+     "copying": 288.7,
+     "kernel": 1025.6,
+     "8 warps": 540.1,
+     "4 warps": 472.9,
+     "2 warps": 636.7,
+     "1 warps": 1025.0
+    },
+    "error": {
+     "copying": 4.4226646423339844e-05,
+     "kernel": 4.740804433822632e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 128,
+    "behind": 0,
+    "us": {
+     "copying": 115.7,
+     "kernel": 39.4,
+     "8 warps": 30.0,
+     "4 warps": 29.3,
+     "2 warps": 30.0,
+     "1 warps": 36.9
+    },
+    "error": {
+     "copying": 0.0010492801666259766,
+     "kernel": 0.0010666847229003906
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 128,
+    "behind": 512,
+    "us": {
+     "copying": 120.2,
+     "kernel": 190.9,
+     "8 warps": 103.0,
+     "4 warps": 90.2,
+     "2 warps": 126.0,
+     "1 warps": 189.5
+    },
+    "error": {
+     "copying": 0.00015237927436828613,
+     "kernel": 0.0001316070556640625
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 128,
+    "behind": 1536,
+    "us": {
+     "copying": 163.8,
+     "kernel": 490.1,
+     "8 warps": 253.0,
+     "4 warps": 224.7,
+     "2 warps": 323.3,
+     "1 warps": 489.4
+    },
+    "error": {
+     "copying": 8.797645568847656e-05,
+     "kernel": 8.797645568847656e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 128,
+    "behind": 3584,
+    "us": {
+     "copying": 348.3,
+     "kernel": 1107.1,
+     "8 warps": 561.7,
+     "4 warps": 505.4,
+     "2 warps": 727.2,
+     "1 warps": 1104.5
+    },
+    "error": {
+     "copying": 6.744265556335449e-05,
+     "kernel": 6.744265556335449e-05
+    },
+    "warps": 1
+   },
+   {
+    "tokens": 256,
+    "behind": 0,
+    "us": {
+     "copying": 125.0,
+     "kernel": 57.7,
+     "8 warps": 46.2,
+     "4 warps": 42.8,
+     "2 warps": 56.1,
+     "1 warps": 97.9
+    },
+    "error": {
+     "copying": 0.0009586811065673828,
+     "kernel": 0.0009586811065673828
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 256,
+    "behind": 512,
+    "us": {
+     "copying": 160.0,
+     "kernel": 190.7,
+     "8 warps": 130.1,
+     "4 warps": 137.7,
+     "2 warps": 188.8,
+     "1 warps": 407.3
+    },
+    "error": {
+     "copying": 0.00015494227409362793,
+     "kernel": 0.00015494227409362793
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 256,
+    "behind": 1536,
+    "us": {
+     "copying": 339.9,
+     "kernel": 459.2,
+     "8 warps": 298.0,
+     "4 warps": 331.0,
+     "2 warps": 459.8,
+     "1 warps": 1047.1
+    },
+    "error": {
+     "copying": 7.401406764984131e-05,
+     "kernel": 7.283687591552734e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 256,
+    "behind": 3584,
+    "us": {
+     "copying": 693.6,
+     "kernel": 987.9,
+     "8 warps": 644.8,
+     "4 warps": 728.6,
+     "2 warps": 1022.2,
+     "1 warps": 2340.2
+    },
+    "error": {
+     "copying": 6.408989429473877e-05,
+     "kernel": 6.408989429473877e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 448,
+    "behind": 0,
+    "us": {
+     "copying": 156.0,
+     "kernel": 101.0,
+     "8 warps": 93.1,
+     "4 warps": 99.6,
+     "2 warps": 140.0,
+     "1 warps": 244.3
+    },
+    "error": {
+     "copying": 0.0012524127960205078,
+     "kernel": 0.0009953975677490234
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 448,
+    "behind": 512,
+    "us": {
+     "copying": 303.7,
+     "kernel": 252.3,
+     "8 warps": 260.1,
+     "4 warps": 251.6,
+     "2 warps": 435.0,
+     "1 warps": 713.9
+    },
+    "error": {
+     "copying": 0.0001462399959564209,
+     "kernel": 0.00015178322792053223
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 448,
+    "behind": 1536,
+    "us": {
+     "copying": 583.0,
+     "kernel": 545.2,
+     "8 warps": 582.9,
+     "4 warps": 551.8,
+     "2 warps": 992.5,
+     "1 warps": 1734.4
+    },
+    "error": {
+     "copying": 8.663535118103027e-05,
+     "kernel": 8.663535118103027e-05
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 448,
+    "behind": 3584,
+    "us": {
+     "copying": 1123.1,
+     "kernel": 1165.1,
+     "8 warps": 1345.0,
+     "4 warps": 1200.4,
+     "2 warps": 2129.8,
+     "1 warps": 3685.2
+    },
+    "error": {
+     "copying": 5.741417407989502e-05,
+     "kernel": 5.741417407989502e-05
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 512,
+    "behind": 0,
+    "us": {
+     "copying": 181.4,
+     "kernel": 119.3,
+     "8 warps": 115.0,
+     "4 warps": 116.2,
+     "2 warps": 192.6,
+     "1 warps": 315.5
+    },
+    "error": {
+     "copying": 0.0010590553283691406,
+     "kernel": 0.0010294914245605469
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 512,
+    "behind": 512,
+    "us": {
+     "copying": 338.0,
+     "kernel": 276.8,
+     "8 warps": 288.7,
+     "4 warps": 272.3,
+     "2 warps": 505.4,
+     "1 warps": 852.6
+    },
+    "error": {
+     "copying": 0.00013118982315063477,
+     "kernel": 0.00014635920524597168
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 512,
+    "behind": 1536,
+    "us": {
+     "copying": 627.6,
+     "kernel": 567.9,
+     "8 warps": 626.3,
+     "4 warps": 598.4,
+     "2 warps": 1173.1,
+     "1 warps": 1967.0
+    },
+    "error": {
+     "copying": 8.402764797210693e-05,
+     "kernel": 8.402764797210693e-05
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 512,
+    "behind": 3584,
+    "us": {
+     "copying": 1200.3,
+     "kernel": 1244.7,
+     "8 warps": 1434.5,
+     "4 warps": 1273.4,
+     "2 warps": 2376.6,
+     "1 warps": 3931.9
+    },
+    "error": {
+     "copying": 5.498528480529785e-05,
+     "kernel": 5.498528480529785e-05
+    },
+    "warps": 4
+   }
+  ],
+  "steps": [
+   {
+    "decodes": 1,
+    "history": 256,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 16.181940250007187,
+     "fused": 15.617897749990561,
+     "both": 15.685518249995312
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 4,
+    "history": 1024,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 16.98076449999064,
+     "fused": 16.07222775000139,
+     "both": 16.15579974999548
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 8,
+    "history": 1024,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 18.06048524998971,
+     "fused": 17.020640250009933,
+     "both": 17.100914249994048
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 16,
+    "history": 1024,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 20.176021499992203,
+     "fused": 19.261179249994598,
+     "both": 19.26375549999193
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 64,
+    "history": 256,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 26.085651000002485,
+     "fused": 24.425195499986785,
+     "both": 24.51310000000717
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 64,
+    "history": 1024,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 35.86496874999057,
+     "fused": 34.14543525001079,
+     "both": 34.60431850000134
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 4,
+    "history": 512,
+    "tokens": 60,
+    "context": 512,
+    "ms": {
+     "before": 24.144242499986035,
+     "fused": 22.917403750000176,
+     "both": 26.1233002499921
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.01171875
+    }
+   },
+   {
+    "decodes": 4,
+    "history": 512,
+    "tokens": 252,
+    "context": 512,
+    "ms": {
+     "before": 46.17679374999284,
+     "fused": 43.302624500000775,
+     "both": 43.64892949999444
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.1162109375
+    }
+   },
+   {
+    "decodes": 0,
+    "history": 0,
+    "tokens": 512,
+    "context": 1024,
+    "ms": {
+     "before": 87.83382600000778,
+     "fused": 80.74807724999289,
+     "both": 79.89748350000525
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.10546875
+    }
+   },
+   {
+    "decodes": 8,
+    "history": 1024,
+    "tokens": 504,
+    "context": 1024,
+    "ms": {
+     "before": 93.48848624999562,
+     "fused": 86.92159474999528,
+     "both": 85.20128775001012
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0126953125
+    }
+   },
+   {
+    "decodes": 64,
+    "history": 1024,
+    "tokens": 448,
+    "context": 1024,
+    "ms": {
+     "before": 115.14270300000362,
+     "fused": 107.52921275000915,
+     "both": 108.28503599999806
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.01171875
+    }
+   }
+  ],
+  "environment": {
+   "device": "cuda",
+   "device_name": "Tesla T4",
+   "torch": "2.11.0+cu130",
+   "cuda": "13.0",
+   "python": "3.13.16",
+   "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+  }
+ },
+ "variants": {
+  "alone": [
+   {
+    "tokens": 1,
+    "behind": 0,
+    "us": {
+     "copying": 169.4,
+     "kernel": 37.2,
+     "16 rows, tile 32, early, 8 warps": 32.2,
+     "16 rows, tile 32, early, 4 warps": 32.4,
+     "16 rows, tile 32, early, 2 warps": 31.4,
+     "16 rows, tile 32, late, 8 warps": 32.9,
+     "16 rows, tile 32, late, 4 warps": 31.3,
+     "16 rows, tile 32, late, 2 warps": 31.8,
+     "16 rows, tile 64, early, 8 warps": 31.9,
+     "16 rows, tile 64, early, 4 warps": 31.2,
+     "16 rows, tile 64, early, 2 warps": 34.7,
+     "16 rows, tile 64, late, 8 warps": 33.0,
+     "16 rows, tile 64, late, 4 warps": 30.6,
+     "16 rows, tile 64, late, 2 warps": 32.5,
+     "32 rows, tile 32, early, 8 warps": 32.1,
+     "32 rows, tile 32, early, 4 warps": 31.8,
+     "32 rows, tile 32, early, 2 warps": 34.1,
+     "32 rows, tile 32, late, 8 warps": 33.5,
+     "32 rows, tile 32, late, 4 warps": 31.6,
+     "32 rows, tile 32, late, 2 warps": 32.1,
+     "32 rows, tile 64, early, 8 warps": 47.2,
+     "32 rows, tile 64, early, 4 warps": 46.6,
+     "32 rows, tile 64, early, 2 warps": 59.8,
+     "32 rows, tile 64, late, 8 warps": 44.6,
+     "32 rows, tile 64, late, 4 warps": 36.8,
+     "32 rows, tile 64, late, 2 warps": 46.4
+    },
+    "error": {
+     "copying": 0.0,
+     "kernel": 0.0
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 1,
+    "behind": 512,
+    "us": {
+     "copying": 171.1,
+     "kernel": 48.4,
+     "16 rows, tile 32, early, 8 warps": 59.6,
+     "16 rows, tile 32, early, 4 warps": 45.8,
+     "16 rows, tile 32, early, 2 warps": 46.4,
+     "16 rows, tile 32, late, 8 warps": 67.0,
+     "16 rows, tile 32, late, 4 warps": 58.8,
+     "16 rows, tile 32, late, 2 warps": 73.5,
+     "16 rows, tile 64, early, 8 warps": 58.7,
+     "16 rows, tile 64, early, 4 warps": 47.0,
+     "16 rows, tile 64, early, 2 warps": 84.3,
+     "16 rows, tile 64, late, 8 warps": 65.6,
+     "16 rows, tile 64, late, 4 warps": 57.2,
+     "16 rows, tile 64, late, 2 warps": 84.5,
+     "32 rows, tile 32, early, 8 warps": 97.5,
+     "32 rows, tile 32, early, 4 warps": 87.8,
+     "32 rows, tile 32, early, 2 warps": 125.5,
+     "32 rows, tile 32, late, 8 warps": 103.9,
+     "32 rows, tile 32, late, 4 warps": 83.5,
+     "32 rows, tile 32, late, 2 warps": 115.7,
+     "32 rows, tile 64, early, 8 warps": 118.9,
+     "32 rows, tile 64, early, 4 warps": 132.6,
+     "32 rows, tile 64, early, 2 warps": 165.6,
+     "32 rows, tile 64, late, 8 warps": 109.0,
+     "32 rows, tile 64, late, 4 warps": 98.0,
+     "32 rows, tile 64, late, 2 warps": 133.8
+    },
+    "error": {
+     "copying": 7.934868335723877e-05,
+     "kernel": 0.00011216104030609131
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 1,
+    "behind": 1536,
+    "us": {
+     "copying": 164.1,
+     "kernel": 125.1,
+     "16 rows, tile 32, early, 8 warps": 159.9,
+     "16 rows, tile 32, early, 4 warps": 122.5,
+     "16 rows, tile 32, early, 2 warps": 122.9,
+     "16 rows, tile 32, late, 8 warps": 182.3,
+     "16 rows, tile 32, late, 4 warps": 163.0,
+     "16 rows, tile 32, late, 2 warps": 209.3,
+     "16 rows, tile 64, early, 8 warps": 150.3,
+     "16 rows, tile 64, early, 4 warps": 121.4,
+     "16 rows, tile 64, early, 2 warps": 215.6,
+     "16 rows, tile 64, late, 8 warps": 174.5,
+     "16 rows, tile 64, late, 4 warps": 151.9,
+     "16 rows, tile 64, late, 2 warps": 227.0,
+     "32 rows, tile 32, early, 8 warps": 264.5,
+     "32 rows, tile 32, early, 4 warps": 241.4,
+     "32 rows, tile 32, early, 2 warps": 346.8,
+     "32 rows, tile 32, late, 8 warps": 285.5,
+     "32 rows, tile 32, late, 4 warps": 233.4,
+     "32 rows, tile 32, late, 2 warps": 326.1,
+     "32 rows, tile 64, early, 8 warps": 312.9,
+     "32 rows, tile 64, early, 4 warps": 352.1,
+     "32 rows, tile 64, early, 2 warps": 439.5,
+     "32 rows, tile 64, late, 8 warps": 287.1,
+     "32 rows, tile 64, late, 4 warps": 261.5,
+     "32 rows, tile 64, late, 2 warps": 358.7
+    },
+    "error": {
+     "copying": 5.4836273193359375e-05,
+     "kernel": 5.4836273193359375e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 1,
+    "behind": 3584,
+    "us": {
+     "copying": 262.8,
+     "kernel": 278.5,
+     "16 rows, tile 32, early, 8 warps": 359.8,
+     "16 rows, tile 32, early, 4 warps": 275.4,
+     "16 rows, tile 32, early, 2 warps": 276.6,
+     "16 rows, tile 32, late, 8 warps": 412.5,
+     "16 rows, tile 32, late, 4 warps": 369.1,
+     "16 rows, tile 32, late, 2 warps": 476.8,
+     "16 rows, tile 64, early, 8 warps": 335.4,
+     "16 rows, tile 64, early, 4 warps": 271.6,
+     "16 rows, tile 64, early, 2 warps": 484.8,
+     "16 rows, tile 64, late, 8 warps": 390.0,
+     "16 rows, tile 64, late, 4 warps": 341.6,
+     "16 rows, tile 64, late, 2 warps": 512.0,
+     "32 rows, tile 32, early, 8 warps": 600.2,
+     "32 rows, tile 32, early, 4 warps": 548.2,
+     "32 rows, tile 32, early, 2 warps": 792.2,
+     "32 rows, tile 32, late, 8 warps": 651.3,
+     "32 rows, tile 32, late, 4 warps": 532.8,
+     "32 rows, tile 32, late, 2 warps": 743.6,
+     "32 rows, tile 64, early, 8 warps": 701.1,
+     "32 rows, tile 64, early, 4 warps": 796.7,
+     "32 rows, tile 64, early, 2 warps": 988.8,
+     "32 rows, tile 64, late, 8 warps": 645.6,
+     "32 rows, tile 64, late, 4 warps": 588.2,
+     "32 rows, tile 64, late, 2 warps": 807.3
+    },
+    "error": {
+     "copying": 4.217028617858887e-05,
+     "kernel": 4.217028617858887e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 8,
+    "behind": 0,
+    "us": {
+     "copying": 117.3,
+     "kernel": 33.7,
+     "16 rows, tile 32, early, 8 warps": 28.5,
+     "16 rows, tile 32, early, 4 warps": 28.6,
+     "16 rows, tile 32, early, 2 warps": 27.8,
+     "16 rows, tile 32, late, 8 warps": 27.8,
+     "16 rows, tile 32, late, 4 warps": 27.0,
+     "16 rows, tile 32, late, 2 warps": 27.6,
+     "16 rows, tile 64, early, 8 warps": 27.5,
+     "16 rows, tile 64, early, 4 warps": 27.6,
+     "16 rows, tile 64, early, 2 warps": 27.6,
+     "16 rows, tile 64, late, 8 warps": 28.3,
+     "16 rows, tile 64, late, 4 warps": 28.2,
+     "16 rows, tile 64, late, 2 warps": 27.5,
+     "32 rows, tile 32, early, 8 warps": 27.2,
+     "32 rows, tile 32, early, 4 warps": 26.9,
+     "32 rows, tile 32, early, 2 warps": 27.8,
+     "32 rows, tile 32, late, 8 warps": 28.2,
+     "32 rows, tile 32, late, 4 warps": 26.7,
+     "32 rows, tile 32, late, 2 warps": 27.1,
+     "32 rows, tile 64, early, 8 warps": 28.7,
+     "32 rows, tile 64, early, 4 warps": 28.4,
+     "32 rows, tile 64, early, 2 warps": 29.1,
+     "32 rows, tile 64, late, 8 warps": 28.5,
+     "32 rows, tile 64, late, 4 warps": 27.5,
+     "32 rows, tile 64, late, 2 warps": 27.5
+    },
+    "error": {
+     "copying": 0.0009236335754394531,
+     "kernel": 0.0009236335754394531
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 8,
+    "behind": 512,
+    "us": {
+     "copying": 122.1,
+     "kernel": 47.9,
+     "16 rows, tile 32, early, 8 warps": 60.4,
+     "16 rows, tile 32, early, 4 warps": 46.0,
+     "16 rows, tile 32, early, 2 warps": 46.3,
+     "16 rows, tile 32, late, 8 warps": 68.6,
+     "16 rows, tile 32, late, 4 warps": 58.9,
+     "16 rows, tile 32, late, 2 warps": 73.2,
+     "16 rows, tile 64, early, 8 warps": 58.6,
+     "16 rows, tile 64, early, 4 warps": 47.2,
+     "16 rows, tile 64, early, 2 warps": 82.6,
+     "16 rows, tile 64, late, 8 warps": 66.5,
+     "16 rows, tile 64, late, 4 warps": 56.8,
+     "16 rows, tile 64, late, 2 warps": 85.3,
+     "32 rows, tile 32, early, 8 warps": 98.5,
+     "32 rows, tile 32, early, 4 warps": 88.3,
+     "32 rows, tile 32, early, 2 warps": 125.4,
+     "32 rows, tile 32, late, 8 warps": 104.4,
+     "32 rows, tile 32, late, 4 warps": 83.8,
+     "32 rows, tile 32, late, 2 warps": 116.1,
+     "32 rows, tile 64, early, 8 warps": 119.1,
+     "32 rows, tile 64, early, 4 warps": 132.5,
+     "32 rows, tile 64, early, 2 warps": 165.6,
+     "32 rows, tile 64, late, 8 warps": 109.6,
+     "32 rows, tile 64, late, 4 warps": 98.6,
+     "32 rows, tile 64, late, 2 warps": 135.0
+    },
+    "error": {
+     "copying": 0.00012886524200439453,
+     "kernel": 0.00012886524200439453
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 8,
+    "behind": 1536,
+    "us": {
+     "copying": 127.2,
+     "kernel": 124.9,
+     "16 rows, tile 32, early, 8 warps": 162.0,
+     "16 rows, tile 32, early, 4 warps": 123.3,
+     "16 rows, tile 32, early, 2 warps": 123.4,
+     "16 rows, tile 32, late, 8 warps": 184.8,
+     "16 rows, tile 32, late, 4 warps": 163.9,
+     "16 rows, tile 32, late, 2 warps": 208.9,
+     "16 rows, tile 64, early, 8 warps": 151.8,
+     "16 rows, tile 64, early, 4 warps": 122.1,
+     "16 rows, tile 64, early, 2 warps": 216.0,
+     "16 rows, tile 64, late, 8 warps": 175.1,
+     "16 rows, tile 64, late, 4 warps": 152.3,
+     "16 rows, tile 64, late, 2 warps": 228.3,
+     "32 rows, tile 32, early, 8 warps": 266.8,
+     "32 rows, tile 32, early, 4 warps": 243.2,
+     "32 rows, tile 32, early, 2 warps": 348.1,
+     "32 rows, tile 32, late, 8 warps": 287.5,
+     "32 rows, tile 32, late, 4 warps": 234.1,
+     "32 rows, tile 32, late, 2 warps": 325.7,
+     "32 rows, tile 64, early, 8 warps": 314.5,
+     "32 rows, tile 64, early, 4 warps": 353.4,
+     "32 rows, tile 64, early, 2 warps": 440.2,
+     "32 rows, tile 64, late, 8 warps": 288.3,
+     "32 rows, tile 64, late, 4 warps": 262.4,
+     "32 rows, tile 64, late, 2 warps": 360.7
+    },
+    "error": {
+     "copying": 6.6414475440979e-05,
+     "kernel": 6.246566772460938e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 8,
+    "behind": 3584,
+    "us": {
+     "copying": 267.0,
+     "kernel": 278.4,
+     "16 rows, tile 32, early, 8 warps": 362.5,
+     "16 rows, tile 32, early, 4 warps": 275.7,
+     "16 rows, tile 32, early, 2 warps": 276.8,
+     "16 rows, tile 32, late, 8 warps": 415.6,
+     "16 rows, tile 32, late, 4 warps": 371.4,
+     "16 rows, tile 32, late, 2 warps": 476.3,
+     "16 rows, tile 64, early, 8 warps": 337.1,
+     "16 rows, tile 64, early, 4 warps": 271.8,
+     "16 rows, tile 64, early, 2 warps": 484.2,
+     "16 rows, tile 64, late, 8 warps": 390.3,
+     "16 rows, tile 64, late, 4 warps": 341.0,
+     "16 rows, tile 64, late, 2 warps": 512.6,
+     "32 rows, tile 32, early, 8 warps": 601.7,
+     "32 rows, tile 32, early, 4 warps": 550.3,
+     "32 rows, tile 32, early, 2 warps": 794.3,
+     "32 rows, tile 32, late, 8 warps": 652.2,
+     "32 rows, tile 32, late, 4 warps": 532.2,
+     "32 rows, tile 32, late, 2 warps": 743.2,
+     "32 rows, tile 64, early, 8 warps": 704.0,
+     "32 rows, tile 64, early, 4 warps": 797.4,
+     "32 rows, tile 64, early, 2 warps": 994.4,
+     "32 rows, tile 64, late, 8 warps": 646.8,
+     "32 rows, tile 64, late, 4 warps": 586.4,
+     "32 rows, tile 64, late, 2 warps": 812.8
+    },
+    "error": {
+     "copying": 3.54275107383728e-05,
+     "kernel": 4.618614912033081e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 32,
+    "behind": 0,
+    "us": {
+     "copying": 120.4,
+     "kernel": 33.4,
+     "16 rows, tile 32, early, 8 warps": 29.3,
+     "16 rows, tile 32, early, 4 warps": 27.2,
+     "16 rows, tile 32, early, 2 warps": 27.5,
+     "16 rows, tile 32, late, 8 warps": 27.8,
+     "16 rows, tile 32, late, 4 warps": 28.4,
+     "16 rows, tile 32, late, 2 warps": 26.8,
+     "16 rows, tile 64, early, 8 warps": 28.3,
+     "16 rows, tile 64, early, 4 warps": 26.9,
+     "16 rows, tile 64, early, 2 warps": 28.5,
+     "16 rows, tile 64, late, 8 warps": 28.1,
+     "16 rows, tile 64, late, 4 warps": 27.8,
+     "16 rows, tile 64, late, 2 warps": 27.9,
+     "32 rows, tile 32, early, 8 warps": 27.7,
+     "32 rows, tile 32, early, 4 warps": 28.2,
+     "32 rows, tile 32, early, 2 warps": 27.3,
+     "32 rows, tile 32, late, 8 warps": 28.6,
+     "32 rows, tile 32, late, 4 warps": 27.7,
+     "32 rows, tile 32, late, 2 warps": 28.2,
+     "32 rows, tile 64, early, 8 warps": 28.8,
+     "32 rows, tile 64, early, 4 warps": 29.0,
+     "32 rows, tile 64, early, 2 warps": 28.7,
+     "32 rows, tile 64, late, 8 warps": 29.3,
+     "32 rows, tile 64, late, 4 warps": 28.2,
+     "32 rows, tile 64, late, 2 warps": 28.5
+    },
+    "error": {
+     "copying": 0.0009667873382568359,
+     "kernel": 0.0009667873382568359
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 32,
+    "behind": 512,
+    "us": {
+     "copying": 123.5,
+     "kernel": 48.3,
+     "16 rows, tile 32, early, 8 warps": 63.1,
+     "16 rows, tile 32, early, 4 warps": 47.2,
+     "16 rows, tile 32, early, 2 warps": 46.6,
+     "16 rows, tile 32, late, 8 warps": 70.8,
+     "16 rows, tile 32, late, 4 warps": 60.2,
+     "16 rows, tile 32, late, 2 warps": 73.8,
+     "16 rows, tile 64, early, 8 warps": 60.5,
+     "16 rows, tile 64, early, 4 warps": 48.2,
+     "16 rows, tile 64, early, 2 warps": 82.7,
+     "16 rows, tile 64, late, 8 warps": 68.3,
+     "16 rows, tile 64, late, 4 warps": 58.2,
+     "16 rows, tile 64, late, 2 warps": 85.2,
+     "32 rows, tile 32, early, 8 warps": 104.6,
+     "32 rows, tile 32, early, 4 warps": 93.6,
+     "32 rows, tile 32, early, 2 warps": 128.2,
+     "32 rows, tile 32, late, 8 warps": 110.8,
+     "32 rows, tile 32, late, 4 warps": 86.4,
+     "32 rows, tile 32, late, 2 warps": 118.0,
+     "32 rows, tile 64, early, 8 warps": 125.1,
+     "32 rows, tile 64, early, 4 warps": 134.9,
+     "32 rows, tile 64, early, 2 warps": 167.7,
+     "32 rows, tile 64, late, 8 warps": 115.6,
+     "32 rows, tile 64, late, 4 warps": 101.8,
+     "32 rows, tile 64, late, 2 warps": 136.1
+    },
+    "error": {
+     "copying": 0.00013580918312072754,
+     "kernel": 0.00013619661331176758
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 32,
+    "behind": 1536,
+    "us": {
+     "copying": 129.4,
+     "kernel": 124.8,
+     "16 rows, tile 32, early, 8 warps": 164.2,
+     "16 rows, tile 32, early, 4 warps": 124.0,
+     "16 rows, tile 32, early, 2 warps": 123.3,
+     "16 rows, tile 32, late, 8 warps": 187.1,
+     "16 rows, tile 32, late, 4 warps": 165.3,
+     "16 rows, tile 32, late, 2 warps": 207.7,
+     "16 rows, tile 64, early, 8 warps": 153.7,
+     "16 rows, tile 64, early, 4 warps": 122.8,
+     "16 rows, tile 64, early, 2 warps": 214.2,
+     "16 rows, tile 64, late, 8 warps": 175.5,
+     "16 rows, tile 64, late, 4 warps": 152.6,
+     "16 rows, tile 64, late, 2 warps": 225.8,
+     "32 rows, tile 32, early, 8 warps": 273.6,
+     "32 rows, tile 32, early, 4 warps": 249.3,
+     "32 rows, tile 32, early, 2 warps": 352.5,
+     "32 rows, tile 32, late, 8 warps": 294.3,
+     "32 rows, tile 32, late, 4 warps": 236.0,
+     "32 rows, tile 32, late, 2 warps": 326.8,
+     "32 rows, tile 64, early, 8 warps": 321.4,
+     "32 rows, tile 64, early, 4 warps": 353.9,
+     "32 rows, tile 64, early, 2 warps": 443.4,
+     "32 rows, tile 64, late, 8 warps": 294.6,
+     "32 rows, tile 64, late, 4 warps": 264.2,
+     "32 rows, tile 64, late, 2 warps": 358.7
+    },
+    "error": {
+     "copying": 7.280707359313965e-05,
+     "kernel": 6.793439388275146e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 32,
+    "behind": 3584,
+    "us": {
+     "copying": 283.1,
+     "kernel": 278.8,
+     "16 rows, tile 32, early, 8 warps": 365.0,
+     "16 rows, tile 32, early, 4 warps": 276.8,
+     "16 rows, tile 32, early, 2 warps": 276.9,
+     "16 rows, tile 32, late, 8 warps": 418.3,
+     "16 rows, tile 32, late, 4 warps": 372.2,
+     "16 rows, tile 32, late, 2 warps": 473.8,
+     "16 rows, tile 64, early, 8 warps": 338.8,
+     "16 rows, tile 64, early, 4 warps": 271.3,
+     "16 rows, tile 64, early, 2 warps": 479.4,
+     "16 rows, tile 64, late, 8 warps": 389.7,
+     "16 rows, tile 64, late, 4 warps": 340.5,
+     "16 rows, tile 64, late, 2 warps": 507.4,
+     "32 rows, tile 32, early, 8 warps": 609.6,
+     "32 rows, tile 32, early, 4 warps": 557.9,
+     "32 rows, tile 32, early, 2 warps": 797.4,
+     "32 rows, tile 32, late, 8 warps": 659.7,
+     "32 rows, tile 32, late, 4 warps": 534.2,
+     "32 rows, tile 32, late, 2 warps": 744.0,
+     "32 rows, tile 64, early, 8 warps": 711.4,
+     "32 rows, tile 64, early, 4 warps": 796.0,
+     "32 rows, tile 64, early, 2 warps": 993.7,
+     "32 rows, tile 64, late, 8 warps": 652.0,
+     "32 rows, tile 64, late, 4 warps": 591.1,
+     "32 rows, tile 64, late, 2 warps": 809.0
+    },
+    "error": {
+     "copying": 4.540383815765381e-05,
+     "kernel": 4.493445158004761e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 64,
+    "behind": 0,
+    "us": {
+     "copying": 117.7,
+     "kernel": 31.6,
+     "16 rows, tile 32, early, 8 warps": 28.9,
+     "16 rows, tile 32, early, 4 warps": 27.1,
+     "16 rows, tile 32, early, 2 warps": 27.9,
+     "16 rows, tile 32, late, 8 warps": 27.5,
+     "16 rows, tile 32, late, 4 warps": 27.7,
+     "16 rows, tile 32, late, 2 warps": 27.6,
+     "16 rows, tile 64, early, 8 warps": 28.1,
+     "16 rows, tile 64, early, 4 warps": 27.9,
+     "16 rows, tile 64, early, 2 warps": 28.2,
+     "16 rows, tile 64, late, 8 warps": 28.6,
+     "16 rows, tile 64, late, 4 warps": 27.8,
+     "16 rows, tile 64, late, 2 warps": 28.2,
+     "32 rows, tile 32, early, 8 warps": 28.1,
+     "32 rows, tile 32, early, 4 warps": 28.1,
+     "32 rows, tile 32, early, 2 warps": 27.6,
+     "32 rows, tile 32, late, 8 warps": 28.6,
+     "32 rows, tile 32, late, 4 warps": 27.9,
+     "32 rows, tile 32, late, 2 warps": 28.4,
+     "32 rows, tile 64, early, 8 warps": 29.3,
+     "32 rows, tile 64, early, 4 warps": 29.1,
+     "32 rows, tile 64, early, 2 warps": 29.7,
+     "32 rows, tile 64, late, 8 warps": 28.8,
+     "32 rows, tile 64, late, 4 warps": 28.0,
+     "32 rows, tile 64, late, 2 warps": 28.1
+    },
+    "error": {
+     "copying": 0.0009534358978271484,
+     "kernel": 0.0009534358978271484
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 64,
+    "behind": 512,
+    "us": {
+     "copying": 120.8,
+     "kernel": 59.7,
+     "16 rows, tile 32, early, 8 warps": 66.3,
+     "16 rows, tile 32, early, 4 warps": 49.7,
+     "16 rows, tile 32, early, 2 warps": 58.1,
+     "16 rows, tile 32, late, 8 warps": 74.5,
+     "16 rows, tile 32, late, 4 warps": 63.8,
+     "16 rows, tile 32, late, 2 warps": 77.8,
+     "16 rows, tile 64, early, 8 warps": 61.0,
+     "16 rows, tile 64, early, 4 warps": 48.8,
+     "16 rows, tile 64, early, 2 warps": 91.4,
+     "16 rows, tile 64, late, 8 warps": 69.3,
+     "16 rows, tile 64, late, 4 warps": 58.8,
+     "16 rows, tile 64, late, 2 warps": 85.7,
+     "32 rows, tile 32, early, 8 warps": 110.4,
+     "32 rows, tile 32, early, 4 warps": 99.1,
+     "32 rows, tile 32, early, 2 warps": 134.4,
+     "32 rows, tile 32, late, 8 warps": 116.5,
+     "32 rows, tile 32, late, 4 warps": 91.4,
+     "32 rows, tile 32, late, 2 warps": 123.9,
+     "32 rows, tile 64, early, 8 warps": 125.7,
+     "32 rows, tile 64, early, 4 warps": 133.3,
+     "32 rows, tile 64, early, 2 warps": 165.9,
+     "32 rows, tile 64, late, 8 warps": 116.2,
+     "32 rows, tile 64, late, 4 warps": 102.0,
+     "32 rows, tile 64, late, 2 warps": 134.3
+    },
+    "error": {
+     "copying": 0.00014719367027282715,
+     "kernel": 0.0001221001148223877
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 64,
+    "behind": 1536,
+    "us": {
+     "copying": 136.3,
+     "kernel": 152.2,
+     "16 rows, tile 32, early, 8 warps": 167.3,
+     "16 rows, tile 32, early, 4 warps": 126.1,
+     "16 rows, tile 32, early, 2 warps": 150.0,
+     "16 rows, tile 32, late, 8 warps": 190.5,
+     "16 rows, tile 32, late, 4 warps": 167.0,
+     "16 rows, tile 32, late, 2 warps": 209.1,
+     "16 rows, tile 64, early, 8 warps": 154.0,
+     "16 rows, tile 64, early, 4 warps": 122.5,
+     "16 rows, tile 64, early, 2 warps": 240.9,
+     "16 rows, tile 64, late, 8 warps": 175.4,
+     "16 rows, tile 64, late, 4 warps": 152.2,
+     "16 rows, tile 64, late, 2 warps": 224.7,
+     "32 rows, tile 32, early, 8 warps": 279.3,
+     "32 rows, tile 32, early, 4 warps": 253.8,
+     "32 rows, tile 32, early, 2 warps": 355.8,
+     "32 rows, tile 32, late, 8 warps": 299.0,
+     "32 rows, tile 32, late, 4 warps": 240.7,
+     "32 rows, tile 32, late, 2 warps": 331.7,
+     "32 rows, tile 64, early, 8 warps": 320.7,
+     "32 rows, tile 64, early, 4 warps": 348.7,
+     "32 rows, tile 64, early, 2 warps": 438.8,
+     "32 rows, tile 64, late, 8 warps": 294.1,
+     "32 rows, tile 64, late, 4 warps": 262.2,
+     "32 rows, tile 64, late, 2 warps": 357.4
+    },
+    "error": {
+     "copying": 8.036196231842041e-05,
+     "kernel": 8.036196231842041e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 64,
+    "behind": 3584,
+    "us": {
+     "copying": 287.0,
+     "kernel": 337.7,
+     "16 rows, tile 32, early, 8 warps": 368.4,
+     "16 rows, tile 32, early, 4 warps": 279.3,
+     "16 rows, tile 32, early, 2 warps": 335.8,
+     "16 rows, tile 32, late, 8 warps": 421.6,
+     "16 rows, tile 32, late, 4 warps": 373.2,
+     "16 rows, tile 32, late, 2 warps": 471.7,
+     "16 rows, tile 64, early, 8 warps": 340.3,
+     "16 rows, tile 64, early, 4 warps": 271.4,
+     "16 rows, tile 64, early, 2 warps": 540.6,
+     "16 rows, tile 64, late, 8 warps": 389.0,
+     "16 rows, tile 64, late, 4 warps": 339.6,
+     "16 rows, tile 64, late, 2 warps": 506.1,
+     "32 rows, tile 32, early, 8 warps": 615.2,
+     "32 rows, tile 32, early, 4 warps": 561.3,
+     "32 rows, tile 32, early, 2 warps": 798.0,
+     "32 rows, tile 32, late, 8 warps": 664.6,
+     "32 rows, tile 32, late, 4 warps": 539.3,
+     "32 rows, tile 32, late, 2 warps": 746.2,
+     "32 rows, tile 64, early, 8 warps": 710.8,
+     "32 rows, tile 64, early, 4 warps": 777.9,
+     "32 rows, tile 64, early, 2 warps": 983.6,
+     "32 rows, tile 64, late, 8 warps": 651.1,
+     "32 rows, tile 64, late, 4 warps": 586.3,
+     "32 rows, tile 64, late, 2 warps": 802.5
+    },
+    "error": {
+     "copying": 4.4226646423339844e-05,
+     "kernel": 4.740804433822632e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 128,
+    "behind": 0,
+    "us": {
+     "copying": 120.7,
+     "kernel": 34.6,
+     "16 rows, tile 32, early, 8 warps": 29.3,
+     "16 rows, tile 32, early, 4 warps": 28.4,
+     "16 rows, tile 32, early, 2 warps": 28.1,
+     "16 rows, tile 32, late, 8 warps": 29.9,
+     "16 rows, tile 32, late, 4 warps": 28.8,
+     "16 rows, tile 32, late, 2 warps": 28.9,
+     "16 rows, tile 64, early, 8 warps": 28.2,
+     "16 rows, tile 64, early, 4 warps": 28.3,
+     "16 rows, tile 64, early, 2 warps": 30.1,
+     "16 rows, tile 64, late, 8 warps": 29.3,
+     "16 rows, tile 64, late, 4 warps": 27.4,
+     "16 rows, tile 64, late, 2 warps": 29.7,
+     "32 rows, tile 32, early, 8 warps": 34.7,
+     "32 rows, tile 32, early, 4 warps": 31.0,
+     "32 rows, tile 32, early, 2 warps": 37.6,
+     "32 rows, tile 32, late, 8 warps": 34.8,
+     "32 rows, tile 32, late, 4 warps": 29.5,
+     "32 rows, tile 32, late, 2 warps": 30.5,
+     "32 rows, tile 64, early, 8 warps": 39.4,
+     "32 rows, tile 64, early, 4 warps": 38.0,
+     "32 rows, tile 64, early, 2 warps": 48.4,
+     "32 rows, tile 64, late, 8 warps": 37.4,
+     "32 rows, tile 64, late, 4 warps": 30.0,
+     "32 rows, tile 64, late, 2 warps": 36.9
+    },
+    "error": {
+     "copying": 0.0010492801666259766,
+     "kernel": 0.0010666847229003906
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 128,
+    "behind": 512,
+    "us": {
+     "copying": 124.4,
+     "kernel": 88.4,
+     "16 rows, tile 32, early, 8 warps": 73.3,
+     "16 rows, tile 32, early, 4 warps": 67.3,
+     "16 rows, tile 32, early, 2 warps": 86.7,
+     "16 rows, tile 32, late, 8 warps": 82.4,
+     "16 rows, tile 32, late, 4 warps": 71.4,
+     "16 rows, tile 32, late, 2 warps": 93.3,
+     "16 rows, tile 64, early, 8 warps": 67.3,
+     "16 rows, tile 64, early, 4 warps": 63.7,
+     "16 rows, tile 64, early, 2 warps": 115.3,
+     "16 rows, tile 64, late, 8 warps": 75.6,
+     "16 rows, tile 64, late, 4 warps": 67.3,
+     "16 rows, tile 64, late, 2 warps": 99.5,
+     "32 rows, tile 32, early, 8 warps": 121.4,
+     "32 rows, tile 32, early, 4 warps": 108.6,
+     "32 rows, tile 32, early, 2 warps": 156.3,
+     "32 rows, tile 32, late, 8 warps": 128.9,
+     "32 rows, tile 32, late, 4 warps": 100.9,
+     "32 rows, tile 32, late, 2 warps": 136.7,
+     "32 rows, tile 64, early, 8 warps": 138.5,
+     "32 rows, tile 64, early, 4 warps": 145.8,
+     "32 rows, tile 64, early, 2 warps": 191.1,
+     "32 rows, tile 64, late, 8 warps": 127.3,
+     "32 rows, tile 64, late, 4 warps": 112.2,
+     "32 rows, tile 64, late, 2 warps": 146.0
+    },
+    "error": {
+     "copying": 0.00015237927436828613,
+     "kernel": 0.0001316070556640625
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 128,
+    "behind": 1536,
+    "us": {
+     "copying": 167.7,
+     "kernel": 223.9,
+     "16 rows, tile 32, early, 8 warps": 176.4,
+     "16 rows, tile 32, early, 4 warps": 167.4,
+     "16 rows, tile 32, early, 2 warps": 222.0,
+     "16 rows, tile 32, late, 8 warps": 201.5,
+     "16 rows, tile 32, late, 4 warps": 177.8,
+     "16 rows, tile 32, late, 2 warps": 238.4,
+     "16 rows, tile 64, early, 8 warps": 162.6,
+     "16 rows, tile 64, early, 4 warps": 157.0,
+     "16 rows, tile 64, early, 2 warps": 295.2,
+     "16 rows, tile 64, late, 8 warps": 184.0,
+     "16 rows, tile 64, late, 4 warps": 166.3,
+     "16 rows, tile 64, late, 2 warps": 243.8,
+     "32 rows, tile 32, early, 8 warps": 296.6,
+     "32 rows, tile 32, early, 4 warps": 268.8,
+     "32 rows, tile 32, early, 2 warps": 393.8,
+     "32 rows, tile 32, late, 8 warps": 317.0,
+     "32 rows, tile 32, late, 4 warps": 252.4,
+     "32 rows, tile 32, late, 2 warps": 346.6,
+     "32 rows, tile 64, early, 8 warps": 339.0,
+     "32 rows, tile 64, early, 4 warps": 367.4,
+     "32 rows, tile 64, early, 2 warps": 494.1,
+     "32 rows, tile 64, late, 8 warps": 309.8,
+     "32 rows, tile 64, late, 4 warps": 276.3,
+     "32 rows, tile 64, late, 2 warps": 368.0
+    },
+    "error": {
+     "copying": 8.797645568847656e-05,
+     "kernel": 8.797645568847656e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 128,
+    "behind": 3584,
+    "us": {
+     "copying": 347.3,
+     "kernel": 487.0,
+     "16 rows, tile 32, early, 8 warps": 382.7,
+     "16 rows, tile 32, early, 4 warps": 369.2,
+     "16 rows, tile 32, early, 2 warps": 494.0,
+     "16 rows, tile 32, late, 8 warps": 447.6,
+     "16 rows, tile 32, late, 4 warps": 398.0,
+     "16 rows, tile 32, late, 2 warps": 536.5,
+     "16 rows, tile 64, early, 8 warps": 360.3,
+     "16 rows, tile 64, early, 4 warps": 351.6,
+     "16 rows, tile 64, early, 2 warps": 670.6,
+     "16 rows, tile 64, late, 8 warps": 413.9,
+     "16 rows, tile 64, late, 4 warps": 378.9,
+     "16 rows, tile 64, late, 2 warps": 554.1,
+     "32 rows, tile 32, early, 8 warps": 660.3,
+     "32 rows, tile 32, early, 4 warps": 592.5,
+     "32 rows, tile 32, early, 2 warps": 868.4,
+     "32 rows, tile 32, late, 8 warps": 692.5,
+     "32 rows, tile 32, late, 4 warps": 558.6,
+     "32 rows, tile 32, late, 2 warps": 767.9,
+     "32 rows, tile 64, early, 8 warps": 734.2,
+     "32 rows, tile 64, early, 4 warps": 807.0,
+     "32 rows, tile 64, early, 2 warps": 1088.4,
+     "32 rows, tile 64, late, 8 warps": 670.4,
+     "32 rows, tile 64, late, 4 warps": 605.3,
+     "32 rows, tile 64, late, 2 warps": 807.9
+    },
+    "error": {
+     "copying": 6.744265556335449e-05,
+     "kernel": 6.744265556335449e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 256,
+    "behind": 0,
+    "us": {
+     "copying": 121.5,
+     "kernel": 45.3,
+     "16 rows, tile 32, early, 8 warps": 38.0,
+     "16 rows, tile 32, early, 4 warps": 33.9,
+     "16 rows, tile 32, early, 2 warps": 43.8,
+     "16 rows, tile 32, late, 8 warps": 40.7,
+     "16 rows, tile 32, late, 4 warps": 35.2,
+     "16 rows, tile 32, late, 2 warps": 46.6,
+     "16 rows, tile 64, early, 8 warps": 36.3,
+     "16 rows, tile 64, early, 4 warps": 35.3,
+     "16 rows, tile 64, early, 2 warps": 75.2,
+     "16 rows, tile 64, late, 8 warps": 38.9,
+     "16 rows, tile 64, late, 4 warps": 35.7,
+     "16 rows, tile 64, late, 2 warps": 58.3,
+     "32 rows, tile 32, early, 8 warps": 57.1,
+     "32 rows, tile 32, early, 4 warps": 52.9,
+     "32 rows, tile 32, early, 2 warps": 72.0,
+     "32 rows, tile 32, late, 8 warps": 59.0,
+     "32 rows, tile 32, late, 4 warps": 45.1,
+     "32 rows, tile 32, late, 2 warps": 61.2,
+     "32 rows, tile 64, early, 8 warps": 65.0,
+     "32 rows, tile 64, early, 4 warps": 68.9,
+     "32 rows, tile 64, early, 2 warps": 116.9,
+     "32 rows, tile 64, late, 8 warps": 60.2,
+     "32 rows, tile 64, late, 4 warps": 54.5,
+     "32 rows, tile 64, late, 2 warps": 73.7
+    },
+    "error": {
+     "copying": 0.0009586811065673828,
+     "kernel": 0.0009586811065673828
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 256,
+    "behind": 512,
+    "us": {
+     "copying": 163.9,
+     "kernel": 146.8,
+     "16 rows, tile 32, early, 8 warps": 105.1,
+     "16 rows, tile 32, early, 4 warps": 110.5,
+     "16 rows, tile 32, early, 2 warps": 144.3,
+     "16 rows, tile 32, late, 8 warps": 115.4,
+     "16 rows, tile 32, late, 4 warps": 114.2,
+     "16 rows, tile 32, late, 2 warps": 147.0,
+     "16 rows, tile 64, early, 8 warps": 100.1,
+     "16 rows, tile 64, early, 4 warps": 111.0,
+     "16 rows, tile 64, early, 2 warps": 262.9,
+     "16 rows, tile 64, late, 8 warps": 108.5,
+     "16 rows, tile 64, late, 4 warps": 112.0,
+     "16 rows, tile 64, late, 2 warps": 224.9,
+     "32 rows, tile 32, early, 8 warps": 154.3,
+     "32 rows, tile 32, early, 4 warps": 148.8,
+     "32 rows, tile 32, early, 2 warps": 224.4,
+     "32 rows, tile 32, late, 8 warps": 163.1,
+     "32 rows, tile 32, late, 4 warps": 129.8,
+     "32 rows, tile 32, late, 2 warps": 177.3,
+     "32 rows, tile 64, early, 8 warps": 175.1,
+     "32 rows, tile 64, early, 4 warps": 195.1,
+     "32 rows, tile 64, early, 2 warps": 371.1,
+     "32 rows, tile 64, late, 8 warps": 159.3,
+     "32 rows, tile 64, late, 4 warps": 141.9,
+     "32 rows, tile 64, late, 2 warps": 204.5
+    },
+    "error": {
+     "copying": 0.00015494227409362793,
+     "kernel": 0.00015494227409362793
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 256,
+    "behind": 1536,
+    "us": {
+     "copying": 341.0,
+     "kernel": 346.6,
+     "16 rows, tile 32, early, 8 warps": 235.5,
+     "16 rows, tile 32, early, 4 warps": 264.7,
+     "16 rows, tile 32, early, 2 warps": 355.9,
+     "16 rows, tile 32, late, 8 warps": 269.9,
+     "16 rows, tile 32, late, 4 warps": 281.5,
+     "16 rows, tile 32, late, 2 warps": 367.6,
+     "16 rows, tile 64, early, 8 warps": 239.0,
+     "16 rows, tile 64, early, 4 warps": 275.4,
+     "16 rows, tile 64, early, 2 warps": 664.2,
+     "16 rows, tile 64, late, 8 warps": 257.9,
+     "16 rows, tile 64, late, 4 warps": 275.2,
+     "16 rows, tile 64, late, 2 warps": 579.1,
+     "32 rows, tile 32, early, 8 warps": 351.8,
+     "32 rows, tile 32, early, 4 warps": 342.1,
+     "32 rows, tile 32, early, 2 warps": 532.2,
+     "32 rows, tile 32, late, 8 warps": 364.7,
+     "32 rows, tile 32, late, 4 warps": 292.1,
+     "32 rows, tile 32, late, 2 warps": 403.7,
+     "32 rows, tile 64, early, 8 warps": 382.7,
+     "32 rows, tile 64, early, 4 warps": 432.3,
+     "32 rows, tile 64, early, 2 warps": 867.1,
+     "32 rows, tile 64, late, 8 warps": 347.5,
+     "32 rows, tile 64, late, 4 warps": 315.3,
+     "32 rows, tile 64, late, 2 warps": 461.2
+    },
+    "error": {
+     "copying": 7.401406764984131e-05,
+     "kernel": 7.283687591552734e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 256,
+    "behind": 3584,
+    "us": {
+     "copying": 714.5,
+     "kernel": 764.4,
+     "16 rows, tile 32, early, 8 warps": 514.0,
+     "16 rows, tile 32, early, 4 warps": 598.3,
+     "16 rows, tile 32, early, 2 warps": 803.0,
+     "16 rows, tile 32, late, 8 warps": 597.4,
+     "16 rows, tile 32, late, 4 warps": 627.6,
+     "16 rows, tile 32, late, 2 warps": 822.5,
+     "16 rows, tile 64, early, 8 warps": 513.6,
+     "16 rows, tile 64, early, 4 warps": 595.1,
+     "16 rows, tile 64, early, 2 warps": 1447.9,
+     "16 rows, tile 64, late, 8 warps": 542.0,
+     "16 rows, tile 64, late, 4 warps": 587.2,
+     "16 rows, tile 64, late, 2 warps": 1263.2,
+     "32 rows, tile 32, early, 8 warps": 721.3,
+     "32 rows, tile 32, early, 4 warps": 697.5,
+     "32 rows, tile 32, early, 2 warps": 1091.3,
+     "32 rows, tile 32, late, 8 warps": 745.7,
+     "32 rows, tile 32, late, 4 warps": 608.4,
+     "32 rows, tile 32, late, 2 warps": 830.0,
+     "32 rows, tile 64, early, 8 warps": 777.8,
+     "32 rows, tile 64, early, 4 warps": 892.5,
+     "32 rows, tile 64, early, 2 warps": 1959.6,
+     "32 rows, tile 64, late, 8 warps": 767.4,
+     "32 rows, tile 64, late, 4 warps": 692.6,
+     "32 rows, tile 64, late, 2 warps": 992.3
+    },
+    "error": {
+     "copying": 6.408989429473877e-05,
+     "kernel": 6.408989429473877e-05
+    },
+    "warps": 2
+   },
+   {
+    "tokens": 448,
+    "behind": 0,
+    "us": {
+     "copying": 164.1,
+     "kernel": 89.4,
+     "16 rows, tile 32, early, 8 warps": 79.0,
+     "16 rows, tile 32, early, 4 warps": 87.4,
+     "16 rows, tile 32, early, 2 warps": 118.9,
+     "16 rows, tile 32, late, 8 warps": 82.3,
+     "16 rows, tile 32, late, 4 warps": 85.2,
+     "16 rows, tile 32, late, 2 warps": 121.2,
+     "16 rows, tile 64, early, 8 warps": 78.9,
+     "16 rows, tile 64, early, 4 warps": 81.4,
+     "16 rows, tile 64, early, 2 warps": 178.6,
+     "16 rows, tile 64, late, 8 warps": 78.4,
+     "16 rows, tile 64, late, 4 warps": 85.9,
+     "16 rows, tile 64, late, 2 warps": 151.0,
+     "32 rows, tile 32, early, 8 warps": 104.1,
+     "32 rows, tile 32, early, 4 warps": 107.6,
+     "32 rows, tile 32, early, 2 warps": 164.1,
+     "32 rows, tile 32, late, 8 warps": 103.8,
+     "32 rows, tile 32, late, 4 warps": 88.8,
+     "32 rows, tile 32, late, 2 warps": 125.1,
+     "32 rows, tile 64, early, 8 warps": 125.4,
+     "32 rows, tile 64, early, 4 warps": 157.1,
+     "32 rows, tile 64, early, 2 warps": 313.4,
+     "32 rows, tile 64, late, 8 warps": 110.7,
+     "32 rows, tile 64, late, 4 warps": 109.4,
+     "32 rows, tile 64, late, 2 warps": 188.6
+    },
+    "error": {
+     "copying": 0.0012524127960205078,
+     "kernel": 0.0009953975677490234
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 448,
+    "behind": 512,
+    "us": {
+     "copying": 320.1,
+     "kernel": 218.5,
+     "16 rows, tile 32, early, 8 warps": 207.2,
+     "16 rows, tile 32, early, 4 warps": 216.6,
+     "16 rows, tile 32, early, 2 warps": 320.1,
+     "16 rows, tile 32, late, 8 warps": 228.2,
+     "16 rows, tile 32, late, 4 warps": 214.7,
+     "16 rows, tile 32, late, 2 warps": 341.6,
+     "16 rows, tile 64, early, 8 warps": 205.9,
+     "16 rows, tile 64, early, 4 warps": 218.5,
+     "16 rows, tile 64, early, 2 warps": 454.2,
+     "16 rows, tile 64, late, 8 warps": 213.6,
+     "16 rows, tile 64, late, 4 warps": 224.4,
+     "16 rows, tile 64, late, 2 warps": 394.9,
+     "32 rows, tile 32, early, 8 warps": 218.6,
+     "32 rows, tile 32, early, 4 warps": 253.2,
+     "32 rows, tile 32, early, 2 warps": 386.1,
+     "32 rows, tile 32, late, 8 warps": 220.4,
+     "32 rows, tile 32, late, 4 warps": 200.4,
+     "32 rows, tile 32, late, 2 warps": 260.1,
+     "32 rows, tile 64, early, 8 warps": 255.4,
+     "32 rows, tile 64, early, 4 warps": 389.8,
+     "32 rows, tile 64, early, 2 warps": 888.2,
+     "32 rows, tile 64, late, 8 warps": 227.6,
+     "32 rows, tile 64, late, 4 warps": 225.5,
+     "32 rows, tile 64, late, 2 warps": 450.5
+    },
+    "error": {
+     "copying": 0.0001462399959564209,
+     "kernel": 0.00015178322792053223
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 448,
+    "behind": 1536,
+    "us": {
+     "copying": 616.5,
+     "kernel": 477.5,
+     "16 rows, tile 32, early, 8 warps": 468.1,
+     "16 rows, tile 32, early, 4 warps": 483.9,
+     "16 rows, tile 32, early, 2 warps": 720.9,
+     "16 rows, tile 32, late, 8 warps": 530.4,
+     "16 rows, tile 32, late, 4 warps": 477.1,
+     "16 rows, tile 32, late, 2 warps": 781.7,
+     "16 rows, tile 64, early, 8 warps": 463.1,
+     "16 rows, tile 64, early, 4 warps": 476.5,
+     "16 rows, tile 64, early, 2 warps": 1049.1,
+     "16 rows, tile 64, late, 8 warps": 484.6,
+     "16 rows, tile 64, late, 4 warps": 500.6,
+     "16 rows, tile 64, late, 2 warps": 932.8,
+     "32 rows, tile 32, early, 8 warps": 437.6,
+     "32 rows, tile 32, early, 4 warps": 524.1,
+     "32 rows, tile 32, early, 2 warps": 827.4,
+     "32 rows, tile 32, late, 8 warps": 442.2,
+     "32 rows, tile 32, late, 4 warps": 421.9,
+     "32 rows, tile 32, late, 2 warps": 536.6,
+     "32 rows, tile 64, early, 8 warps": 514.1,
+     "32 rows, tile 64, early, 4 warps": 851.1,
+     "32 rows, tile 64, early, 2 warps": 2076.9,
+     "32 rows, tile 64, late, 8 warps": 468.3,
+     "32 rows, tile 64, late, 4 warps": 475.7,
+     "32 rows, tile 64, late, 2 warps": 981.8
+    },
+    "error": {
+     "copying": 8.663535118103027e-05,
+     "kernel": 8.663535118103027e-05
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 448,
+    "behind": 3584,
+    "us": {
+     "copying": 1215.8,
+     "kernel": 1009.9,
+     "16 rows, tile 32, early, 8 warps": 1014.2,
+     "16 rows, tile 32, early, 4 warps": 1032.8,
+     "16 rows, tile 32, early, 2 warps": 1555.1,
+     "16 rows, tile 32, late, 8 warps": 1138.4,
+     "16 rows, tile 32, late, 4 warps": 977.9,
+     "16 rows, tile 32, late, 2 warps": 1655.9,
+     "16 rows, tile 64, early, 8 warps": 971.6,
+     "16 rows, tile 64, early, 4 warps": 988.3,
+     "16 rows, tile 64, early, 2 warps": 2278.5,
+     "16 rows, tile 64, late, 8 warps": 1037.3,
+     "16 rows, tile 64, late, 4 warps": 1070.7,
+     "16 rows, tile 64, late, 2 warps": 2016.8,
+     "32 rows, tile 32, early, 8 warps": 865.8,
+     "32 rows, tile 32, early, 4 warps": 1063.1,
+     "32 rows, tile 32, early, 2 warps": 1767.9,
+     "32 rows, tile 32, late, 8 warps": 933.2,
+     "32 rows, tile 32, late, 4 warps": 910.4,
+     "32 rows, tile 32, late, 2 warps": 1112.5,
+     "32 rows, tile 64, early, 8 warps": 1049.3,
+     "32 rows, tile 64, early, 4 warps": 1823.1,
+     "32 rows, tile 64, early, 2 warps": 4416.4,
+     "32 rows, tile 64, late, 8 warps": 903.5,
+     "32 rows, tile 64, late, 4 warps": 940.6,
+     "32 rows, tile 64, late, 2 warps": 2039.7
+    },
+    "error": {
+     "copying": 5.741417407989502e-05,
+     "kernel": 5.741417407989502e-05
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 512,
+    "behind": 0,
+    "us": {
+     "copying": 193.9,
+     "kernel": 98.6,
+     "16 rows, tile 32, early, 8 warps": 97.6,
+     "16 rows, tile 32, early, 4 warps": 97.3,
+     "16 rows, tile 32, early, 2 warps": 152.6,
+     "16 rows, tile 32, late, 8 warps": 101.6,
+     "16 rows, tile 32, late, 4 warps": 101.3,
+     "16 rows, tile 32, late, 2 warps": 156.1,
+     "16 rows, tile 64, early, 8 warps": 96.7,
+     "16 rows, tile 64, early, 4 warps": 94.6,
+     "16 rows, tile 64, early, 2 warps": 222.4,
+     "16 rows, tile 64, late, 8 warps": 101.2,
+     "16 rows, tile 64, late, 4 warps": 103.8,
+     "16 rows, tile 64, late, 2 warps": 194.1,
+     "32 rows, tile 32, early, 8 warps": 123.7,
+     "32 rows, tile 32, early, 4 warps": 132.6,
+     "32 rows, tile 32, early, 2 warps": 191.0,
+     "32 rows, tile 32, late, 8 warps": 124.3,
+     "32 rows, tile 32, late, 4 warps": 105.3,
+     "32 rows, tile 32, late, 2 warps": 147.3,
+     "32 rows, tile 64, early, 8 warps": 149.9,
+     "32 rows, tile 64, early, 4 warps": 205.4,
+     "32 rows, tile 64, early, 2 warps": 381.1,
+     "32 rows, tile 64, late, 8 warps": 132.6,
+     "32 rows, tile 64, late, 4 warps": 126.5,
+     "32 rows, tile 64, late, 2 warps": 212.2
+    },
+    "error": {
+     "copying": 0.0010590553283691406,
+     "kernel": 0.0010294914245605469
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 512,
+    "behind": 512,
+    "us": {
+     "copying": 358.1,
+     "kernel": 265.6,
+     "16 rows, tile 32, early, 8 warps": 231.5,
+     "16 rows, tile 32, early, 4 warps": 260.2,
+     "16 rows, tile 32, early, 2 warps": 368.9,
+     "16 rows, tile 32, late, 8 warps": 254.0,
+     "16 rows, tile 32, late, 4 warps": 233.7,
+     "16 rows, tile 32, late, 2 warps": 424.1,
+     "16 rows, tile 64, early, 8 warps": 239.9,
+     "16 rows, tile 64, early, 4 warps": 267.1,
+     "16 rows, tile 64, early, 2 warps": 543.1,
+     "16 rows, tile 64, late, 8 warps": 252.3,
+     "16 rows, tile 64, late, 4 warps": 276.1,
+     "16 rows, tile 64, late, 2 warps": 470.5,
+     "32 rows, tile 32, early, 8 warps": 238.5,
+     "32 rows, tile 32, early, 4 warps": 274.9,
+     "32 rows, tile 32, early, 2 warps": 441.8,
+     "32 rows, tile 32, late, 8 warps": 241.0,
+     "32 rows, tile 32, late, 4 warps": 224.1,
+     "32 rows, tile 32, late, 2 warps": 282.5,
+     "32 rows, tile 64, early, 8 warps": 283.2,
+     "32 rows, tile 64, early, 4 warps": 448.6,
+     "32 rows, tile 64, early, 2 warps": 965.7,
+     "32 rows, tile 64, late, 8 warps": 254.5,
+     "32 rows, tile 64, late, 4 warps": 249.2,
+     "32 rows, tile 64, late, 2 warps": 501.2
+    },
+    "error": {
+     "copying": 0.00013118982315063477,
+     "kernel": 0.00014635920524597168
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 512,
+    "behind": 1536,
+    "us": {
+     "copying": 684.8,
+     "kernel": 513.8,
+     "16 rows, tile 32, early, 8 warps": 501.3,
+     "16 rows, tile 32, early, 4 warps": 519.9,
+     "16 rows, tile 32, early, 2 warps": 814.5,
+     "16 rows, tile 32, late, 8 warps": 572.3,
+     "16 rows, tile 32, late, 4 warps": 508.8,
+     "16 rows, tile 32, late, 2 warps": 912.6,
+     "16 rows, tile 64, early, 8 warps": 531.3,
+     "16 rows, tile 64, early, 4 warps": 517.5,
+     "16 rows, tile 64, early, 2 warps": 1195.8,
+     "16 rows, tile 64, late, 8 warps": 565.5,
+     "16 rows, tile 64, late, 4 warps": 536.2,
+     "16 rows, tile 64, late, 2 warps": 1031.7,
+     "32 rows, tile 32, early, 8 warps": 467.2,
+     "32 rows, tile 32, early, 4 warps": 557.9,
+     "32 rows, tile 32, early, 2 warps": 947.1,
+     "32 rows, tile 32, late, 8 warps": 476.9,
+     "32 rows, tile 32, late, 4 warps": 472.2,
+     "32 rows, tile 32, late, 2 warps": 587.5,
+     "32 rows, tile 64, early, 8 warps": 566.5,
+     "32 rows, tile 64, early, 4 warps": 962.8,
+     "32 rows, tile 64, early, 2 warps": 2243.3,
+     "32 rows, tile 64, late, 8 warps": 502.2,
+     "32 rows, tile 64, late, 4 warps": 506.1,
+     "32 rows, tile 64, late, 2 warps": 1068.3
+    },
+    "error": {
+     "copying": 8.402764797210693e-05,
+     "kernel": 8.402764797210693e-05
+    },
+    "warps": 4
+   },
+   {
+    "tokens": 512,
+    "behind": 3584,
+    "us": {
+     "copying": 1279.9,
+     "kernel": 1087.6,
+     "16 rows, tile 32, early, 8 warps": 1096.2,
+     "16 rows, tile 32, early, 4 warps": 1112.8,
+     "16 rows, tile 32, early, 2 warps": 1750.6,
+     "16 rows, tile 32, late, 8 warps": 1191.8,
+     "16 rows, tile 32, late, 4 warps": 1037.1,
+     "16 rows, tile 32, late, 2 warps": 1833.9,
+     "16 rows, tile 64, early, 8 warps": 1087.7,
+     "16 rows, tile 64, early, 4 warps": 1042.0,
+     "16 rows, tile 64, early, 2 warps": 2544.6,
+     "16 rows, tile 64, late, 8 warps": 1173.7,
+     "16 rows, tile 64, late, 4 warps": 1110.5,
+     "16 rows, tile 64, late, 2 warps": 2181.8,
+     "32 rows, tile 32, early, 8 warps": 911.1,
+     "32 rows, tile 32, early, 4 warps": 1110.4,
+     "32 rows, tile 32, early, 2 warps": 2035.2,
+     "32 rows, tile 32, late, 8 warps": 1030.9,
+     "32 rows, tile 32, late, 4 warps": 997.4,
+     "32 rows, tile 32, late, 2 warps": 1195.7,
+     "32 rows, tile 64, early, 8 warps": 1141.9,
+     "32 rows, tile 64, early, 4 warps": 2038.0,
+     "32 rows, tile 64, early, 2 warps": 4775.5,
+     "32 rows, tile 64, late, 8 warps": 948.9,
+     "32 rows, tile 64, late, 4 warps": 979.8,
+     "32 rows, tile 64, late, 2 warps": 2199.3
+    },
+    "error": {
+     "copying": 5.498528480529785e-05,
+     "kernel": 5.498528480529785e-05
+    },
+    "warps": 4
+   }
+  ],
+  "steps": [
+   {
+    "decodes": 1,
+    "history": 256,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 16.20887199999288,
+     "fused": 15.647698750001382,
+     "both": 15.68871250000825
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 4,
+    "history": 1024,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 16.9634819999942,
+     "fused": 15.997231000000056,
+     "both": 16.088607749992434
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 8,
+    "history": 1024,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 18.036238250005,
+     "fused": 17.031023750007535,
+     "both": 17.10192474999417
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 16,
+    "history": 1024,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 20.236144249992094,
+     "fused": 19.18619699998203,
+     "both": 19.213129999997136
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 64,
+    "history": 256,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 26.014523249983768,
+     "fused": 24.34733550001056,
+     "both": 24.515385499995546
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 64,
+    "history": 1024,
+    "tokens": 0,
+    "context": 0,
+    "ms": {
+     "before": 34.83754175002218,
+     "fused": 33.292274999979554,
+     "both": 33.56885650001118
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": true
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0
+    }
+   },
+   {
+    "decodes": 4,
+    "history": 512,
+    "tokens": 60,
+    "context": 512,
+    "ms": {
+     "before": 24.402874000003294,
+     "fused": 22.88849449999475,
+     "both": 22.88464675001478
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.01171875
+    }
+   },
+   {
+    "decodes": 4,
+    "history": 512,
+    "tokens": 252,
+    "context": 512,
+    "ms": {
+     "before": 45.29953949997889,
+     "fused": 41.375275249976085,
+     "both": 40.69036999999298
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.1162109375
+    }
+   },
+   {
+    "decodes": 0,
+    "history": 0,
+    "tokens": 512,
+    "context": 1024,
+    "ms": {
+     "before": 82.31816650001633,
+     "fused": 75.18483724999214,
+     "both": 73.51967700000728
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.10546875
+    }
+   },
+   {
+    "decodes": 8,
+    "history": 1024,
+    "tokens": 504,
+    "context": 1024,
+    "ms": {
+     "before": 85.74674150000305,
+     "fused": 79.07124700000168,
+     "both": 77.44568300000765
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.0126953125
+    }
+   },
+   {
+    "decodes": 64,
+    "history": 1024,
+    "tokens": 448,
+    "context": 1024,
+    "ms": {
+     "before": 101.90663725001059,
+     "fused": 95.10285400000384,
+     "both": 94.60539074999019
+    },
+    "same_bits": {
+     "before": true,
+     "fused": true,
+     "both": false
+    },
+    "largest_difference_of_logits": {
+     "before": 0.0,
+     "fused": 0.0,
+     "both": 0.01171875
+    }
+   }
+  ],
+  "environment": {
+   "device": "cuda",
+   "device_name": "Tesla T4",
+   "torch": "2.11.0+cu130",
+   "cuda": "13.0",
+   "python": "3.13.16",
+   "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+  }
+ }
+}
