@@ -1,6 +1,6 @@
 """Attention for parts of prompts: the kernel for the tensor cores against PyTorch's, which copies.
 
-    python bench/prompt_attention.py --model DIR --out results/t4_prompt_attention.json
+    python bench/prompt_attention.py --model DIR --out results/t4_run11/prompt_attention.json
 
 First one layer, for prompts of several lengths, with the error of both against float32. Then whole
 steps with both. The versions take turns, so that a change of the clock hits all of them.

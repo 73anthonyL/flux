@@ -1,11 +1,13 @@
 // Runs the real kernel source on the CPU, so its logic can be tested without an NVIDIA GPU.
 //
 // Every CUDA thread of a block is a fiber: a function that can pause and let the others run.
-// They take turns in a fixed order, and pause wherever a GPU thread would have to wait for its
-// neighbours. This checks correctness only. It says nothing about speed, and it cannot catch
+// They pause wherever a GPU thread would have to wait for its neighbours, and one warp after the
+// other runs as far as it can. This checks correctness only. It says nothing about speed, and it cannot catch
 // mistakes in memory alignment or in how the kernel is launched.
 
 #define _XOPEN_SOURCE 700
+#undef _FORTIFY_SOURCE  // it takes a jump to another stack for a mistake
+#include <setjmp.h>
 #include <ucontext.h>
 
 #include <cmath>
@@ -37,21 +39,35 @@ static Index threadIdx, blockIdx;
 constexpr int MOST_THREADS = 256;
 static int threads;  // of a block
 struct Fiber {
-  ucontext_t context;
+  ucontext_t context;  // to start it
+  jmp_buf resume;      // to go on, which is much faster since it skips a system call
+  bool started = false;
   std::vector<char> stack = std::vector<char>(256 * 1024);
   long barriers = 0;
+  bool waiting = false;  // at a barrier
   bool done = false;
 };
-static ucontext_t scheduler;
+static jmp_buf back;
 static std::vector<Fiber> fibers(MOST_THREADS);
 static long arrivals;
 
-static void pause_fiber() { swapcontext(&fibers[threadIdx.x].context, &scheduler); }
+static void pause_fiber() {
+  if (!_setjmp(fibers[threadIdx.x].resume)) _longjmp(back, 1);
+}
+
+__attribute__((noinline)) static void run_until_pause(Fiber& f) {
+  if (_setjmp(back)) return;
+  if (f.started) _longjmp(f.resume, 1);
+  f.started = true;
+  setcontext(&f.context);
+}
 
 static void __syncthreads() {
   const long goal = ++fibers[threadIdx.x].barriers * threads;
   arrivals++;
+  fibers[threadIdx.x].waiting = true;
   while (arrivals < goal) pause_fiber();
+  fibers[threadIdx.x].waiting = false;
 }
 
 template <class T>
@@ -73,6 +89,7 @@ static std::function<void()> body;
 static void run_fiber() {
   body();
   fibers[threadIdx.x].done = true;
+  _longjmp(back, 1);
 }
 
 static void emulate(int threads_per_block, int blocks, std::function<void()> kernel) {
@@ -82,20 +99,28 @@ static void emulate(int threads_per_block, int blocks, std::function<void()> ker
     arrivals = 0;
     for (Fiber& f : fibers) {
       f.barriers = 0;
-      f.done = false;
+      f.started = f.waiting = f.done = false;
       getcontext(&f.context);
       f.context.uc_stack.ss_sp = f.stack.data();
       f.context.uc_stack.ss_size = f.stack.size();
-      f.context.uc_link = &scheduler;
       makecontext(&f.context, run_fiber, 0);
     }
+    // Each warp runs as far as it can before the next one starts, so that a kernel which forgets a
+    // barrier reads what another warp has not written yet, or has already replaced.
     for (int running = threads; running > 0;) {
       running = 0;
-      for (int t = 0; t < threads; t++) {
-        if (fibers[t].done) continue;
-        threadIdx.x = t;
-        swapcontext(&scheduler, &fibers[t].context);
-        running += !fibers[t].done;
+      for (int warp = 0; warp < threads; warp += 32) {
+        for (bool busy = true; busy;) {
+          busy = false;
+          for (int t = warp; t < warp + 32; t++) {
+            Fiber& f = fibers[t];
+            if (f.done) continue;
+            threadIdx.x = t;
+            run_until_pause(f);
+            busy |= !f.done && !f.waiting;
+          }
+        }
+        for (int t = warp; t < warp + 32; t++) running += !fibers[t].done;
       }
     }
   }

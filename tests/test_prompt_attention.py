@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -166,6 +167,17 @@ def test_more_queries_share_a_copy_if_there_are_enough_blocks():
         1: small, 208: small, 209: medium, 256: medium, 416: medium, 417: large, 2048: large
     }  # fmt: skip
     assert shape(256, kv_heads=8, sharing=4) == large
+    assert (shape(80, kv_heads=8, sharing=4), shape(64, kv_heads=8, sharing=4)) == (medium, small)
+
+
+def test_the_chosen_shape_is_the_one_that_runs():
+    launched = []
+    kernel = object.__new__(Emulated)
+    kernel.library = SimpleNamespace(launch_attend=lambda *a: launched.append(a[-3:-1]) or 0)
+    kernel.dim = SMALL.head_dim
+    for kernel.only in CUDA_SHAPES:
+        kernel(*case(SMALL, 0, 20, "cpu"), 0, BLOCK)
+    assert [tuple(x.value for x in sizes) for sizes in launched] == [*CUDA_SHAPES]
 
 
 def test_only_gpus_with_tensor_cores_get_the_kernel(monkeypatch):

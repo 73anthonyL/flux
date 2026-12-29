@@ -72,7 +72,7 @@ class CopyingAttention:
 
 CUDA_SHAPES = ((32, 8), (16, 8), (16, 4))  # queries of a warp, and warps that share a copy
 CUDA_ENOUGH_BLOCKS = 20
-"""For half of the 40 processors of a T4. See results/t4_prompt_attention_tuning.json."""
+"""For half of the 40 processors of a T4. See results/t4_run11/prompt_attention_tuning.json."""
 
 
 class TensorCoreAttention:

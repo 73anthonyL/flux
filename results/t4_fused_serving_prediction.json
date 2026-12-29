@@ -1,6 +1,6 @@
 {
  "predicted": true,
- "note": "Serving on a T4 with the kernels of passes.cu and prompt_attention.cu, before it was measured. Ratios to flux without them ('separate') in the same run, since T4s are not equally fast. From whole steps in results/t4_prompt_attention_tuning.json: steps without prompts took 0.95 of the time and full ones 0.90, or about 0.87 with the shapes chosen since and longer prompts. The median gap is mostly steps without a long prompt, and the 99th percentile is full steps. In results/t4_run8, vLLM needed 0.90 to 0.94 of flux's median gap and 0.74 to 0.89 of its 99th percentile, so flux should end up level in the median and behind in the 99th percentile of the agents.",
+ "note": "Serving on a T4 with the kernels of passes.cu and prompt_attention.cu, before it was measured. Ratios to flux without them ('separate') in the same run, since T4s are not equally fast. From whole steps in results/t4_run11/prompt_attention_tuning.json: steps without prompts took 0.95 of the time and full ones 0.90, or about 0.87 with the shapes chosen since and longer prompts. The median gap is mostly steps without a long prompt, and the 99th percentile is full steps. In results/t4_run8, vLLM needed 0.90 to 0.94 of flux's median gap and 0.74 to 0.89 of its 99th percentile, so flux should end up level in the median and behind in the 99th percentile of the agents.",
  "ratio_to_separate": {
   "gap_p50": 0.95,
   "gap_p99": 0.87

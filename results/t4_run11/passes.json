@@ -1,0 +1,363 @@
+{
+ "different_gates": {
+  "exact": {
+   "1": 0,
+   "random": 0
+  },
+  "fast": {
+   "1": 2,
+   "random": 1
+  }
+ },
+ "alone": [
+  {
+   "work": "gated",
+   "tokens": 1,
+   "us": {
+    "separate": 22.256,
+    "rounds 1": 25.839,
+    "rounds 2": 25.126,
+    "rounds 4": 25.074,
+    "rounds 8": 25.44,
+    "groups 8": 25.586,
+    "fast": 25.239
+   }
+  },
+  {
+   "work": "rotate_and_store",
+   "tokens": 1,
+   "us": {
+    "separate": 58.659,
+    "rounds 1": 33.316,
+    "rounds 2": 32.329,
+    "rounds 4": 32.343,
+    "rounds 8": 32.566,
+    "groups 8": 32.706,
+    "fast": 32.225
+   }
+  },
+  {
+   "work": "gated",
+   "tokens": 8,
+   "us": {
+    "separate": 25.134,
+    "rounds 1": 27.577,
+    "rounds 2": 25.45,
+    "rounds 4": 25.541,
+    "rounds 8": 26.387,
+    "groups 8": 25.995,
+    "fast": 25.97
+   }
+  },
+  {
+   "work": "rotate_and_store",
+   "tokens": 8,
+   "us": {
+    "separate": 83.443,
+    "rounds 1": 33.227,
+    "rounds 2": 32.194,
+    "rounds 4": 32.727,
+    "rounds 8": 33.036,
+    "groups 8": 32.457,
+    "fast": 32.237
+   }
+  },
+  {
+   "work": "gated",
+   "tokens": 64,
+   "us": {
+    "separate": 46.833,
+    "rounds 1": 26.28,
+    "rounds 2": 25.398,
+    "rounds 4": 26.107,
+    "rounds 8": 26.218,
+    "groups 8": 25.742,
+    "fast": 25.211
+   }
+  },
+  {
+   "work": "rotate_and_store",
+   "tokens": 64,
+   "us": {
+    "separate": 89.642,
+    "rounds 1": 36.279,
+    "rounds 2": 34.414,
+    "rounds 4": 34.94,
+    "rounds 8": 34.997,
+    "groups 8": 35.737,
+    "fast": 34.766
+   }
+  },
+  {
+   "work": "gated",
+   "tokens": 512,
+   "us": {
+    "separate": 253.213,
+    "rounds 1": 114.102,
+    "rounds 2": 117.369,
+    "rounds 4": 117.421,
+    "rounds 8": 118.538,
+    "groups 8": 116.952,
+    "fast": 117.17
+   }
+  },
+  {
+   "work": "rotate_and_store",
+   "tokens": 512,
+   "us": {
+    "separate": 114.987,
+    "rounds 1": 33.205,
+    "rounds 2": 33.768,
+    "rounds 4": 32.713,
+    "rounds 8": 31.964,
+    "groups 8": 32.094,
+    "fast": 31.969
+   }
+  }
+ ],
+ "steps": [
+  {
+   "decodes": 1,
+   "history": 256,
+   "tokens": 0,
+   "context": 0,
+   "ms": {
+    "separate": 16.437,
+    "fused": 15.773,
+    "fused fast": 15.816,
+    "fused, adding": 15.658
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 4,
+   "history": 1024,
+   "tokens": 0,
+   "context": 0,
+   "ms": {
+    "separate": 17.233,
+    "fused": 16.194,
+    "fused fast": 16.243,
+    "fused, adding": 16.121
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 8,
+   "history": 1024,
+   "tokens": 0,
+   "context": 0,
+   "ms": {
+    "separate": 18.371,
+    "fused": 17.3,
+    "fused fast": 17.318,
+    "fused, adding": 17.217
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 16,
+   "history": 1024,
+   "tokens": 0,
+   "context": 0,
+   "ms": {
+    "separate": 21.027,
+    "fused": 19.637,
+    "fused fast": 19.717,
+    "fused, adding": 19.632
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 64,
+   "history": 256,
+   "tokens": 0,
+   "context": 0,
+   "ms": {
+    "separate": 27.682,
+    "fused": 25.687,
+    "fused fast": 26.139,
+    "fused, adding": 25.907
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 64,
+   "history": 1024,
+   "tokens": 0,
+   "context": 0,
+   "ms": {
+    "separate": 40.072,
+    "fused": 39.278,
+    "fused fast": 39.363,
+    "fused, adding": 40.069
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 4,
+   "history": 512,
+   "tokens": 60,
+   "context": 512,
+   "ms": {
+    "separate": 26.002,
+    "fused": 24.291,
+    "fused fast": 24.166,
+    "fused, adding": 24.022
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 4,
+   "history": 512,
+   "tokens": 252,
+   "context": 512,
+   "ms": {
+    "separate": 54.451,
+    "fused": 50.893,
+    "fused fast": 51.109,
+    "fused, adding": 51.145
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 0,
+   "history": 0,
+   "tokens": 512,
+   "context": 1024,
+   "ms": {
+    "separate": 91.126,
+    "fused": 83.96,
+    "fused fast": 83.892,
+    "fused, adding": 83.722
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 8,
+   "history": 1024,
+   "tokens": 504,
+   "context": 1024,
+   "ms": {
+    "separate": 90.25,
+    "fused": 83.409,
+    "fused fast": 83.455,
+    "fused, adding": 83.359
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  },
+  {
+   "decodes": 64,
+   "history": 1024,
+   "tokens": 448,
+   "context": 1024,
+   "ms": {
+    "separate": 109.614,
+    "fused": 102.222,
+    "fused fast": 101.703,
+    "fused, adding": 101.711
+   },
+   "same_bits": {
+    "separate": true,
+    "fused": true,
+    "fused fast": false,
+    "fused, adding": false
+   }
+  }
+ ],
+ "products": [
+  {
+   "tokens": 1,
+   "ms": 23.793,
+   "bytes": 3087138816
+  },
+  {
+   "tokens": 2,
+   "ms": 14.655,
+   "bytes": 3087138816
+  },
+  {
+   "tokens": 4,
+   "ms": 15.043,
+   "bytes": 3087138816
+  },
+  {
+   "tokens": 8,
+   "ms": 15.842,
+   "bytes": 3087138816
+  },
+  {
+   "tokens": 16,
+   "ms": 16.955,
+   "bytes": 3087138816
+  },
+  {
+   "tokens": 32,
+   "ms": 20.078,
+   "bytes": 3087138816
+  },
+  {
+   "tokens": 64,
+   "ms": 23.596,
+   "bytes": 3087138816
+  }
+ ],
+ "environment": {
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39"
+ }
+}
