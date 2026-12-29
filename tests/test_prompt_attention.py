@@ -172,16 +172,29 @@ def test_nothing_is_kept_for_the_chunks_of_another_step(libraries):
                 torch.testing.assert_close(actual, exact(*given), atol=4e-3, rtol=2e-3)
 
 
-def test_more_queries_share_a_copy_if_there_are_enough_blocks():
+@pytest.mark.parametrize(
+    "sizes, fastest",  # tokens, and how many come before them
+    [
+        ([(1, 3584)], (16, 4)),
+        ([(128, 1536)], (16, 4)),
+        ([(256, 1536)], (16, 8)),
+        ([(512, 0)], (16, 8)),  # 2% from the fastest
+        ([(512, 3584)], (32, 8)),
+        ([(384, 1664), (128, 0)], (16, 8)),
+        ([(64, 1024)] * 4, (16, 8)),
+        ([(128, 2048)] * 4, (32, 8)),
+        ([(32, 512)] * 16, (32, 8)),
+    ],
+    ids=str,
+)
+def test_the_shape_is_the_fastest_on_a_t4(sizes, fastest):
+    """In results/t4_run11/joined.json, with 2 KV heads that serve 6 queries each."""
+    assert object.__new__(TensorCoreAttention).shape(sizes, 2, 6) == fastest
+
+
+def test_more_heads_are_more_work_to_share():
     shape = object.__new__(TensorCoreAttention).shape
-    chosen = {n: shape([n], kv_heads=2, sharing=6) for n in (1, 208, 209, 256, 416, 417, 2048)}
-    small, medium, large = (16, 4), (16, 8), (32, 8)
-    assert chosen == {
-        1: small, 208: small, 209: medium, 256: medium, 416: medium, 417: large, 2048: large
-    }  # fmt: skip
-    assert shape([256], kv_heads=8, sharing=4) == large
-    assert (shape([80], kv_heads=8, sharing=4), shape([64], 8, 4)) == (medium, small)
-    assert (shape([100, 60, 60], 2, 6), shape([16] * 10, 2, 6)) == (medium, medium)
+    assert (shape([(128, 512)], 2, 6), shape([(128, 512)], 8, 6)) == ((16, 4), (32, 8))
 
 
 def test_the_chosen_shape_is_the_one_that_runs():

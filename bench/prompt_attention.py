@@ -113,7 +113,7 @@ def alone(config: ModelConfig, rounds: int) -> list[dict]:
             for n, v in (("copying", copying), ("kernel", kernel))
         }
         us = dict(zip(versions, times, strict=True))
-        chosen = kernel.shape(tokens, heads, sharing)
+        chosen = kernel.shape(parts, heads, sharing)
         rows.append({"tokens_behind": parts, "us": us, "error": errors, "shape": chosen})
         name = f"{len(parts)} x {parts[0]}" if len({*parts}) == 1 else " ".join(map(str, parts))
         print(

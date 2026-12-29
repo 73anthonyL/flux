@@ -82,11 +82,12 @@ class CopyingAttention:
         return y[:, :, :tokens].permute(2, 0, 1, 3)
 
 
-CUDA_SHAPES = ((32, 8), (16, 8), (16, 4))  # queries of a warp, and warps that share a copy
-CUDA_ENOUGH_BLOCKS = 20
-"""For half of the 40 processors of a T4. See results/t4_run11/prompt_attention_tuning.json."""
-
-
+# Queries of a warp and warps that share a copy of the history, and the microseconds that such a
+# block needs for 32 tokens of the history on a T4 when few blocks run.
+CUDA_SHAPES = {(32, 8): 5.7, (16, 8): 3.2, (16, 4): 2.2}
+CUDA_AT_ONCE = 20
+"""So many blocks run without slowing each other down, judged by results/t4_run11/joined.json. With
+these numbers the choice cost 0.6% on average there, and 0.3% in two runs that did not judge it."""
 MOST_CHUNKS = 64  # in one launch
 
 
@@ -109,13 +110,24 @@ class TensorCoreAttention:
     def stream(self) -> int | None:
         return torch.cuda.current_stream().cuda_stream
 
-    def shape(self, sizes: list[int], kv_heads: int, sharing: int) -> tuple[int, int]:
-        """Queries that share a copy of the history save work, but fewer blocks can run at once."""
-        for rows, warps in CUDA_SHAPES:
-            blocks = sum(-(-(-(-n // rows) * sharing) // warps) for n in sizes) * kv_heads
-            if blocks >= CUDA_ENOUGH_BLOCKS:
-                break
-        return rows, warps
+    def shape(self, sizes: list[tuple[int, int]], kv_heads: int, sharing: int) -> tuple[int, int]:
+        """The fastest for chunks of (tokens, tokens before them).
+
+        Queries that share a copy of the history save work, but make fewer blocks, and one block has
+        to read the whole history. So a launch takes as long as its longest block, or as all of them
+        on the processors that there are.
+        """
+
+        def estimate(shape: tuple[int, int]) -> float:
+            rows, warps = shape
+            longest = total = 0.0
+            for tokens, before in sizes:
+                blocks = -(-(-(-tokens // rows) * sharing) // warps) * kv_heads
+                longest = max(longest, before + tokens)
+                total += blocks * (before + tokens / 2)  # the first tokens do not see the last
+            return max(longest, total / CUDA_AT_ONCE) * CUDA_SHAPES[shape]
+
+        return min(CUDA_SHAPES, key=estimate)
 
     def launches(
         self, chunks: list[PromptChunk], block_size: int, kv_heads: int, sharing: int
@@ -129,7 +141,8 @@ class TensorCoreAttention:
         launches = []
         for i in range(0, len(chunks), MOST_CHUNKS):
             some = chunks[i : i + MOST_CHUNKS]
-            rows, warps = self.shape([c.end - c.begin for c in some], kv_heads, sharing)
+            sizes = [(c.end - c.begin, c.start) for c in some]
+            rows, warps = self.shape(sizes, kv_heads, sharing)
             first = chunks[0].begin
             each = [
                 CudaChunk(c.blocks.data_ptr(), c.begin - first, c.end - c.begin, c.start, 0)
