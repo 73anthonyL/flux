@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import errno
 import json
+import mmap
 import os
 import select
 import signal
@@ -140,6 +141,14 @@ def pair() -> tuple[socket.socket, socket.socket]:
         return client, server.accept()[0]
 
 
+def receive(client: socket.socket, size: int) -> bytes:
+    """MSG_WAITALL would do, but Linux ignores it for a connection that has a timeout."""
+    data = b""
+    while len(data) < size and (more := client.recv(size - len(data))):
+        data += more
+    return data
+
+
 # The parts
 
 
@@ -154,7 +163,7 @@ def test_the_system_counts_what_any_process_sent_and_took():
             ours.recv(400)
             ours.sendall(b"y" * 70_000)
             os._exit(0)
-        assert len(client.recv(70_000, socket.MSG_WAITALL)) == 70_000
+        assert len(receive(client, 70_000)) == 70_000
         os.waitpid(child, 0)
         assert wait_for(lambda: given(ours)) == 70_000
         assert taken(ours) == 400
@@ -182,7 +191,7 @@ def test_macos_does_not_guess_while_bytes_wait():
             while True:
                 sent += ours.send(b"x" * 50_000)
         assert given(ours) is None
-        assert len(client.recv(sent, socket.MSG_WAITALL)) == sent
+        assert len(receive(client, sent)) == sent
         assert wait_for(lambda: given(ours)) == sent
 
 
@@ -227,7 +236,7 @@ def test_a_full_journal_is_replaced(waiting):
     client, ours = pair()
     hears, says = socket.socketpair()
     with client, hears, says, KeptSocket(fileno=ours.detach()) as kept:
-        kept.keep(Line(says), 5, Journal(shared_memory(1)))
+        kept.keep(Line(says), 5, Journal(shared_memory(mmap.PAGESIZE)))
         room, big = len(kept.journal.memory), b"data: " + b"x" * 3_000 + b"\n\n"
         count = room // 3_000 + 3
         kept.note(CAME, ASKED)
