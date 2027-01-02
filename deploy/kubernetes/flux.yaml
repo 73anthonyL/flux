@@ -98,6 +98,8 @@ spec:
             - server-4.server:8000
             - server-5.server:8000
             - --grace=85
+            # Two processes, so that no answer breaks off if the one that carries them dies.
+            - --keep
             - --host=0.0.0.0
           ports: [{containerPort: 8000}]
           # The network needs a moment to send new clients elsewhere. Until then the router has to

@@ -36,8 +36,8 @@ jobs:
       # Runs the CUDA kernel's logic on the CPU, and compiles it for a T4 if clang can.
       - run: python -m pytest -q -rs ${{ matrix.files }}
 
-  # Kills, freezes and restarts servers under load and checks every answer, and on another machine
-  # sends the router more and more streams.
+  # Kills, freezes and restarts servers under load and checks every answer, and on other machines
+  # sends the router more and more streams, and kills it.
   under-load:
     runs-on: ubuntu-latest
     strategy:
@@ -46,8 +46,12 @@ jobs:
         include:
           - part: chaos
             command: python bench/soak.py --minutes 2 --clients 6 --out soak.json
+          - part: chaos with the router
+            command: python bench/soak.py --minutes 2 --clients 6 --kill-router 5 --out soak.json
           - part: load
             command: python bench/router_load.py --streams 100 400 --out load.json
+          - part: kills
+            command: python bench/router_load.py --streams 400 --kills 3 --runs 3 --out kills.json
     name: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v7

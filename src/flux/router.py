@@ -208,6 +208,8 @@ class Answer:
     complete: bool = False
     left: bool = False
     """Whether the client has left before the end."""
+    taken_over: bool = False
+    """Whether another router began it, see keeper.py. So it is never turned away."""
 
     def reached(self, now: float) -> None:
         """The client gets the next event."""
@@ -239,16 +241,23 @@ class Listener:
 
     MOST_BYTES = MAX_BODY
     """The longest body of a request."""
+    FILES = 2
+    """How many an answer takes: the client and whoever writes it."""
 
     def __init__(self, patience: float = 600.0, limits: Limits | None = None) -> None:
         """`patience` is how long whoever writes an answer may stay silent before we give up."""
         self.patience, self.limits = patience, limits or Limits()
         self.open: set[asyncio.Task] = set()
-        # An answer takes two files. The rest is for the checks, and to refuse clients politely.
-        self.most_open = max(1, (resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 64) // 2)
+        # The rest is for the checks, and to refuse clients politely.
+        files = resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 64
+        self.most_open = max(1, files // self.FILES)
 
     async def listen(self, host: str, port: int) -> asyncio.Server:
         return await asyncio.start_server(self.serve, host, port, backlog=4096)
+
+    def admit(self, writer: asyncio.StreamWriter, headers: dict[str, str]) -> None:
+        """Raises Refused if this client may not ask for anything now."""
+        self.admitted(self.limits.admit(headers, writer.get_extra_info("peername")[0]), headers)
 
     def admitted(self, who: str, headers: dict[str, str]) -> None:
         """This client may send this request. For subclasses, which may still refuse it."""
@@ -267,19 +276,9 @@ class Listener:
         self.open.add(task)
         try:
             if len(self.open) > self.most_open:
-                return self.fail(writer, 503, "too many connections")
-            async with asyncio.timeout(60):
-                (method, path, *_), headers = await read_head(reader)
-                raw = await self.read_body(reader, writer, headers) if method == "POST" else b""
-            if method not in ("GET", "POST"):
-                return self.fail(writer, 405, "only GET and POST are supported")
-            if method == "POST":
-                who = self.limits.admit(headers, writer.get_extra_info("peername")[0])
-                self.admitted(who, headers)
-            if own := await self.own(method, path):
-                self.reply(writer, *own)
-            else:
-                await self.unless_gone(reader, self.route(writer, method, path, raw))
+                self.fail(writer, 503, "too many connections")
+                return await self.hear_out(reader)
+            await self.handle(reader, writer)
         except BadRequest as error:
             self.fail(writer, 400, str(error))
         except Refused as error:
@@ -296,6 +295,27 @@ class Listener:
             finally:
                 writer.transport.abort()  # does nothing if it is closed
                 self.open.discard(task)
+
+    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        async with asyncio.timeout(60):
+            (method, path, *_), headers = await read_head(reader)
+            raw = await self.read_body(reader, writer, headers) if method == "POST" else b""
+        if method not in ("GET", "POST"):
+            return self.fail(writer, 405, "only GET and POST are supported")
+        if method == "POST":
+            self.admit(writer, headers)
+        if own := await self.own(method, path):
+            self.reply(writer, *own)
+        else:
+            await self.unless_gone(reader, self.route(writer, method, path, raw))
+
+    @staticmethod
+    async def hear_out(reader: asyncio.StreamReader, seconds: float = 1.0) -> None:
+        """Let a client that was refused finish its request. If the connection closes before that,
+        it breaks for the client, who then may not see why."""
+        async with asyncio.timeout(seconds):
+            while await reader.read(65_536):
+                pass
 
     @staticmethod
     async def unless_gone(reader: asyncio.StreamReader, work: Coroutine) -> None:
@@ -378,9 +398,12 @@ class Gateway(Listener):
         self.to_workers: list[set[asyncio.WriteTransport]] = [set() for _ in fleet.addresses]
 
     async def listen(self, host: str, port: int) -> asyncio.Server:
+        self.watch_workers()
+        return await super().listen(host, port)
+
+    def watch_workers(self) -> None:
         loop = asyncio.get_running_loop()
         self.fleet.on_silence = lambda i: loop.call_soon_threadsafe(self.hang_up, i)
-        return await super().listen(host, port)
 
     def hang_up(self, worker: int) -> None:
         """On a worker that is frozen. Whoever waits for it then goes to another one."""
@@ -394,14 +417,27 @@ class Gateway(Listener):
             text = json.dumps({"workers": workers})
             return 200 if up else 503, text.encode(), "application/json"
         if (method, path) == ("GET", "/metrics"):
-            return 200, self.fleet.metrics().encode(), "text/plain; version=0.0.4"
+            return 200, self.metrics().encode(), "text/plain; version=0.0.4"
         return None
+
+    def metrics(self) -> str:
+        return self.fleet.metrics()
+
+    def begin(self, writer: asyncio.StreamWriter) -> Answer:
+        """What this client already has of its answer."""
+        return Answer()
+
+    def pass_on(
+        self, writer: asyncio.StreamWriter, data: bytes, reports: list[bytes | None]
+    ) -> None:
+        """Send events to the client. `reports` has what the worker said about each of them."""
+        writer.write(data)
 
     def ended(self, answer: Answer) -> None:
         """An answer is over, complete or not. For subclasses."""
 
     async def route(self, writer: asyncio.StreamWriter, method: str, path: str, raw: bytes) -> None:
-        answer = Answer()
+        answer = self.begin(writer)
         try:
             await self.answer(writer, method, path, raw, answer)
         except (ClientGone, asyncio.CancelledError):
@@ -435,13 +471,15 @@ class Gateway(Listener):
                 begun = json.dumps(answer.tokens or body.get("answer_so_far", []))
                 message = raw.rstrip()[:-1] + b',"answer_so_far":%s}' % begun.encode()
             try:
-                worker = self.fleet.choose(request_id, keys, tokens, begun=failures > 0)
+                worker = self.fleet.choose(
+                    request_id, keys, tokens, begun=failures > 0 or answer.taken_over
+                )
             except Full:
                 return self.fail(writer, 429, "all servers are busy, try again later", wait=1)
             if worker is None:
                 # Nobody is up. Half an answer is worth waiting for one that comes back.
                 deadline = deadline or now() + self.WAIT
-                if not answer.events or now() > deadline:
+                if not (answer.events or answer.taken_over) or now() > deadline:
                     break
                 await asyncio.sleep(0.1)
                 continue
@@ -532,7 +570,7 @@ class Gateway(Listener):
             while data := await reader.read(65_536):
                 limit.reschedule(now() + self.patience)
                 *events, rest = (rest + data).split(b"\n\n")
-                new = []
+                new, fresh = [], []
                 for event in events:
                     report = None
                     if event.startswith(b": ["):
@@ -547,13 +585,13 @@ class Gateway(Listener):
                             new.append(b": worker %s\n\n" % address.encode())
                             named = True
                         new += event, b"\n\n"
+                        fresh.append(reports[-1])
                         answer.events += 1
                         answer.reached(now())
                     if event == b"data: [DONE]":
                         answer.complete = True
-                        writer.write(b"".join(new))
-                        return
-                writer.write(b"".join(new))
+                        return self.pass_on(writer, b"".join(new), fresh)
+                self.pass_on(writer, b"".join(new), fresh)
                 try:
                     await writer.drain()  # which waits if the client does not keep up
                 except OSError as error:
@@ -568,9 +606,7 @@ class Gateway(Listener):
 async def run(gateway: Gateway, host: str, port: int, grace: float = 30.0) -> None:
     """Until SIGTERM or SIGINT. Then no new connections, but the open ones may end in peace."""
     server = await gateway.listen(host, port)
-    workers = gateway.fleet.state()
-    up = sum(worker["up"] for worker in workers)
-    print(f"http://{host}:{port}/v1, {up} of {len(workers)} workers are up", flush=True)
+    announce(gateway, host, port)
     stop = asyncio.Event()
     for sign in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sign, stop.set)
@@ -578,6 +614,12 @@ async def run(gateway: Gateway, host: str, port: int, grace: float = 30.0) -> No
     server.close()
     if gateway.open:
         await asyncio.wait(gateway.open, timeout=grace)
+
+
+def announce(gateway: Gateway, host: str, port: int) -> None:
+    workers = gateway.fleet.state()
+    up = sum(worker["up"] for worker in workers)
+    print(f"http://{host}:{port}/v1, {up} of {len(workers)} workers are up", flush=True)
 
 
 def raise_file_limit() -> None:
@@ -616,14 +658,27 @@ def main() -> None:
     parser.add_argument(
         "--grace", type=float, default=30.0, help="seconds that open answers get after SIGTERM"
     )
+    parser.add_argument(
+        "--keep",
+        action="store_true",
+        help="hold the connections in a second process, so that clients survive if this one dies",
+    )
     add_limits(parser)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     raise_file_limit()
     options = {"cache_tokens": args.cache_tokens, "most_each": args.most_each}
-    fleet = Fleet(args.workers, args.routing, **options)
-    gateway = Gateway(fleet, limits=limits_from(args))
+    if args.keep:
+        from .keeper import KeptGateway, keep
+
+        # Every router makes its own, because threads and event loops do not survive a fork.
+        def make(**kept: object) -> Gateway:
+            fleet = Fleet(args.workers, args.routing, **options)
+            return KeptGateway(fleet, limits=limits_from(args), **kept)
+
+        raise SystemExit(keep(make, args.host, args.port, args.grace))
+    gateway = Gateway(Fleet(args.workers, args.routing, **options), limits=limits_from(args))
     asyncio.run(run(gateway, args.host, args.port, args.grace))
 
 

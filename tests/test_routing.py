@@ -627,6 +627,16 @@ def test_too_many_connections_are_refused(front, workers):
     assert front.ask({"prompt": "0"})[0] == 200
 
 
+def test_a_refused_client_that_is_still_sending_learns_why(front, workers):
+    front.gateway.most_open = 0
+    with socket.create_connection(front.address) as slow:
+        for part in (b"POST /v1/completions HTTP/1.1\r\n", b"Content-Length: 2\r\n\r\n", b"{}"):
+            time.sleep(0.05)  # so that the router has refused it long before
+            slow.sendall(part)
+        assert slow.recv(65_536).startswith(b"HTTP/1.1 503 ")
+    wait_for(lambda: not front.gateway.open)
+
+
 async def raw_request(address: tuple[str, int], body: bytes) -> tuple[int, bytes]:
     """Without `asyncio.open_connection`, which a test may have replaced."""
     loop = asyncio.get_running_loop()

@@ -38,6 +38,7 @@ services:
       - server-a:8000
       - server-b:8000
       - --most-each=64
+      - --keep
       - --host=0.0.0.0
     ports: ["127.0.0.1:8000:8000"]
     stop_grace_period: 40s

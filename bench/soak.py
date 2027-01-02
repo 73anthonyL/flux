@@ -5,10 +5,10 @@
 Clients send random mixes of what the API offers: whole and streamed answers, chats, schemas, lists
 of texts, tool calls, adapters, long and repeated prompts. Some hang up early, and some send
 nonsense. All the while a random server is killed, stopped in its tracks, or asked to restart, every
-few seconds.
+few seconds. With `--kill-router`, so is the router, but only killed.
 
 Every answer is then compared with what a server says that nobody disturbs. The model is tiny and
-random and runs in float32 on the CPU, where the same request always has the same answer.
+random and runs in float64 on the CPU, where the same request always has the same answer.
 """
 
 from __future__ import annotations
@@ -16,8 +16,10 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import os
 import random
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -139,6 +141,9 @@ def main() -> None:
     parser.add_argument("--clients", type=int, default=12)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--every", type=float, default=3, help="seconds between two accidents")
+    parser.add_argument(
+        "--kill-router", type=float, metavar="SECONDS", help="about so often. It runs with --keep"
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
@@ -169,7 +174,8 @@ def main() -> None:
     }
     processes[calm] = start("flux.server", calm, *options)
     addresses = [f"127.0.0.1:{port}" for port in ports]
-    processes[front] = start("flux.router", front, "--workers", *addresses)
+    kept = ["--keep"] if args.kill_router else []
+    processes[front] = start("flux.router", front, *kept, "--workers", *addresses)
 
     counts: Counter[str] = Counter()
     wrong: list[dict] = []
@@ -200,6 +206,25 @@ def main() -> None:
                     counts["answered"] += 1
                     sent.append((path, body, answer_of(*result)))
 
+    def failures() -> int:
+        """Attempts that a server did not finish, as far as this router knows."""
+        lines = ask(front, "/metrics")[1].splitlines()
+        count = (line for line in lines if line.startswith("flux_router_failures_total"))
+        return sum(int(line.split()[-1]) for line in count)
+
+    def kill_routers() -> None:
+        """Independently of the servers, so that both can die at the same time."""
+        rng = random.Random(f"{args.seed}:router")
+        while not stop.wait(rng.uniform(0.5, 1.5) * args.kill_router):
+            before = failures()
+            found = ["pgrep", "-P", str(processes[front].pid)]
+            router = subprocess.run(found, capture_output=True, text=True).stdout.split()
+            if router:  # or the last one is not replaced yet
+                os.kill(int(router[0]), signal.SIGKILL)
+                with lock:
+                    counts["routers killed"] += 1
+                    counts["failures"] += before
+
     def up() -> list[bool]:
         return [worker["up"] for worker in workers_of(front)]
 
@@ -208,6 +233,8 @@ def main() -> None:
         wait_for(lambda: ask(calm, "/health")[0] == 200)
         began, rng = time.time(), random.Random(args.seed)
         threads = [threading.Thread(target=client, args=(i,)) for i in range(args.clients)]
+        if args.kill_router:
+            threads.append(threading.Thread(target=kill_routers))
         for thread in threads:
             thread.start()
         while time.time() < began + 60 * args.minutes:
@@ -233,12 +260,7 @@ def main() -> None:
         for thread in threads:
             thread.join()
         seconds = time.time() - began
-        metrics = ask(front, "/metrics")[1]
-        failures = sum(
-            int(line.split()[-1])
-            for line in metrics.splitlines()
-            if line.startswith("flux_router_failures_total")
-        )
+        failed = counts.pop("failures", 0) + failures()
         print("comparing with a server that nobody disturbs", flush=True)
         with ThreadPoolExecutor(16) as pool:
             again = pool.map(lambda x: answer_of(*ask(calm, x[0], x[1])), sent)
@@ -255,7 +277,7 @@ def main() -> None:
         "environment": environment("cpu"),
         "seconds": seconds,
         **counts,
-        "attempts_that_a_server_failed": failures,
+        "attempts_that_a_server_failed": failed,
         "wrong": len(wrong),
         "examples": wrong[:20],
     }
