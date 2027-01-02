@@ -7,9 +7,11 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -125,3 +127,67 @@ def test_no_answer_is_lost_when_a_busy_server_is_killed(tmp_path):
         for process in processes.values():
             process.kill()
             process.wait()
+
+
+class SlowWriter(BaseHTTPRequestHandler):
+    """Stands for a server that writes an answer for three seconds."""
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for i in range(30):
+            self.wfile.write(b"data: %d\n\n" % i)
+            self.wfile.flush()
+            time.sleep(0.1)
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_open_answers_get_as_much_time_as_the_router_is_told():
+    """Kubernetes has to wait longer than that, see deploy/kubernetes."""
+    worker = ThreadingHTTPServer(("127.0.0.1", 0), SlowWriter)
+    worker.daemon_threads = True
+    threading.Thread(target=worker.serve_forever, daemon=True).start()
+    address = f"127.0.0.1:{worker.server_port}"
+    graces = {free_port(): "0.5", free_port(): "20"}
+    routers = {
+        port: start("flux.router", port, "--workers", address, f"--grace={grace}")
+        for port, grace in graces.items()
+    }
+
+    def read(port: int) -> bytes:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        connection.request("POST", "/v1/completions", json.dumps({"prompt": "x", "stream": True}))
+        response, got = connection.getresponse(), b""
+        try:
+            while piece := response.read1():
+                got += piece
+                if got.count(b"data: ") == 1:
+                    routers[port].send_signal(signal.SIGTERM)
+        except (OSError, http.client.HTTPException):
+            pass
+        return got
+
+    try:
+        for port in routers:
+            wait_for(lambda port=port: workers_of(port))
+        with ThreadPoolExecutor(2) as pool:
+            hasty, patient = pool.map(read, routers)
+        assert b"data: 1\n" in hasty and b"[DONE]" not in hasty
+        assert patient.endswith(b"data: [DONE]\n\n")
+        assert all(router.wait(10) == 0 for router in routers.values())
+    finally:
+        for router in routers.values():
+            router.kill()
+            router.wait()
+        worker.shutdown()

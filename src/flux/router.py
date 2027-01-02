@@ -613,6 +613,9 @@ def main() -> None:
         type=int,
         help="unfinished requests a worker may have; more are turned away with status 429",
     )
+    parser.add_argument(
+        "--grace", type=float, default=30.0, help="seconds that open answers get after SIGTERM"
+    )
     add_limits(parser)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
@@ -620,7 +623,8 @@ def main() -> None:
     raise_file_limit()
     options = {"cache_tokens": args.cache_tokens, "most_each": args.most_each}
     fleet = Fleet(args.workers, args.routing, **options)
-    asyncio.run(run(Gateway(fleet, limits=limits_from(args)), args.host, args.port))
+    gateway = Gateway(fleet, limits=limits_from(args))
+    asyncio.run(run(gateway, args.host, args.port, args.grace))
 
 
 if __name__ == "__main__":

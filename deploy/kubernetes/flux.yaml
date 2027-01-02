@@ -1,0 +1,124 @@
+# flux on Kubernetes: servers that can be replaced, added and taken away while they answer.
+#
+#   kubectl apply -f deploy/kubernetes/flux.yaml
+#   kubectl scale statefulset server --replicas=4
+#   kubectl rollout restart statefulset server
+#
+# As it is, it computes on CPUs with a small model. For GPUs, change the image and the model, and ask
+# for `nvidia.com/gpu: 1` in the limits of the server.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: models}
+spec:
+  accessModes: [ReadWriteOnce]  # for several machines, this has to be ReadWriteMany
+  resources: {requests: {storage: 4Gi}}
+---
+# Gives every server a name of its own, such as server-0.server. The routers know these names, and
+# those of servers that could exist. One that does not exist is like one that is down.
+apiVersion: v1
+kind: Service
+metadata: {name: server}
+spec:
+  clusterIP: None
+  # A server that is leaving still finishes its answers, and the routers have to reach it for that.
+  publishNotReadyAddresses: true
+  selector: {app: flux, part: server}
+  ports: [{port: 8000}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: server}
+spec:
+  serviceName: server
+  replicas: 3
+  # A new server has another address, and for up to 30 s the routers may still be told the old one.
+  # Without this wait, all servers could be replaced before the routers find the first new one.
+  minReadySeconds: 35
+  selector: {matchLabels: {app: flux, part: server}}
+  template:
+    metadata: {labels: {app: flux, part: server}}
+    spec:
+      # Longer than any answer takes. After SIGTERM a server takes nothing new and finishes the rest.
+      terminationGracePeriodSeconds: 90
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: server
+          image: flux-infer
+          imagePullPolicy: IfNotPresent
+          args:
+            - flux.server
+            - --model=HuggingFaceTB/SmolLM2-135M-Instruct
+            - --kv-gb=0.2
+            - --host=0.0.0.0
+          env: [{name: OMP_NUM_THREADS, value: "1"}]
+          ports: [{containerPort: 8000}]
+          volumeMounts: [{name: models, mountPath: /models}]
+          # The first one downloads the model. The next one only starts when this one is ready.
+          startupProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 2
+            failureThreshold: 300
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 2
+          resources: {requests: {cpu: 500m, memory: 800Mi}}
+      volumes: [{name: models, persistentVolumeClaim: {claimName: models}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: router}
+spec:
+  type: NodePort
+  selector: {app: flux, part: router}
+  ports: [{port: 8000, nodePort: 30080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: router}
+spec:
+  replicas: 2
+  strategy: {rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app: flux, part: router}}
+  template:
+    metadata: {labels: {app: flux, part: router}}
+    spec:
+      terminationGracePeriodSeconds: 100
+      securityContext: {runAsNonRoot: true, runAsUser: 1000}
+      containers:
+        - name: router
+          image: flux-infer
+          imagePullPolicy: IfNotPresent
+          args:
+            - flux.router
+            - --workers
+            - server-0.server:8000
+            - server-1.server:8000
+            - server-2.server:8000
+            - server-3.server:8000
+            - server-4.server:8000
+            - server-5.server:8000
+            - --grace=85
+            - --host=0.0.0.0
+          ports: [{containerPort: 8000}]
+          # The network needs a moment to send new clients elsewhere. Until then the router has to
+          # take them, so it hears of its end a little later.
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 2
+          resources: {requests: {cpu: 200m, memory: 200Mi}}
+---
+# When machines are emptied, for example for an update, at most one of each goes at a time.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: server}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app: flux, part: server}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: router}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app: flux, part: router}}
