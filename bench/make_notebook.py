@@ -275,6 +275,38 @@ sh(f"python bench/quality.py --model {BIG4} --only-this --out results/t4_quality
 sh("pip install -q jsonschema")
 sh(f"python bench/calls.py --model {BIG4} --modes held --out results/t4_calls_7b.json")"""
 
+# Learning by trial and error, on both GPUs. First a short try of everything, because the rest takes
+# hours. Then the speed, while nothing else runs. Then the learning rate, which is chosen by
+# questions that are neither learned from nor tested on.
+GSM8K = """import json
+sh("pip install -q pytest transformers==5.20.0")
+sh("python -m pytest -q -rs tests/test_training.py tests/test_gsm8k.py")
+GSM = f"python bench/gsm8k.py train --model {MODEL} --name Qwen/Qwen2.5-0.5B-Instruct"
+sh(f"{GSM} --rounds 2 --most-graded 32 --out /kaggle/temp/try.json")
+sh(f"python bench/gsm8k.py speed --model {MODEL} --out results/t4_rollouts.json", check=False)
+
+def side_by_side(runs):
+    started = []
+    for gpu, (name, flags) in enumerate(runs.items()):
+        log = open(f"results/t4_gsm8k_{name}.log", "w")
+        command = f"{GSM} {flags} --out results/t4_gsm8k_{name}.json"
+        print("$", command, flush=True)
+        started.append(subprocess.Popen(command.split(), stdout=log, stderr=subprocess.STDOUT,
+                                        env=os.environ | {"CUDA_VISIBLE_DEVICES": str(gpu)}))
+    codes = [p.wait() for p in started]
+    for name in runs:
+        sh(f"tail -n 6 results/t4_gsm8k_{name}.log")
+    if any(codes):
+        raise RuntimeError(f"exit codes {codes}")
+
+RATES = {"slow": 1e-4, "fast": 4e-4}
+side_by_side({n: f"--rounds 40 --no-test --rate {r}" for n, r in RATES.items()})
+def at_the_end(name):
+    return json.loads(Path(f"results/t4_gsm8k_{name}.json").read_text())["aside"]["40"]["accuracy"]
+RATE = RATES[max(RATES, key=at_the_end)]
+print("CHOSEN RATE", RATE, {n: at_the_end(n) for n in RATES})
+side_by_side({f"seed{s}": f"--rounds 200 --rate {RATE} --seed {s}" for s in (1, 2)})"""
+
 SERVER = """import json, time, urllib.request
 server = subprocess.Popen([sys.executable, "-m", "flux.server", "--model", MODEL])
 def ask(question):
@@ -363,8 +395,8 @@ shutil.make_archive("/kaggle/working/flux_results", "zip", "results")"""
 
 
 PACKED = ("src/flux/*.*", "bench/*.py", "tests/**/*.*", "pyproject.toml")
-LEFT_OUT = {"tests/test_charts.py", "tests/test_notebook.py"}
-"""They check the pictures and the notebook, of which the GPU machine has none."""
+LEFT_OUT = {"tests/test_charts.py", "tests/test_notebook.py", "tests/test_kubernetes.py"}
+"""They check pictures, the notebook and a cluster, of which the GPU machine has none."""
 
 
 def pack() -> bytes:
@@ -412,6 +444,7 @@ def main() -> None:
             "trace",
             "side-by-side",
             "record-demo",
+            "gsm8k",
         ],
     )
     parser.add_argument("--out", type=Path, default=ROOT / "kaggle" / "flux_t4.ipynb")
@@ -474,6 +507,7 @@ def main() -> None:
         "trace": [WATCH, VLLM, PATCH, TRACE],
         "side-by-side": [SIDE_BY_SIDE],
         "record-demo": [RECORD_DEMO],
+        "gsm8k": [GSM8K, COLLECT],
     }
     if len(args.only) == 1 and args.only[0] in alone:
         chosen = alone[args.only[0]]
@@ -482,7 +516,9 @@ def main() -> None:
         wanted = wanted or [*flux, VLLM, STOCK, PATCH, *patched]
         tests = [] if args.only == ["vllm"] else [TESTS]
         chosen = [*tests, *map(survives, dict.fromkeys(wanted)), COLLECT]
-    code = [SETUP, MODEL, *chosen]
+    # Learning takes many attempts, so it is done with the smaller model.
+    small = MODEL.replace("1.5b", "0.5b").replace("1.5B", "0.5B")
+    code = [SETUP, small if args.only == ["gsm8k"] else MODEL, *chosen]
     notebook = {
         "nbformat": 4,
         "nbformat_minor": 5,

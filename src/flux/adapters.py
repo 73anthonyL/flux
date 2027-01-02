@@ -111,7 +111,8 @@ class Adapter:
     def pin(self) -> None:
         for side in (self.a, self.b):
             for name, w in side.items():
-                side[name] = w.pin_memory()
+                if w.device.type == "cpu":  # one that is being trained is on the GPU already
+                    side[name] = w.pin_memory()
 
 
 class Bank:
@@ -148,6 +149,16 @@ class Bank:
             self._copy(self.adapters[name], slot)
             self.places[name] = slot
         return {name: self.places[name] for name in wanted}
+
+    def replace(self, adapters: dict[str, Adapter]) -> None:
+        """Other adapters from now on. One that changed needs another name, because what is on the
+        GPU and in the prefix cache is known by its name."""
+        if max(adapter.rank for adapter in adapters.values()) > self.rank:
+            raise ValueError(f"there is only room for a rank of {self.rank}")
+        if known := [n for n, a in adapters.items() if self.adapters.get(n, a) is not a]:
+            raise ValueError(f"{known[0]} is already the name of another adapter")
+        self.adapters = adapters
+        self.places = {name: slot for name, slot in self.places.items() if name in adapters}
 
     def _copy(self, adapter: Adapter, slot: int) -> None:
         for bank, side in ((self.a, adapter.a), (self.b, adapter.b)):

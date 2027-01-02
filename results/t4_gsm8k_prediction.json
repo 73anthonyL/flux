@@ -1,0 +1,22 @@
+{
+ "predicted": true,
+ "note": "Reinforcement learning on GSM8K with Qwen2.5-0.5B-Instruct on T4s (bench/gsm8k.py), before any of it ran on a GPU. 200 rounds of 32 questions with 8 attempts each, one update of a LoRA adapter of rank 16 per round, two seeds.",
+ "accuracy on the 1,319 test questions": {
+  "before": 0.45,
+  "after": 0.57,
+  "why": "Qwen reports 49.6% for this model with its own prompt and grading. Others who trained it with similar methods on GSM8K report 54 to 59%, mostly with more attempts per round than here."
+ },
+ "tokens written per second, 256 attempts": {
+  "flux": 6500,
+  "flux with an adapter": 5000,
+  "best batch of generate": 2200,
+  "Hugging Face's continuous batching": 1800,
+  "why": "The model has a third of the weights of the 1.5B one, which writes 1,319 tokens per second for 64 requests that also have prompts to read. generate goes on until the longest attempt of a batch ends, and attempts are about 230 tokens long on average but 512 at most."
+ },
+ "seconds per round": {
+  "write": 13,
+  "learn": 25
+ },
+ "mean difference of the logarithms of the probabilities, engine against trainer": 0.01,
+ "what would show that the idea is wrong": "An accuracy after training that is within 2 points of the one before, in either seed. Or a difference between engine and trainer that grows over the rounds, which would mean that the engine writes with something else than what the trainer has."
+}
