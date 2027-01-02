@@ -1,0 +1,206 @@
+{
+ "run": "https://github.com/73anthonyL/flux/actions/runs/53267415826",
+ "commit": "98e9430",
+ "kills": [
+  {
+   "streams": 400,
+   "way": "router",
+   "run": 1,
+   "kills": 3,
+   "whole": 0,
+   "failed": {
+    "ConnectionError: broken off": 400
+   }
+  },
+  {
+   "streams": 400,
+   "way": "kept",
+   "run": 1,
+   "kills": 3,
+   "whole": 400,
+   "failed": {},
+   "longest_pause_ms": {
+    "p50": 441.08891650000004,
+    "p99": 1289.7756776599906,
+    "most": 1292.2517100000023
+   }
+  },
+  {
+   "streams": 400,
+   "way": "router",
+   "run": 2,
+   "kills": 3,
+   "whole": 0,
+   "failed": {
+    "ConnectionError: broken off": 400
+   }
+  },
+  {
+   "streams": 400,
+   "way": "kept",
+   "run": 2,
+   "kills": 3,
+   "whole": 400,
+   "failed": {},
+   "longest_pause_ms": {
+    "p50": 417.43985949999995,
+    "p99": 1128.871772649994,
+    "most": 1163.292319000007
+   }
+  },
+  {
+   "streams": 400,
+   "way": "router",
+   "run": 3,
+   "kills": 3,
+   "whole": 0,
+   "failed": {
+    "ConnectionError: broken off": 400
+   }
+  },
+  {
+   "streams": 400,
+   "way": "kept",
+   "run": 3,
+   "kills": 3,
+   "whole": 400,
+   "failed": {},
+   "longest_pause_ms": {
+    "p50": 414.8067419999961,
+    "p99": 1012.667532950023,
+    "most": 1017.7891270000146
+   }
+  }
+ ],
+ "without_kills": [
+  {
+   "streams": 100,
+   "way": "direct",
+   "run": 1,
+   "answers": 100,
+   "failed": {},
+   "events_per_s": 1669.6894004214041,
+   "first_event_ms": {
+    "p50": 1.501691999999083,
+    "p99": 3.4080094700006267
+   },
+   "event_ms": {
+    "p50": 0.15575449999971624,
+    "p99": 0.6328453000052999
+   },
+   "router_cores": 0.0,
+   "router_us_per_event": 0.0
+  },
+  {
+   "streams": 100,
+   "way": "router",
+   "run": 1,
+   "answers": 100,
+   "failed": {},
+   "events_per_s": 1699.660898317142,
+   "first_event_ms": {
+    "p50": 3.0161940000053287,
+    "p99": 5.11015838999228
+   },
+   "event_ms": {
+    "p50": 0.7687834999927645,
+    "p99": 2.9004511199974536
+   },
+   "router_cores": 0.0849830449158571,
+   "router_us_per_event": 50.0
+  },
+  {
+   "streams": 100,
+   "way": "kept",
+   "run": 1,
+   "answers": 100,
+   "failed": {},
+   "events_per_s": 1699.1633525505672,
+   "first_event_ms": {
+    "p50": 4.899791499995559,
+    "p99": 14.340176900002321
+   },
+   "event_ms": {
+    "p50": 0.6134644999988836,
+    "p99": 2.9510515799988375
+   },
+   "router_cores": 0.08495816762752836,
+   "router_us_per_event": 50.0
+  },
+  {
+   "streams": 400,
+   "way": "direct",
+   "run": 1,
+   "answers": 400,
+   "failed": {},
+   "events_per_s": 6692.918780543291,
+   "first_event_ms": {
+    "p50": 2.6483915000039824,
+    "p99": 7.098945579992347
+   },
+   "event_ms": {
+    "p50": 0.2361880000023575,
+    "p99": 3.199510399984148
+   },
+   "router_cores": 0.0,
+   "router_us_per_event": 0.0
+  },
+  {
+   "streams": 400,
+   "way": "router",
+   "run": 1,
+   "answers": 400,
+   "failed": {},
+   "events_per_s": 6684.667713653305,
+   "first_event_ms": {
+    "p50": 9.186714000010172,
+    "p99": 24.220261659987443
+   },
+   "event_ms": {
+    "p50": 3.5037424999870836,
+    "p99": 11.233604820010891
+   },
+   "router_cores": 0.4177917321033316,
+   "router_us_per_event": 62.5
+  },
+  {
+   "streams": 400,
+   "way": "kept",
+   "run": 1,
+   "answers": 400,
+   "failed": {},
+   "events_per_s": 6682.966805862931,
+   "first_event_ms": {
+    "p50": 12.453162500009968,
+    "p99": 29.12519264000167
+   },
+   "event_ms": {
+    "p50": 2.5914164999960576,
+    "p99": 10.768482900013508
+   },
+   "router_cores": 0.5847595955130065,
+   "router_us_per_event": 87.5
+  }
+ ],
+ "chaos": {
+  "environment": {
+   "device": "cpu",
+   "device_name": "",
+   "torch": "2.16.0+cpu",
+   "cuda": "",
+   "python": "3.13.18",
+   "platform": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43"
+  },
+  "seconds": 123.0145092010498,
+  "answered": 6999,
+  "nonsense": 829,
+  "hung up": 807,
+  "servers killed": 19,
+  "routers killed": 23,
+  "servers restarted": 7,
+  "servers frozen": 1,
+  "attempts_that_a_server_failed": 42,
+  "wrong": 0,
+  "examples": []
+ }
+}

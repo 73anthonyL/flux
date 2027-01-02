@@ -6,6 +6,9 @@ An LLM inference engine for Qwen2.5, Qwen3 and Llama 3, written from scratch to 
 explained. Many requests share one GPU through continuous batching and a paged KV cache, and a CUDA
 kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 
+**[Try it in the browser](https://lu-anthony-73--flux.us-east.modal.run): kill a server in the middle of an answer,
+and watch another one finish it.** It runs on a T4 that [starts when you press the button](docs/demo.md).
+
 | | On one Tesla T4 with Qwen2.5-1.5B-Instruct |
 |---|---|
 | [Throughput](#results-on-a-tesla-t4) | 1,319 tokens/s, 3.6 times Hugging Face's continuous batching |
@@ -22,6 +25,8 @@ kernel attends over the cache blocks in place. The server speaks OpenAI's API.
 | | Of the server and the router, on an M1 |
 |---|---|
 | [When servers die](docs/reliability.md) | 24,414 answers under 35 kills, 19 restarts and 3 freezes, 0 lost or different |
+| [When the router dies](docs/reliability.md#when-the-router-itself-dies) | 400 of 400 open answers arrive whole although it is killed three times, 0 of 400 without its keeper. Measured on Linux |
+| [On Kubernetes](docs/kubernetes.md) | Servers and routers upgraded, scaled and killed while clients read: 581 answers, 0 lost. Measured on Linux |
 | [One router, many streams](docs/reliability.md#one-router-for-many-servers) | 1,600 streams at once without a refused connection, with a quarter of the CPU time of the first version, which had a thread for each |
 | [Accuracy](docs/accuracy.md) | The same as Hugging Face within 0.1 points on 4,548 questions, asked by EleutherAI's lm-eval |
 
@@ -149,7 +154,11 @@ large for one GPU can be divided over two: a 7B model takes 40 ms per step on tw
 freezes and restarts servers under a random mix of everything the API offers, and compares every
 answer with that of a server nobody disturbed. It runs on every push. The router is one thread with
 an event loop, turns requests away when all servers are full, and finishes what it has when it is
-replaced.
+replaced. It can die as well: a second process holds a copy of every connection, and the next router
+goes on at the same byte.
+
+**[On Kubernetes](docs/kubernetes.md).** Every push starts a cluster, and upgrades, scales and kills
+its servers and routers while clients read. Each answer is compared with what it should be.
 
 **[Many versions of one model](docs/adapters.md).** LoRA adapters for different customers share the
 model and the batch. On a T4, sixteen requests for sixteen versions take 27 ms per step, and 322 ms
@@ -244,13 +253,15 @@ Qwen2.5 and Qwen3 do.
 | `src/flux/tools.py` | Tool calls, in OpenAI's API and in the format of Qwen2.5 and Qwen3 |
 | `src/flux/server.py`, `monitor.py` | OpenAI-compatible HTTP server with streaming, and its metrics |
 | `src/flux/router.py`, `routing.py` | One address in front of several servers, and which one gets a request |
+| `src/flux/keeper.py` | Holds the clients' connections, so that the router can die |
 | `src/flux/limits.py` | API keys, requests per minute, longest answers |
 | `src/flux/demo.py`, `demo.html` | The page on which visitors kill servers |
 | `src/flux/front.py`, `score.py` | [The public door](docs/demo.md) to these servers, which wakes the GPU, and what visitors did so far |
 | `src/flux/cluster.py` | Several simulated engines behind the router |
 | `src/flux/workload.py` | Made-up request streams, and replay of recorded traffic |
 | `Dockerfile`, `compose.yaml` | Two servers, the router and Prometheus as containers |
-| `deploy/modal_app.py` | The door and a rented GPU behind it, written but not deployed yet |
+| `deploy/kubernetes/` | The same on Kubernetes, with three servers and two routers |
+| `deploy/modal_app.py` | The door and a rented GPU behind it, as [the demo](https://lu-anthony-73--flux.us-east.modal.run) runs |
 | `bench/` | Every number here and in `docs/`, plus serving runs and a simulated ablation |
 
 ## Run

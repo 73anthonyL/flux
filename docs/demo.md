@@ -2,9 +2,9 @@
 
 # The public demo, and what a stranger could do to it
 
-On the demo's page, visitors kill a server in the middle of an answer and watch another one go on. It is
-written but not online yet. Two things make it different from the rest of flux: anybody can send it
-anything, and its GPU costs money for as long as somebody asks it something.
+On [the demo's page](https://lu-anthony-73--flux.us-east.modal.run), visitors kill a server in the middle
+of an answer and watch another one go on. Two things make it different from the rest of flux: anybody
+can send it anything, and its GPU costs money for as long as somebody asks it something.
 
 The first design had one hole that mattered. After its GPU time for the day was used up, the demo
 refused questions, but it still said how its servers were. A program that asks for that all day would
@@ -36,5 +36,20 @@ down addresses.
 The tests ([`test_front.py`](../tests/test_front.py)) use a stand-in for the GPU that records whatever
 reaches it. 44 bugs were planted in the door, and all are caught. At first one was not: asking the
 servers once for every visitor, and not once for all, went unnoticed because the stand-in answered too
-fast. What only the real cloud can show, such as that a request without the token starts no GPU, is
-still to be tested there.
+fast.
+
+## What only the real cloud could show
+
+Tried on Modal on January 1, 2027, before the link was given to anybody:
+
+- Requests to the servers without the token, or with a wrong one, got a 401 and started no machine.
+- The servers were ready 21 s and 32 s after the button was pressed, in two tries.
+- One question was asked twice at temperature 0, and the second time the server that was writing was
+  killed. Another one went on, and both answers had the same 1,356 characters.
+- 24 requests in a row, each with another forged `X-Forwarded-For`, were counted as one visitor: the
+  limit stopped the 23rd.
+- The machines stopped by themselves after the visit.
+
+It also showed a bug that the tests could not. Every answer failed, because the door passed on all headers
+of the servers' answer, and Modal refuses an answer that has one of Modal's own. The stand-in had sent no
+such header. Now it does, and the door passes on only the type and the text.

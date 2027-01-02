@@ -114,9 +114,50 @@ servers in a row close the connection, and the router marked both as down. When 
 of open files, it blamed the servers. Each of them now has a test that fails on the old code
 ([`test_routing.py`](../tests/test_routing.py), [`test_server.py`](../tests/test_server.py)).
 
+## When the router itself dies
+
+Everything above goes through one process, and the connections of all clients end with it. With
+`--keep` there are two ([`keeper.py`](../src/flux/keeper.py)). The **keeper** accepts the clients and
+holds a copy of every connection, and the **router** does everything else. A connection ends when the
+last process that has it closes it, so a dead router closes none. The keeper starts another one,
+which has no model to load, and hands it the copies.
+
+The hard part is to know what each client has, to the byte. One byte too few and the text has a
+hole, one too many and it repeats itself. So the router writes down what it is about to do before it
+does it, in memory that belongs to the system and not to the process. The system in turn counts the
+bytes that it was given for a connection. What was written down and not counted was never sent, and
+goes first. Then a server writes the rest, as when another server dies.
+
+Killed with `kill -9` three times while 400 clients read, in three runs on a machine of GitHub:
+
+| 400 answers in each run | One process | With `--keep` |
+|---|---|---|
+| **Arrived whole** | 0, 0, 0 | **400, 400, 400** |
+| Longest pause in an answer, median | | 0.41 to 0.44 s |
+| The same for the unluckiest client | | 1.0 to 1.3 s |
+| CPU time per event, while nobody dies | 63 µs | 88 µs |
+
+The test that breaks things on purpose can kill the router as well. In two minutes it did so 23
+times, and killed 19 servers, restarted 7 and froze one. Of 6,999 answers, none was lost or different
+([numbers](../results/ci_keeper.json)). Both run with every push.
+
+[Another test](../tests/test_keeper.py) does not wait for an unlucky moment. It records one request,
+then lets a router die after every single step, and in the middle of every step, and compares what
+the client gets byte for byte. It found a bug that killing at random had not: if only the last bytes
+of an answer were missing, the next router could hang up before it sent them.
+
+- **A request that kills routers** does so four times and is then dropped, together with the others
+  that were there every time. Otherwise it would take down every router to come.
+- **If the keeper dies,** the router finishes what it has and makes room. Clients lose nothing, but
+  somebody has to start both again. If the keeper is frozen, so is the router after a while.
+- **Limits for each client** start from zero in the next router.
+- It needs Linux or macOS, and tries at the start whether the system counts right. On macOS, a client
+  that reads nothing for 2 seconds just then loses its answer, because macOS only knows the number
+  when everything has arrived.
+
 ## What is not covered
 
-- The router itself is one process. If it dies, the clients have to ask again.
+- A router that is frozen, or a machine that fails with the keeper on it.
 - A token counts as sent once the operating system has it. If the router's machine fails, some may
   be lost.
 - The router knows keys and limits for each client ([`limits.py`](../src/flux/limits.py)), but no

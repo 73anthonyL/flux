@@ -1,0 +1,78 @@
+{
+ "run": "https://github.com/73anthonyL/flux/actions/runs/53267415839",
+ "commit": "98e9430",
+ "settings": {
+  "clients": "8",
+  "tokens": "60",
+  "events": "['nothing', 'upgrade the servers', 'upgrade the routers', 'from 3 servers to 1', 'from 1 server to 4', 'kill a server', 'kill both routers']",
+  "out": "kubernetes.json"
+ },
+ "answers": 581,
+ "lost": 0,
+ "events": [
+  {
+   "event": "nothing",
+   "seconds": 20.0,
+   "answers": 51,
+   "open when it began": 8,
+   "taken over": 0,
+   "lost": 0,
+   "longest_pause_s": 0.16
+  },
+  {
+   "event": "upgrade the servers",
+   "seconds": 97.1,
+   "answers": 207,
+   "open when it began": 8,
+   "taken over": 0,
+   "lost": 0,
+   "longest_pause_s": 0.18
+  },
+  {
+   "event": "upgrade the routers",
+   "seconds": 4.8,
+   "answers": 16,
+   "open when it began": 8,
+   "taken over": 0,
+   "lost": 0,
+   "longest_pause_s": 0.16
+  },
+  {
+   "event": "from 3 servers to 1",
+   "seconds": 33.2,
+   "answers": 79,
+   "open when it began": 8,
+   "taken over": 0,
+   "lost": 0,
+   "longest_pause_s": 0.14
+  },
+  {
+   "event": "from 1 server to 4",
+   "seconds": 82.7,
+   "answers": 186,
+   "open when it began": 8,
+   "taken over": 0,
+   "lost": 0,
+   "longest_pause_s": 0.21
+  },
+  {
+   "event": "kill a server",
+   "seconds": 5.8,
+   "answers": 16,
+   "open when it began": 8,
+   "taken over": 3,
+   "lost": 0,
+   "longest_pause_s": 0.61
+  },
+  {
+   "event": "kill both routers",
+   "seconds": 6.1,
+   "answers": 18,
+   "open when it began": 8,
+   "taken over": 7,
+   "lost": 0,
+   "longest_pause_s": 0.61
+  }
+ ],
+ "problems": []
+}
