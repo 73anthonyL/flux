@@ -24,7 +24,7 @@ class Gpu:
     def __init__(self) -> None:
         self.seen: list[tuple[str, str, bytes]] = []
         self.proceed, self.left = threading.Event(), threading.Event()
-        self.slow = 0.0
+        self.slow, self.chunked = 0.0, True
         gpu = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -32,14 +32,20 @@ class Gpu:
 
             def answer(self, status: int, *pieces: bytes) -> None:
                 self.send_response(status)
-                self.send_header("Transfer-Encoding", "chunked")
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Modal-Function-Call-Id", "fc-1")  # with which Modal refuses it
+                if gpu.chunked:
+                    self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
                 try:
                     for i, piece in enumerate(pieces):
                         if i:
                             gpu.proceed.wait(10)
-                        self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
-                    self.wfile.write(b"0\r\n\r\n")
+                        chunk = b"%x\r\n%s\r\n" % (len(piece), piece)
+                        self.wfile.write(chunk if gpu.chunked else piece)
+                    if gpu.chunked:
+                        self.wfile.write(b"0\r\n\r\n")
+                    self.close_connection = True
                 except OSError:
                     gpu.left.set()
 
@@ -259,6 +265,19 @@ def test_the_answer_comes_piece_by_piece(visit, gpu):
     assert response.status == 200 and response.read(9) == b"data: 1\n\n"
     gpu.proceed.set()  # and not before the visitor has read the first piece
     assert response.read() == b"data: 2\n\n"
+    connection.close()
+
+
+@pytest.mark.parametrize("chunked", [True, False])
+def test_of_the_answer_only_the_text_and_its_type_come_through(visit, gpu, chunked):
+    """Modal refuses an answer that has one of its own headers, which the GPU's answers have."""
+    gpu.chunked = chunked
+    gpu.proceed.set()
+    connection, response = visit().open("/v1/chat/completions", QUESTION)
+    assert response.status == 200 and response.read() == b"data: 1\n\ndata: 2\n\n"
+    names = {name.lower(): value for name, value in response.getheaders()}
+    assert names.pop("content-type") == "text/event-stream"
+    assert names == {"connection": "close", "cache-control": "no-cache"}
     connection.close()
 
 

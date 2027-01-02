@@ -15,12 +15,12 @@ import json
 import os
 import time
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .limits import Refused
-from .router import BROKEN, Listener
+from .router import BROKEN, Listener, read_head
 from .score import Score, read, total
 from .web import BadRequest, JsonHandler
 
@@ -42,6 +42,17 @@ def shared(path: str, score: dict, door: bool = False) -> tuple[int, bytes, str]
     if path == "/recording" and RECORDING.exists():
         return 200, RECORDING.read_bytes(), JSON
     return None
+
+
+async def pieces(reader: asyncio.StreamReader, headers: dict[str, str]) -> AsyncIterator[bytes]:
+    """The body of an answer, as it comes. The connection closes after it."""
+    if headers.get("transfer-encoding", "").lower() != "chunked":
+        while data := await reader.read(65_536):
+            yield data
+        return
+    while size := int((await reader.readline()).partition(b";")[0], 16):
+        yield await reader.readexactly(size)
+        await reader.readexactly(2)
 
 
 class Front(Listener):
@@ -179,7 +190,8 @@ class Front(Listener):
         return json.dumps(asked).encode()
 
     async def route(self, writer: asyncio.StreamWriter, method: str, path: str, raw: bytes) -> None:
-        """Passes the answer on byte for byte, as it comes."""
+        """Passes the text on as it comes, and of the headers only its type. The others are between
+        the door and the cloud, which refuses an answer that has some of its own."""
         body = self.checked(raw) if path == ASK else b"{}"
         headers = {"Host": self.host, "Content-Type": JSON, "Content-Length": len(body)}
         headers |= {"Connection": "close"} | dict(self.secret)
@@ -192,9 +204,12 @@ class Front(Listener):
                     self.host, self.port, ssl=self.secure or None
                 )
                 to_servers.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
-                while data := await reader.read(65_536):
+                (_, status, *_), headers = await read_head(reader)
+                head = self.head(int(status), headers.get("content-type", JSON))
+                async for data in pieces(reader, headers):
+                    # Without waiting for slow readers, for answers are short.
+                    writer.write(data if begun else head + data)
                     begun = True
-                    writer.write(data)  # without waiting for slow readers, for answers are short
                     limit.reschedule(now() + self.patience)
         except BROKEN:
             pass

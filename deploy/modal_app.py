@@ -2,6 +2,7 @@
 
     pip install modal
     modal workspace proxy-tokens create --name flux-demo
+    modal workspace proxy-tokens allow wk-... main                 # or it opens nothing
     modal secret create flux-demo-door KEY=wk-... SECRET=ws-...    # what the line above printed
     modal deploy deploy/modal_app.py
 
