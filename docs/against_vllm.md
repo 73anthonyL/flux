@@ -92,6 +92,19 @@ GPU well. Two streams launched both at once ([`side_by_side.py`](../bench/side_b
 0.8 ms less to 1.5 ms more ([numbers](../results/t4_run11/side_by_side.json)), so flux still does one after
 the other. Whether the GPU ran them side by side at all was not traced.
 
+## What did not work either: even work for all processors
+
+With 256 queries per block, one prompt makes 24 or 32 blocks for the 40 processors, so some have nothing to
+do. Blocks of other sizes can fill all of them, and requests that write can join as blocks of one token. The
+[prediction](../results/t4_even_blocks_prediction.json) was 1.4 to 1.5 times as fast for long prompt parts.
+It also named what would prove it wrong: 40 smaller blocks that take as long as 24 large ones. That is what
+happened ([numbers](../results/t4_run11/even_blocks.json)). 512 tokens behind 1,536 took 508 us, and 487 before.
+Once more than about 20 blocks run, each gets slower, so they wait for something that they share.
+
+Attention alone was 1.25 to 1.6 times as fast with the requests that write in the same launch, in four of five
+cases, and 0.7 times in the fifth. In whole steps nothing was left of it: 0.92 to 1.00 times as fast in the five
+kinds of steps with prompts. So none of this is in flux.
+
 ## Checks
 
 This kernel does change bits, since it adds in another order. Its largest error against float32 was
